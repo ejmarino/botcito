@@ -1,3 +1,141 @@
-# botcito
+# Botcito
 
-Mascota de escritorio (Rust + gpui) compatible con codex-pet.
+A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
+(Zed's UI framework). Botcito floats above your windows and loads pets in the
+**codex-pet** format (the pets made for OpenAI Codex). It ships with **Otto**.
+
+![Otto waving](docs/screenshots/waving.png) ![Otto being dragged left](docs/screenshots/dragging-left.png) ![Otto sleeping](docs/screenshots/sleeping.png)
+
+## Features
+
+- Borderless, transparent, always-on-top window with no taskbar button. Only the
+  pet is visible, and clicks on transparent pixels go through to the window below.
+- Starts in the bottom-right corner, above the taskbar. Drag it anywhere; the
+  position is remembered between runs.
+- Blinks every few seconds, at random intervals.
+- Falls asleep after a configurable time without interaction (2 minutes by
+  default), with floating "z"s. Click it to wake it up; click it while awake and
+  it waves.
+- While you drag it, it runs facing the direction of the drag. The run cycle
+  speeds up or slows down with the drag speed. It goes back to idle when you
+  release it.
+- Soft drop shadow (can be turned off).
+- System tray icon with **Options**, **About...** and **Quit**.
+- English and Spanish UI. The language follows Windows by default.
+
+## Build and run
+
+You need the Rust toolchain from [rustup](https://rustup.rs) and the MSVC build
+tools (Visual Studio Build Tools with "Desktop development with C++").
+
+```powershell
+cargo build --release
+.\target\release\botcito.exe
+```
+
+`rust-toolchain.toml` pins Rust **1.100.1**, and rustup installs it
+automatically the first time. gpui 0.3.0 does not compile on 1.99. All direct
+dependencies use exact versions, and `Cargo.lock` is committed, so builds are
+reproducible.
+
+The release binary is self-contained, with Otto embedded. Release builds do not
+open a console window; debug builds (`cargo run`) do, which is handy for logs.
+
+Only one Botcito runs at a time; launching it again does nothing. Optional flags:
+`--options` and `--about` open those windows at startup.
+
+Run the tests with `cargo test`. They check the locale files and the codex-pet
+layout of the bundled pet.
+
+## Using it
+
+Right-click the tray icon (Otto's face) to open the menu:
+
+- **Options**
+  - **Pet**: *Choose folder...* loads any codex-pet folder; *Use Otto* goes back
+    to the bundled pet.
+  - **Size**: 30% to 200% of the native 192x208 frame.
+  - **Fall asleep after**: 1 to 120 minutes.
+  - **Always on top**, **Soft shadow**, **Start with Windows**: on/off.
+    *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
+  - **Language**: Automatic, English or Español.
+- **About...**: app name, version, and the current pet's name and description.
+- **Quit**: saves the settings and exits.
+
+All changes apply immediately, including the language: the tray menu and open
+windows update live, with no restart needed.
+
+Settings are stored in `%APPDATA%\botcito\config.json`.
+
+## Loading another codex-pet
+
+A codex-pet is a folder with:
+
+```
+my-pet/
+├── pet.json          {"id", "displayName", "description", "spritesheetPath"}
+└── spritesheet.webp  1536x1872 (8x9 cells of 192x208), or the 8x11 v2 layout
+```
+
+Pets installed for Codex live in `%USERPROFILE%\.codex\pets\<name>`. In
+**Options → Choose folder...**, pick the folder that contains `pet.json`. If the
+folder is not a valid pet, Options shows the reason and the current pet stays.
+See [docs/codex-pet-format.md](docs/codex-pet-format.md) for the format and for
+how each animation row is used.
+
+## Adding a language
+
+Copy `locales/en.json` to `locales/<code>.json` (for example `fr.json`),
+translate the values (including `language.name`) and rebuild. That is all:
+`build.rs` embeds every file in `locales/`, the language appears in Options, and
+*Automatic* picks it when Windows uses that language. `cargo test` checks that
+every locale has all the keys.
+
+## How it is built (gpui + Win32)
+
+gpui does most of the work:
+
+- `WindowKind::PopUp` gives a topmost tool window with no taskbar button.
+- `WindowBackgroundAppearance::Transparent` with DirectComposition gives true
+  per-pixel alpha.
+- gpui also does the rendering, images, text, the Options and About windows, and
+  the folder picker.
+
+A few things gpui 0.3 does not expose on Windows are done with small Win32 calls
+in `src/platform.rs`, using the `windows` crate:
+
+- **Moving the window to exact screen coordinates**, and the drag itself. The
+  drag polls the global cursor, so it keeps working when the mouse moves faster
+  than the window.
+- **Fixing the window style.** gpui creates PopUp windows with `WS_OVERLAPPED`,
+  which adds an 8px invisible frame that clips the content. Botcito switches the
+  window to `WS_POPUP` and adds `WS_EX_NOACTIVATE`, so clicking the pet never
+  steals focus.
+- **Click-through on transparent pixels**: `SetWindowRgn` with the outline of
+  the current frame.
+- **Turning always-on-top off** (`HWND_NOTOPMOST`), autostart in the registry,
+  UI language detection and the single-instance mutex.
+
+The tray icon uses the `tray-icon` crate. It runs on gpui's Windows message loop,
+so no extra thread is needed.
+
+## Project layout
+
+```
+src/main.rs         entry point
+src/app.rs          global state, tray menu, opening windows, applying settings
+src/pet_view.rs     the pet window: animation state machine, drag, click, sleep
+src/pet.rs          codex-pet loader (pet.json + spritesheet, shadow, hit regions)
+src/windows_ui.rs   Options and About windows
+src/platform.rs     Win32 helpers (no-op fallbacks on other OSes)
+src/config.rs       settings file
+src/i18n.rs         string tables from locales/*.json
+assets/pets/otto/   bundled pet
+docs/               codex-pet format notes and screenshots
+```
+
+## Screenshots
+
+| Options (Español)                       | Options (English)                       | About                                |
+|-----------------------------------------|-----------------------------------------|--------------------------------------|
+| ![](docs/screenshots/options-es.png)    | ![](docs/screenshots/options-en.png)    | ![](docs/screenshots/about-es.png)   |

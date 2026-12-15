@@ -32,9 +32,10 @@ mod imp {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-        HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_EX_NOACTIVATE,
+        GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+        HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_EX_NOACTIVATE,
+        WS_POPUP, WS_THICKFRAME,
     };
     use windows::core::{PCWSTR, w};
 
@@ -54,11 +55,28 @@ mod imp {
         }
     }
 
-    /// Keeps clicks on the pet from stealing keyboard focus from other apps.
-    pub fn make_non_activating(h: Handle) {
+    /// Prepares the pet window:
+    /// - `WS_POPUP`: gpui creates PopUp windows with style 0 (`WS_OVERLAPPED`), which
+    ///   gets an 8px non-client frame that clips the content; a popup has none.
+    /// - `WS_EX_NOACTIVATE`: clicking the pet does not steal focus from other apps.
+    pub fn prepare_pet_window(h: Handle) {
         unsafe {
-            let style = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
+            let style = GetWindowLongPtrW(hwnd(h), GWL_STYLE);
+            let style =
+                (style & !((WS_CAPTION.0 | WS_THICKFRAME.0) as isize)) | WS_POPUP.0 as isize;
+            SetWindowLongPtrW(hwnd(h), GWL_STYLE, style);
+            SetWindowPos(
+                hwnd(h),
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+            .ok();
         }
     }
 
@@ -242,6 +260,19 @@ mod imp {
         }
     }
 
+    /// Returns false when another Botcito is already running in this session.
+    pub fn acquire_single_instance() -> bool {
+        use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+        use windows::Win32::System::Threading::CreateMutexW;
+        unsafe {
+            // The handle is intentionally leaked: it must live as long as the process.
+            match CreateMutexW(None, true, w!(r"Local\BotcitoSingleInstance")) {
+                Ok(_) => GetLastError() != ERROR_ALREADY_EXISTS,
+                Err(_) => true,
+            }
+        }
+    }
+
     fn autostart_command() -> Option<String> {
         let exe = std::env::current_exe().ok()?;
         Some(format!("\"{}\"", exe.display()))
@@ -279,7 +310,7 @@ mod imp {
     pub fn handle_of(_window: &gpui::Window) -> Option<Handle> {
         None
     }
-    pub fn make_non_activating(_h: Handle) {}
+    pub fn prepare_pet_window(_h: Handle) {}
     pub fn window_rect(_h: Handle) -> Rect {
         Rect {
             x: 0,
@@ -314,4 +345,7 @@ mod imp {
         std::env::var("LANG").ok()
     }
     pub fn set_autostart(_enabled: bool) {}
+    pub fn acquire_single_instance() -> bool {
+        true
+    }
 }

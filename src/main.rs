@@ -13,8 +13,19 @@ use gpui::QuitMode;
 use gpui_platform::application;
 
 fn main() {
-    application().run(|cx| {
+    if !platform::acquire_single_instance() {
+        return;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    application().run(move |cx| {
         cx.set_quit_mode(QuitMode::Explicit);
         app::run(cx);
+        // Optional flags, handy for testing and screenshots.
+        if args.iter().any(|a| a == "--options") {
+            app::open_options(cx);
+        }
+        if args.iter().any(|a| a == "--about") {
+            app::open_about(cx);
+        }
     });
 }

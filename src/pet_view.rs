@@ -170,7 +170,7 @@ impl PetView {
 
     fn place_initially(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
-        platform::make_non_activating(h);
+        platform::prepare_pet_window(h);
         let cfg = cx.global::<AppState>().config.clone();
         let (w, hh) = self.physical_size(window, cx);
         let pos = cfg
