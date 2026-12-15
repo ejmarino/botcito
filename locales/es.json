@@ -33,5 +33,10 @@
   "options.unlimited": "Sin límite",
   "options.idle_mode": "Modo de reposo",
   "options.idle_still": "Quieto",
-  "options.idle_floating": "Flotando"
+  "options.idle_floating": "Flotando",
+  "options.slingshot_keys": "Tirachinas (mantener al hacer clic)",
+  "options.disabled": "(desactivado)",
+  "options.slingshot_after": "Después del tiro",
+  "options.return_home": "Volver al origen",
+  "options.stay": "Quedarse donde cae"
 }

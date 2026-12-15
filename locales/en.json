@@ -33,5 +33,10 @@
   "options.unlimited": "Unlimited",
   "options.idle_mode": "Idle mode",
   "options.idle_still": "Still",
-  "options.idle_floating": "Floating"
+  "options.idle_floating": "Floating",
+  "options.slingshot_keys": "Slingshot (hold while pressing)",
+  "options.disabled": "(off)",
+  "options.slingshot_after": "After a launch",
+  "options.return_home": "Walk back",
+  "options.stay": "Stay where it lands"
 }

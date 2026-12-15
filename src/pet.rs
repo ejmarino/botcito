@@ -59,6 +59,11 @@ pub struct Pet {
     pub rows: Vec<Vec<PetFrame>>,
     /// First idle frame, RGBA, used for the tray icon.
     pub icon_source: RgbaImage,
+    /// Bounding box of the solid body in the first idle frame, cell pixels
+    /// `(x0, y0, x1, y1)`, end exclusive. Used for collisions.
+    pub body: (u32, u32, u32, u32),
+    /// Number of solid pixels in the first idle frame; drives the estimated mass.
+    pub area: u32,
 }
 
 impl Pet {
@@ -110,6 +115,19 @@ impl Pet {
             bail!("the idle row (row 0) is empty");
         }
         let icon_source = imageops::crop_imm(&sheet, 0, 0, CELL_W, CELL_H).to_image();
+        let (mut area, mut x0, mut y0, mut x1, mut y1) = (0u32, CELL_W, CELL_H, 0u32, 0u32);
+        for (x, y, p) in icon_source.enumerate_pixels() {
+            if p[3] > 128 {
+                area += 1;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+        if area == 0 {
+            (x0, y0, x1, y1) = (0, 0, CELL_W, CELL_H);
+        }
         let id = manifest.id.clone().unwrap_or_else(|| "pet".into());
         Ok(Pet {
             display_name: manifest.display_name.clone().unwrap_or_else(|| id.clone()),
@@ -117,6 +135,8 @@ impl Pet {
             id,
             rows,
             icon_source,
+            body: (x0, y0, x1, y1),
+            area: area.max(1),
         })
     }
 

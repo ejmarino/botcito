@@ -7,6 +7,7 @@ mod i18n;
 mod pet;
 mod pet_view;
 mod platform;
+mod slingshot;
 mod windows_ui;
 
 use gpui::QuitMode;

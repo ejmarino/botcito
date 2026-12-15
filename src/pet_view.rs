@@ -16,6 +16,8 @@ const DRAG_THRESHOLD: i32 = 4;
 /// Floating idle mode: peak height (cell pixels) and period of the bob.
 const FLOAT_AMPLITUDE: f32 = 8.0;
 const FLOAT_PERIOD_SECS: f32 = 3.2;
+/// Walking speed back home after a slingshot, logical px/s at 100% pet size.
+const WALK_SPEED: f32 = 130.0;
 
 /// Distance (in physical pixels at 100% pet size) the pet travels per running frame,
 /// so the run cycle speeds up and slows down with the drag speed.
@@ -137,10 +139,17 @@ pub struct PetView {
     /// Pet scale times display scale factor, refreshed every tick.
     stride_scale: f32,
     redraw_until: Instant,
+    last_tick: Instant,
     /// Reference time for the floating bob.
     born: Instant,
     /// Float offset (whole cell pixels) the current hit region was built for.
     region_float: i32,
+    /// The slingshot overlay owns the pet right now.
+    in_slingshot: bool,
+    /// Walking back to this window position (screen px) after a slingshot.
+    walk_to: Option<(f32, f32)>,
+    /// Exact window position while walking (sub-pixel).
+    walk_pos: (f32, f32),
     _ticker: Task<()>,
 }
 
@@ -180,8 +189,12 @@ impl PetView {
             region_dirty: true,
             stride_scale: 1.0,
             redraw_until: now,
+            last_tick: now,
             born: now,
             region_float: 0,
+            in_slingshot: false,
+            walk_to: None,
+            walk_pos: (0., 0.),
             _ticker: ticker,
         };
         view.place_initially(window, cx);
@@ -305,10 +318,30 @@ impl PetView {
         matches!(self.anim, Anim::FallAsleep | Anim::Sleep)
     }
 
-    fn on_press(&mut self, _: &MouseDownEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn on_press(&mut self, _: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
+        if self.in_slingshot {
+            return;
+        }
         let cursor = platform::cursor_pos();
         let r = platform::window_rect(h);
+        self.walk_to = None;
+        let keys = cx.global::<AppState>().config.slingshot_keys;
+        if !keys.is_empty() && platform::modifiers_down() == keys {
+            self.in_slingshot = true;
+            self.drag = None;
+            self.last_interaction = Instant::now();
+            crate::slingshot::start(
+                crate::slingshot::Launch {
+                    pet: self.pet.clone(),
+                    pet_handle: h,
+                    pet_rect: r,
+                    anchor: cursor,
+                },
+                cx,
+            );
+            return;
+        }
         self.drag = Some(Drag {
             cursor_start: cursor,
             window_start: (r.x, r.y),
@@ -345,6 +378,65 @@ impl PetView {
         drag.last_step = now;
     }
 
+    /// Called by the slingshot overlay when the pet comes to rest (or the shot is cancelled).
+    pub fn end_slingshot(
+        &mut self,
+        outcome: crate::slingshot::Outcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.in_slingshot = false;
+        let now = Instant::now();
+        self.last_interaction = now;
+        let Some(h) = self.handle else { return };
+        if let crate::slingshot::Outcome::Landed { x, y } = outcome {
+            let home = platform::window_rect(h);
+            platform::move_window(h, x, y);
+            // "Gets up" with a jump first, then maybe walks home.
+            self.set_anim(Anim::Wake);
+            if cx.global::<AppState>().config.slingshot_return_home {
+                self.walk_to = Some((home.x as f32, home.y as f32));
+                self.walk_pos = (x as f32, y as f32);
+            } else {
+                crate::app::update_config(cx, |c| c.position = Some([x, y]));
+            }
+        }
+        platform::set_visible(h, true);
+        let _ = window;
+        self.force_redraw(cx);
+    }
+
+    /// Moves one step towards `walk_to`. Returns true while still walking.
+    fn walk(&mut self, dt: f32) -> bool {
+        let (Some(target), Some(h)) = (self.walk_to, self.handle) else {
+            return false;
+        };
+        let (dx, dy) = (target.0 - self.walk_pos.0, target.1 - self.walk_pos.1);
+        let dist = (dx * dx + dy * dy).sqrt();
+        let step = WALK_SPEED * self.stride_scale * dt;
+        if dist <= step.max(1.0) {
+            platform::move_window(h, target.0 as i32, target.1 as i32);
+            self.walk_to = None;
+            self.set_anim(Anim::Rest);
+            return false;
+        }
+        self.walk_pos.0 += dx / dist * step;
+        self.walk_pos.1 += dy / dist * step;
+        platform::move_window(
+            h,
+            self.walk_pos.0.round() as i32,
+            self.walk_pos.1.round() as i32,
+        );
+        if dx.abs() > 2.0 {
+            self.set_anim(if dx < 0. {
+                Anim::DragLeft
+            } else {
+                Anim::DragRight
+            });
+        }
+        true
+    }
+
     fn on_click(&mut self) {
         self.last_interaction = Instant::now();
         if self.is_asleep() {
@@ -357,6 +449,11 @@ impl PetView {
     /// Advances the state machine. Returns the delay until the next tick.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
         let now = Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.1);
+        self.last_tick = now;
+        if self.in_slingshot {
+            return Duration::from_millis(50);
+        }
         self.stride_scale = cx.global::<AppState>().config.scale * window.scale_factor();
         if let Some(mut drag) = self.drag {
             let cursor = platform::cursor_pos();
@@ -411,7 +508,13 @@ impl PetView {
         } else {
             let sleep_after = Duration::from_secs(cx.global::<AppState>().config.sleep_after_secs);
             let (_, finished) = self.current_frame(now);
-            if finished {
+            let walking = self.walk_to.is_some() && !matches!(self.anim, Anim::Wake);
+            if walking {
+                self.last_interaction = now;
+                if !self.walk(dt) {
+                    self.next_blink = now + random_blink_delay(cx);
+                }
+            } else if finished {
                 match self.anim {
                     Anim::FallAsleep => self.set_anim(Anim::Sleep),
                     _ => {
@@ -420,7 +523,10 @@ impl PetView {
                     }
                 }
             }
-            if !self.is_asleep() && now.duration_since(self.last_interaction) >= sleep_after {
+            if self.walk_to.is_some() {
+                // Busy getting up or walking home.
+            } else if !self.is_asleep() && now.duration_since(self.last_interaction) >= sleep_after
+            {
                 self.set_anim(Anim::FallAsleep);
             } else if self.anim == Anim::Rest && now >= self.next_blink {
                 self.set_anim(Anim::Blink);

@@ -194,6 +194,49 @@ mod imp {
         })
     }
 
+    /// Work area of the monitor containing the point (primary monitor as fallback).
+    pub fn work_area_at(x: i32, y: i32) -> Rect {
+        monitor_work_area(x, y, true).unwrap_or_else(primary_work_area)
+    }
+
+    pub fn set_visible(h: Handle, visible: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+        unsafe {
+            let _ = ShowWindow(hwnd(h), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
+
+    /// Makes a window ignore the mouse entirely (clicks go to whatever is below)
+    /// and keeps it out of the taskbar and Alt+Tab.
+    pub fn make_click_through(h: Handle) {
+        use windows::Win32::Foundation::COLORREF;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            LWA_ALPHA, SetLayeredWindowAttributes, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+            WS_EX_TRANSPARENT,
+        };
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
+            let extra =
+                WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0;
+            SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex | extra as isize);
+            let _ = SetLayeredWindowAttributes(hwnd(h), COLORREF(0), 255, LWA_ALPHA);
+        }
+    }
+
+    /// Currently held modifier keys.
+    pub fn modifiers_down() -> crate::config::Modifiers {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        };
+        let down = |vk: u16| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+        crate::config::Modifiers {
+            ctrl: down(VK_CONTROL.0),
+            alt: down(VK_MENU.0),
+            shift: down(VK_SHIFT.0),
+            meta: down(VK_LWIN.0) || down(VK_RWIN.0),
+        }
+    }
+
     /// True when the point lies on some monitor.
     pub fn is_on_screen(x: i32, y: i32) -> bool {
         monitor_work_area(x, y, false).is_some()
@@ -338,6 +381,14 @@ mod imp {
     }
     pub fn is_on_screen(_x: i32, _y: i32) -> bool {
         true
+    }
+    pub fn work_area_at(_x: i32, _y: i32) -> Rect {
+        primary_work_area()
+    }
+    pub fn set_visible(_h: Handle, _visible: bool) {}
+    pub fn make_click_through(_h: Handle) {}
+    pub fn modifiers_down() -> crate::config::Modifiers {
+        crate::config::Modifiers::default()
     }
     pub fn set_window_region(_h: Handle, _runs: &[Run], _sx: f32, _sy: f32) {}
     pub fn clear_window_region(_h: Handle) {}

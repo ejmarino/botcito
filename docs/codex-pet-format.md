@@ -97,6 +97,10 @@ of each row at load time and clamps to what the pet provides.
 | Falling asleep                  | Row 5 frames 0-4, slowed down                                  |
 | Sleeping                        | Row 5 frames 4-5 (eyes closed) looped slowly, plus floating "z"s |
 | Clicked while asleep (wake up)  | Row 4 (jumping) once, then back to resting                     |
+| Slingshot: being pulled back    | Row 5 frame 2 (worried eyes); there is no "scared" row          |
+| Slingshot: flying               | Row 4 frame 1 (wide eyes)                                      |
+| Slingshot: landed               | Row 5 frame 5 (knocked out), then row 4 to get up              |
+| Walking back home               | Row 1 / row 2 looped at 120 ms per frame                       |
 
 Rows 6-8 (waiting, running, review) are loaded but not used yet.
 

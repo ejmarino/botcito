@@ -3,7 +3,7 @@
 use crate::app::{self, AppState};
 use crate::config::{
     Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
-    MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
+    MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES, Modifiers,
 };
 use crate::i18n::{self, t, tf};
 use gpui::{
@@ -110,6 +110,8 @@ fn stepper(
 fn page(window: &mut Window, title: String, children: Vec<AnyElement>) -> impl IntoElement {
     window.set_window_title(&title);
     div()
+        .id("page")
+        .overflow_y_scroll()
         .size_full()
         .bg(rgb(0xf6f8fa))
         .font_family(FONT)
@@ -289,6 +291,58 @@ impl Render for OptionsView {
                     |cx| app::update_config(cx, |c| c.drag_max_fps = step_fps(c.drag_max_fps, -1)),
                     |cx| app::update_config(cx, |c| c.drag_max_fps = step_fps(c.drag_max_fps, 1)),
                 ),
+            )
+            .into_any_element(),
+        );
+
+        // Slingshot: modifier keys (multi-select) and what happens after landing.
+        let keys = cfg.slingshot_keys;
+        let key_button =
+            |id: &'static str, label: &'static str, on: bool, flip: fn(&mut Modifiers)| {
+                button(id, label, on, move |_, _, cx| {
+                    app::update_config(cx, |c| flip(&mut c.slingshot_keys))
+                })
+            };
+        let mut key_row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(key_button("key-ctrl", "Ctrl", keys.ctrl, |m| {
+                m.ctrl = !m.ctrl
+            }))
+            .child(key_button("key-alt", "Alt", keys.alt, |m| m.alt = !m.alt))
+            .child(key_button("key-shift", "Shift", keys.shift, |m| {
+                m.shift = !m.shift
+            }))
+            .child(key_button("key-meta", "Win", keys.meta, |m| {
+                m.meta = !m.meta
+            }));
+        if keys.is_empty() {
+            key_row = key_row.child(
+                div()
+                    .pl_1()
+                    .text_size(px(12.))
+                    .text_color(muted())
+                    .child(t("options.disabled")),
+            );
+        }
+        children.push(row(t("options.slingshot_keys"), key_row).into_any_element());
+        let home = cfg.slingshot_return_home;
+        children.push(
+            row(
+                t("options.slingshot_after"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button(
+                        "sl-home",
+                        t("options.return_home"),
+                        home,
+                        |_, _, cx| app::update_config(cx, |c| c.slingshot_return_home = true),
+                    ))
+                    .child(button("sl-stay", t("options.stay"), !home, |_, _, cx| {
+                        app::update_config(cx, |c| c.slingshot_return_home = false)
+                    })),
             )
             .into_any_element(),
         );

@@ -12,6 +12,23 @@ pub const MAX_BLINK_SECS: u64 = 60;
 /// Choices for the drag animation speed limit; 0 means unlimited.
 pub const DRAG_FPS_CHOICES: &[u32] = &[4, 6, 8, 10, 12, 15, 20, 24, 30, 0];
 
+/// A set of modifier keys. Empty = feature disabled.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The Windows key.
+    pub meta: bool,
+}
+
+impl Modifiers {
+    pub fn is_empty(&self) -> bool {
+        !(self.ctrl || self.alt || self.shift || self.meta)
+    }
+}
+
 /// How the pet behaves while it is not being dragged.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +54,10 @@ pub struct Config {
     /// Max frames per second of the running animation while dragging; 0 = unlimited.
     pub drag_max_fps: u32,
     pub idle_mode: IdleMode,
+    /// Keys that must be held while pressing the pet to aim the slingshot.
+    pub slingshot_keys: Modifiers,
+    /// After a slingshot launch, walk back to where it was (true) or stay where it landed.
+    pub slingshot_return_home: bool,
     pub always_on_top: bool,
     pub shadow: bool,
     pub start_with_windows: bool,
@@ -55,6 +76,11 @@ impl Default for Config {
             blink_every_secs: 5,
             drag_max_fps: 12,
             idle_mode: IdleMode::Still,
+            slingshot_keys: Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+            slingshot_return_home: true,
             always_on_top: true,
             shadow: true,
             start_with_windows: false,

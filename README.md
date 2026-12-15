@@ -20,6 +20,15 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   speeds up or slows down with the drag speed. It goes back to idle when you
   release it. You can cap the frame rate of that animation (12 fps by default), so
   pets that look odd when they run too fast stay smooth.
+- **Slingshot mode**: hold **Ctrl** (configurable: any combination of Ctrl, Alt,
+  Shift and Win) and press the pet. A slingshot appears where you clicked. Pull
+  back and the rubber bands stretch, and a dotted line previews the trajectory.
+  Let go and the pet is launched. The speed depends on how far you pulled and on
+  the pet's estimated mass: bigger pets and bigger sizes are heavier. It leaves a
+  smoke trail, falls with gravity and bounces off the screen edges, throwing
+  sparks and a shock ring when it hits them hard. Once it stops on the floor it
+  gets up and walks back to where it was, or stays where it landed (configurable).
+  A very short pull cancels the shot.
 - Idle mode: *Still*, or *Floating*, where it slowly bobs up and down as if
   hovering in the air while its shadow stays on the ground.
 - Soft drop shadow (can be turned off).
@@ -63,6 +72,9 @@ Right-click the tray icon (Otto's face) to open the menu:
     half and one and a half times this value.
   - **Max animation speed when dragging**: 4 to 30 fps, or unlimited. The run
     cycle follows the drag speed but never goes faster than this.
+  - **Slingshot (hold while pressing)**: the keys to hold. If none is selected,
+    slingshot mode is off.
+  - **After a launch**: walk back, or stay where it lands.
   - **Idle mode**: Still or Floating.
   - **Always on top**, **Soft shadow**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
@@ -121,6 +133,12 @@ in `src/platform.rs`, using the `windows` crate:
   steals focus.
 - **Click-through on transparent pixels**: `SetWindowRgn` with the outline of
   the current frame.
+- **The slingshot overlay**: a transparent window over the monitor's work area,
+  created only while a shot lasts. `WS_EX_LAYERED | WS_EX_TRANSPARENT` makes it
+  ignore the mouse, so the desktop stays usable underneath. gpui draws
+  everything in it: the fork and rubber bands (`canvas` + `PathBuilder`
+  strokes), the trajectory dots, the smoke (blurred `BoxShadow`s), the sparks
+  and the shock rings.
 - **Turning always-on-top off** (`HWND_NOTOPMOST`), autostart in the registry,
   UI language detection and the single-instance mutex.
 
@@ -134,6 +152,7 @@ src/main.rs         entry point
 src/app.rs          global state, tray menu, opening windows, applying settings
 src/pet_view.rs     the pet window: animation state machine, drag, click, sleep
 src/pet.rs          codex-pet loader (pet.json + spritesheet, shadow, hit regions)
+src/slingshot.rs    slingshot overlay: aiming, physics, smoke, sparks
 src/windows_ui.rs   Options and About windows
 src/platform.rs     Win32 helpers (no-op fallbacks on other OSes)
 src/config.rs       settings file
@@ -147,3 +166,7 @@ docs/               codex-pet format notes and screenshots
 | Options (Español)                       | Options (English)                       | About                                |
 |-----------------------------------------|-----------------------------------------|--------------------------------------|
 | ![](docs/screenshots/options-es.png)    | ![](docs/screenshots/options-en.png)    | ![](docs/screenshots/about-es.png)   |
+
+| Slingshot: aiming                          | Slingshot: hitting the floor               |
+|--------------------------------------------|--------------------------------------------|
+| ![](docs/screenshots/slingshot-aim.png)    | ![](docs/screenshots/slingshot-sparks.png) |
