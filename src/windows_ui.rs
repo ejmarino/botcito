@@ -1,7 +1,10 @@
 //! "Options" and "About" dialog windows.
 
 use crate::app::{self, AppState};
-use crate::config::{Config, MAX_SCALE, MAX_SLEEP_MINUTES, MIN_SCALE, MIN_SLEEP_MINUTES};
+use crate::config::{
+    Config, DRAG_FPS_CHOICES, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES, MIN_BLINK_SECS,
+    MIN_SCALE, MIN_SLEEP_MINUTES,
+};
 use crate::i18n::{self, t, tf};
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
@@ -60,22 +63,33 @@ fn row(label: String, control: impl IntoElement) -> impl IntoElement {
         .child(control)
 }
 
+/// On/off switch: a pill with a sliding knob.
 fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl IntoElement {
+    let (track, knob_offset) = if value {
+        (accent(), px(20.))
+    } else {
+        (rgb(0xc4ccd4).into(), px(2.))
+    };
     div()
-        .flex()
-        .gap_1()
-        .child(button(
-            (id, 1usize),
-            t("options.on"),
-            value,
-            move |_, _, cx| app::update_config(cx, |c| set(c, true)),
-        ))
-        .child(button(
-            (id, 0usize),
-            t("options.off"),
-            !value,
-            move |_, _, cx| app::update_config(cx, |c| set(c, false)),
-        ))
+        .id(id)
+        .relative()
+        .w(px(42.))
+        .h(px(24.))
+        .rounded_full()
+        .bg(track)
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.85))
+        .on_click(move |_, _, cx| app::update_config(cx, |c| set(c, !value)))
+        .child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .left(knob_offset)
+                .size(px(20.))
+                .rounded_full()
+                .bg(gpui::white())
+                .shadow_sm(),
+        )
 }
 
 fn stepper(
@@ -106,6 +120,16 @@ fn page(window: &mut Window, title: String, children: Vec<AnyElement>) -> impl I
         .flex_col()
         .gap_1()
         .children(children)
+}
+
+/// Moves to the previous/next entry of `DRAG_FPS_CHOICES` (unlimited is last).
+fn step_fps(current: u32, delta: i32) -> u32 {
+    let i = DRAG_FPS_CHOICES
+        .iter()
+        .position(|&f| f == current)
+        .unwrap_or(0) as i32;
+    let i = (i + delta).clamp(0, DRAG_FPS_CHOICES.len() as i32 - 1);
+    DRAG_FPS_CHOICES[i as usize]
 }
 
 pub struct OptionsView;
@@ -216,6 +240,54 @@ impl Render for OptionsView {
                             c.sleep_after_secs = m.clamp(MIN_SLEEP_MINUTES, MAX_SLEEP_MINUTES) * 60;
                         })
                     },
+                ),
+            )
+            .into_any_element(),
+        );
+
+        // Blink frequency
+        children.push(
+            row(
+                t("options.blink_every"),
+                stepper(
+                    "blink",
+                    tf(
+                        "options.seconds",
+                        &[("n", &cfg.blink_every_secs.to_string())],
+                    ),
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.blink_every_secs = c
+                                .blink_every_secs
+                                .saturating_sub(1)
+                                .clamp(MIN_BLINK_SECS, MAX_BLINK_SECS)
+                        })
+                    },
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.blink_every_secs =
+                                (c.blink_every_secs + 1).clamp(MIN_BLINK_SECS, MAX_BLINK_SECS)
+                        })
+                    },
+                ),
+            )
+            .into_any_element(),
+        );
+
+        // Drag animation speed limit
+        let fps_label = if cfg.drag_max_fps == 0 {
+            t("options.unlimited")
+        } else {
+            tf("options.fps", &[("n", &cfg.drag_max_fps.to_string())])
+        };
+        children.push(
+            row(
+                t("options.drag_max_fps"),
+                stepper(
+                    "dragfps",
+                    fps_label,
+                    |cx| app::update_config(cx, |c| c.drag_max_fps = step_fps(c.drag_max_fps, -1)),
+                    |cx| app::update_config(cx, |c| c.drag_max_fps = step_fps(c.drag_max_fps, 1)),
                 ),
             )
             .into_any_element(),

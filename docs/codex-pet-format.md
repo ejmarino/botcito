@@ -91,8 +91,8 @@ of each row at load time and clamps to what the pet provides.
 | Botcito behaviour               | Row / frames used                                              |
 |---------------------------------|----------------------------------------------------------------|
 | Resting                         | Row 0, frame 0 held                                            |
-| Blink (every 2.5-7 s, random)   | Row 0 played once with the timings above                       |
-| Dragging to the right / left    | Row 1 / row 2 looped at 120 ms per frame                       |
+| Blink (random, around the configured average) | Row 0 played once with the timings above                       |
+| Dragging to the right / left    | Row 1 / row 2; one frame per ~14 px dragged, capped by the max fps setting |
 | Clicked while awake             | Row 3 (waving) played twice                                    |
 | Falling asleep                  | Row 5 frames 0-4, slowed down                                  |
 | Sleeping                        | Row 5 frames 4-5 (eyes closed) looped slowly, plus floating "z"s |

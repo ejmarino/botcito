@@ -7,6 +7,10 @@ pub const MIN_SCALE: f32 = 0.3;
 pub const MAX_SCALE: f32 = 2.0;
 pub const MIN_SLEEP_MINUTES: u64 = 1;
 pub const MAX_SLEEP_MINUTES: u64 = 120;
+pub const MIN_BLINK_SECS: u64 = 1;
+pub const MAX_BLINK_SECS: u64 = 60;
+/// Choices for the drag animation speed limit; 0 means unlimited.
+pub const DRAG_FPS_CHOICES: &[u32] = &[4, 6, 8, 10, 12, 15, 20, 24, 30, 0];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -17,6 +21,10 @@ pub struct Config {
     pub scale: f32,
     /// Seconds without interaction before the pet falls asleep.
     pub sleep_after_secs: u64,
+    /// Average seconds between blinks (actual interval is random, 0.5x to 1.5x).
+    pub blink_every_secs: u64,
+    /// Max frames per second of the running animation while dragging; 0 = unlimited.
+    pub drag_max_fps: u32,
     pub always_on_top: bool,
     pub shadow: bool,
     pub start_with_windows: bool,
@@ -32,6 +40,8 @@ impl Default for Config {
             pet_dir: None,
             scale: 0.7,
             sleep_after_secs: 120,
+            blink_every_secs: 5,
+            drag_max_fps: 12,
             always_on_top: true,
             shadow: true,
             start_with_windows: false,
@@ -62,6 +72,10 @@ impl Config {
         cfg.sleep_after_secs = cfg
             .sleep_after_secs
             .clamp(MIN_SLEEP_MINUTES * 60, MAX_SLEEP_MINUTES * 60);
+        cfg.blink_every_secs = cfg.blink_every_secs.clamp(MIN_BLINK_SECS, MAX_BLINK_SECS);
+        if !DRAG_FPS_CHOICES.contains(&cfg.drag_max_fps) {
+            cfg.drag_max_fps = Config::default().drag_max_fps;
+        }
         cfg
     }
 

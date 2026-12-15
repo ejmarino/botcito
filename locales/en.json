@@ -19,13 +19,16 @@
   "options.autostart": "Start with Windows",
   "options.language": "Idioma / Language",
   "options.language_auto": "Automatic",
-  "options.on": "On",
-  "options.off": "Off",
   "options.close": "Close",
   "options.saved_to": "Settings are saved to {path}",
   "about.title": "About Botcito",
   "about.version": "Version {version}",
   "about.tagline": "A little desktop pet, compatible with Codex pets.",
   "about.pet": "Current pet",
-  "about.close": "Close"
+  "about.close": "Close",
+  "options.blink_every": "Blink every (average)",
+  "options.seconds": "{n} s",
+  "options.drag_max_fps": "Max animation speed when dragging",
+  "options.fps": "{n} fps",
+  "options.unlimited": "Unlimited"
 }

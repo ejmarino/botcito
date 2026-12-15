@@ -12,13 +12,14 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   pet is visible, and clicks on transparent pixels go through to the window below.
 - Starts in the bottom-right corner, above the taskbar. Drag it anywhere; the
   position is remembered between runs.
-- Blinks every few seconds, at random intervals.
+- Blinks at random intervals around a configurable average (5 s by default).
 - Falls asleep after a configurable time without interaction (2 minutes by
   default), with floating "z"s. Click it to wake it up; click it while awake and
   it waves.
 - While you drag it, it runs facing the direction of the drag. The run cycle
   speeds up or slows down with the drag speed. It goes back to idle when you
-  release it.
+  release it. You can cap the frame rate of that animation (12 fps by default), so
+  pets that look odd when they run too fast stay smooth.
 - Soft drop shadow (can be turned off).
 - System tray icon with **Options**, **About...** and **Quit**.
 - English and Spanish UI. The language follows Windows by default.
@@ -56,7 +57,11 @@ Right-click the tray icon (Otto's face) to open the menu:
     to the bundled pet.
   - **Size**: 30% to 200% of the native 192x208 frame.
   - **Fall asleep after**: 1 to 120 minutes.
-  - **Always on top**, **Soft shadow**, **Start with Windows**: on/off.
+  - **Blink every (average)**: 1 to 60 seconds. Each interval is random, between
+    half and one and a half times this value.
+  - **Max animation speed when dragging**: 4 to 30 fps, or unlimited. The run
+    cycle follows the drag speed but never goes faster than this.
+  - **Always on top**, **Soft shadow**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
   - **Language**: Automatic, English or Español.
 - **About...**: app name, version, and the current pet's name and description.

@@ -111,6 +111,11 @@ struct Drag {
     last_pos: (i32, i32),
     /// Total distance travelled while dragging, drives the running frames.
     distance: f32,
+    /// Running-cycle frame index shown while dragging.
+    frame: usize,
+    /// Distance steps (`distance / stride`) already turned into frames.
+    consumed_steps: usize,
+    last_step: Instant,
     moved: bool,
 }
 
@@ -126,11 +131,14 @@ pub struct PetView {
     region_dirty: bool,
     /// Pet scale times display scale factor, refreshed every tick.
     stride_scale: f32,
+    redraw_until: Instant,
     _ticker: Task<()>,
 }
 
-fn random_blink_delay() -> Duration {
-    Duration::from_millis(fastrand::u64(2500..7000))
+/// Random delay around the configured average (0.5x to 1.5x).
+fn random_blink_delay(cx: &App) -> Duration {
+    let avg_ms = cx.global::<AppState>().config.blink_every_secs * 1000;
+    Duration::from_millis(fastrand::u64(avg_ms / 2..=avg_ms * 3 / 2))
 }
 
 /// Logical window size for a scale factor.
@@ -157,11 +165,12 @@ impl PetView {
             anim: Anim::Rest,
             anim_start: now,
             last_interaction: now,
-            next_blink: now + random_blink_delay(),
+            next_blink: now + random_blink_delay(cx),
             drag: None,
             shown: None,
             region_dirty: true,
             stride_scale: 1.0,
+            redraw_until: now,
             _ticker: ticker,
         };
         view.place_initially(window, cx);
@@ -212,14 +221,31 @@ impl PetView {
             let (w, hh) = self.physical_size(window, cx);
             if (w, hh) != (old.w, old.h) {
                 // Keep the feet where they were: anchor bottom-center.
-                let x = old.x + (old.w - w) / 2;
-                let y = old.y + old.h - hh;
-                platform::set_window_rect(h, platform::Rect { x, y, w, h: hh });
+                let rect = platform::Rect {
+                    x: old.x + (old.w - w) / 2,
+                    y: old.y + old.h - hh,
+                    w,
+                    h: hh,
+                };
+                // Resizing synchronously here (inside a gpui update) re-enters gpui's
+                // WM_SIZE handling while the app is borrowed, and the renderer keeps the
+                // old size until something else redraws. Resize from a separate task.
+                cx.spawn_in(window, async move |this, cx| {
+                    platform::set_window_rect(h, rect);
+                    let _ = this.update(cx, |this, cx| this.force_redraw(cx));
+                })
+                .detach();
             }
             platform::set_topmost(h, cfg.always_on_top);
         }
+        self.force_redraw(cx);
+    }
+
+    /// Redraws (and rebuilds the hit region) on every tick for a short while.
+    fn force_redraw(&mut self, cx: &mut Context<Self>) {
         self.region_dirty = true;
         self.shown = None;
+        self.redraw_until = Instant::now() + Duration::from_millis(400);
         cx.notify();
     }
 
@@ -234,9 +260,7 @@ impl PetView {
     fn current_frame(&self, now: Instant) -> ((usize, usize), bool) {
         let s = seq(self.anim);
         if let (Some(drag), Anim::DragLeft | Anim::DragRight) = (self.drag, self.anim) {
-            let stride = DRAG_STRIDE * self.stride_scale;
-            let i = (drag.distance / stride.max(1.0)) as usize % s.frames.len();
-            return ((s.row, s.frames[i].0), false);
+            return ((s.row, s.frames[drag.frame % s.frames.len()].0), false);
         }
         let total: u64 = s.frames.iter().map(|f| f.1).sum();
         let mut t = now.duration_since(self.anim_start).as_millis() as u64;
@@ -269,8 +293,34 @@ impl PetView {
             last_x: cursor.0,
             last_pos: cursor,
             distance: 0.0,
+            frame: 0,
+            consumed_steps: 0,
+            last_step: Instant::now(),
             moved: false,
         });
+    }
+
+    /// Advances the running cycle in proportion to the distance dragged, but never
+    /// faster than the configured frame-rate limit. Excess distance is dropped so
+    /// the animation stops as soon as the mouse does.
+    fn advance_drag_frame(&self, drag: &mut Drag, now: Instant, cx: &App) {
+        let stride = (DRAG_STRIDE * self.stride_scale).max(1.0);
+        let steps = (drag.distance / stride) as usize;
+        if steps <= drag.consumed_steps {
+            return;
+        }
+        let max_fps = cx.global::<AppState>().config.drag_max_fps;
+        if max_fps == 0 {
+            drag.frame += steps - drag.consumed_steps;
+        } else {
+            let min_gap = Duration::from_secs_f32(1.0 / max_fps as f32);
+            if now.duration_since(drag.last_step) < min_gap {
+                return;
+            }
+            drag.frame += 1;
+        }
+        drag.consumed_steps = steps;
+        drag.last_step = now;
     }
 
     fn on_click(&mut self) {
@@ -293,7 +343,7 @@ impl PetView {
                 if drag.moved {
                     self.last_interaction = now;
                     self.set_anim(Anim::Rest);
-                    self.next_blink = now + random_blink_delay();
+                    self.next_blink = now + random_blink_delay(cx);
                     if let Some(h) = self.handle {
                         let r = platform::window_rect(h);
                         crate::app::update_config(cx, |c| c.position = Some([r.x, r.y]));
@@ -324,6 +374,7 @@ impl PetView {
                     drag.distance +=
                         (((cursor.0 - lx).pow(2) + (cursor.1 - ly).pow(2)) as f32).sqrt();
                     drag.last_pos = cursor;
+                    self.advance_drag_frame(&mut drag, now, cx);
                     let step = cursor.0 - drag.last_x;
                     if step > 1 {
                         self.set_anim(Anim::DragRight);
@@ -343,7 +394,7 @@ impl PetView {
                     Anim::FallAsleep => self.set_anim(Anim::Sleep),
                     _ => {
                         self.set_anim(Anim::Rest);
-                        self.next_blink = now + random_blink_delay();
+                        self.next_blink = now + random_blink_delay(cx);
                     }
                 }
             }
@@ -355,6 +406,9 @@ impl PetView {
         }
 
         let (frame, _) = self.current_frame(now);
+        if now < self.redraw_until {
+            self.region_dirty = true;
+        }
         if self.shown != Some(frame) || self.region_dirty {
             self.shown = Some(frame);
             self.update_region(window, cx);

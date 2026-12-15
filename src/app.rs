@@ -285,7 +285,7 @@ pub fn open_options(cx: &mut App) {
         return;
     }
     let task = cx.open_window(
-        dialog_options(t("options.title"), 520., 640., cx),
+        dialog_options(t("options.title"), 540., 700., cx),
         |_, cx| cx.new(|_| OptionsView),
     );
     cx.spawn(async move |cx| {

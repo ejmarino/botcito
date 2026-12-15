@@ -19,13 +19,16 @@
   "options.autostart": "Iniciar con Windows",
   "options.language": "Idioma / Language",
   "options.language_auto": "Automático",
-  "options.on": "Sí",
-  "options.off": "No",
   "options.close": "Cerrar",
   "options.saved_to": "La configuración se guarda en {path}",
   "about.title": "Acerca de Botcito",
   "about.version": "Versión {version}",
   "about.tagline": "Una pequeña mascota de escritorio, compatible con las mascotas de Codex.",
   "about.pet": "Mascota actual",
-  "about.close": "Cerrar"
+  "about.close": "Cerrar",
+  "options.blink_every": "Parpadear cada (promedio)",
+  "options.seconds": "{n} s",
+  "options.drag_max_fps": "Velocidad máx. de animación al arrastrar",
+  "options.fps": "{n} fps",
+  "options.unlimited": "Sin límite"
 }
