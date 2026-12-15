@@ -30,11 +30,14 @@ const MAX_SPEED: f32 = 3200.0;
 /// Acceleration available to escape (logical px/s² at 100%).
 const ESCAPE_ACCEL: f32 = 26000.0;
 /// Gentle braking once safe (logical px/s²).
-const BRAKE_ACCEL: f32 = 900.0;
+const BRAKE_ACCEL: f32 = 350.0;
 /// Steepness of the exponential speed-vs-distance curve.
 const EXP_STEEPNESS: f32 = 3.0;
 /// How long the pet glares before running.
 const ANNOYED_FOR: Duration = Duration::from_millis(700);
+/// Clicks right after activation are ignored for this long, so an extra click
+/// in the burst that annoyed the pet does not grab it straight away.
+const GRAB_GRACE: Duration = Duration::from_secs(1);
 /// Stopped for this long (and safe) = mode over.
 const CALM_FOR: Duration = Duration::from_millis(800);
 
@@ -178,7 +181,11 @@ impl StalkedView {
             self.pos.0 + bx1,
             self.pos.1 + by1,
         );
-        if let Some(cursor) = self.catcher.check(self.area, body, 4. * self.sf) {
+        let can_grab = now.duration_since(self.started) >= GRAB_GRACE;
+        if let Some(cursor) = self
+            .catcher
+            .check_if(can_grab, self.area, body, 4. * self.sf)
+        {
             let (x, y) = self.screen_pos();
             self.finished = true;
             overlay::finish(Outcome::Caught { x, y, cursor }, window, cx);

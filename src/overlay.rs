@@ -101,6 +101,18 @@ impl Catcher {
         body: (f32, f32, f32, f32),
         pad: f32,
     ) -> Option<(i32, i32)> {
+        self.check_if(true, area, body, pad)
+    }
+
+    /// Like [`check`](Self::check), but presses only count when `enabled`;
+    /// otherwise they are still swallowed (not passed to the window below).
+    pub fn check_if(
+        &mut self,
+        enabled: bool,
+        area: Rect,
+        body: (f32, f32, f32, f32),
+        pad: f32,
+    ) -> Option<(i32, i32)> {
         let (sx, sy) = platform::cursor_pos();
         let (x, y) = ((sx - area.x) as f32, (sy - area.y) as f32);
         let over_pet =
@@ -111,6 +123,6 @@ impl Catcher {
         let down = platform::primary_button_down();
         let pressed = down && !self.button_was_down;
         self.button_was_down = down;
-        (pressed && over_pet).then_some((sx, sy))
+        (enabled && pressed && over_pet).then_some((sx, sy))
     }
 }
