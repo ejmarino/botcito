@@ -29,6 +29,20 @@ impl Modifiers {
     }
 }
 
+/// Visual effect of the pet's propulsion in stalked mode.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Thruster {
+    #[default]
+    Fire,
+    Bubbles,
+}
+
+pub const MIN_STALKED_CLICKS: u32 = 3;
+pub const MAX_STALKED_CLICKS: u32 = 30;
+pub const MIN_STALKED_SPEED: u32 = 25;
+pub const MAX_STALKED_SPEED: u32 = 300;
+
 /// How the pet behaves while it is not being dragged.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +74,11 @@ pub struct Config {
     pub slingshot_return_home: bool,
     /// Show the dotted trajectory preview while aiming.
     pub slingshot_trajectory: bool,
+    /// Consecutive clicks that annoy the pet into stalked mode; 0 = off.
+    pub stalked_clicks: u32,
+    /// Escape speed in stalked mode, percent of the default.
+    pub stalked_speed: u32,
+    pub stalked_effect: Thruster,
     pub always_on_top: bool,
     pub shadow: bool,
     pub start_with_windows: bool,
@@ -84,6 +103,9 @@ impl Default for Config {
             },
             slingshot_return_home: true,
             slingshot_trajectory: true,
+            stalked_clicks: 10,
+            stalked_speed: 100,
+            stalked_effect: Thruster::Fire,
             always_on_top: true,
             shadow: true,
             start_with_windows: false,
@@ -114,6 +136,14 @@ impl Config {
         cfg.sleep_after_secs = cfg
             .sleep_after_secs
             .clamp(MIN_SLEEP_MINUTES * 60, MAX_SLEEP_MINUTES * 60);
+        if cfg.stalked_clicks != 0 {
+            cfg.stalked_clicks = cfg
+                .stalked_clicks
+                .clamp(MIN_STALKED_CLICKS, MAX_STALKED_CLICKS);
+        }
+        cfg.stalked_speed = cfg
+            .stalked_speed
+            .clamp(MIN_STALKED_SPEED, MAX_STALKED_SPEED);
         cfg.blink_every_secs = cfg.blink_every_secs.clamp(MIN_BLINK_SECS, MAX_BLINK_SECS);
         if !DRAG_FPS_CHOICES.contains(&cfg.drag_max_fps) {
             cfg.drag_max_fps = Config::default().drag_max_fps;

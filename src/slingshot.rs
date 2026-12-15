@@ -11,12 +11,10 @@
 
 use crate::app::AppState;
 use crate::pet::{CELL_H, CELL_W, Pet, row};
-use crate::pet_view::PetView;
 use crate::platform::{self, Handle, Rect};
 use gpui::{
-    App, AppContext, Bounds, BoxShadow, Context, Hsla, IntoElement, ParentElement, PathBuilder,
-    Render, Styled, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, canvas, div, hsla, img, point, px, size,
+    App, BoxShadow, Context, Hsla, IntoElement, ParentElement, PathBuilder, Render, Styled, Task,
+    Window, canvas, div, hsla, img, point, px,
 };
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -40,17 +38,7 @@ const MIN_PULL: f32 = 12.0;
 /// Safety net: never keep the overlay longer than this.
 const MAX_FLIGHT: Duration = Duration::from_secs(15);
 
-/// What the pet window should do once the slingshot ends.
-pub enum Outcome {
-    /// The pull was too short; nothing moved.
-    Cancelled,
-    /// Pet window top-left (screen, physical px) where it came to rest, and
-    /// where it was released from (the "home" it may walk back to).
-    Landed { x: i32, y: i32, home: (i32, i32) },
-    /// Grabbed with the mouse mid-flight: pet window top-left and the cursor
-    /// (screen, physical px). The pet window continues as a normal drag.
-    Caught { x: i32, y: i32, cursor: (i32, i32) },
-}
+pub use crate::overlay::Outcome;
 
 pub struct Launch {
     pub pet: Rc<Pet>,
@@ -65,37 +53,9 @@ pub struct Launch {
 pub fn start(launch: Launch, cx: &mut App) {
     let r = launch.pet_rect;
     let area = platform::work_area_at(r.x + r.w / 2, r.y + r.h / 2);
-    let options = WindowOptions {
-        // Placed precisely (in physical pixels) right after creation.
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(0.), px(0.)),
-            size(px(area.w as f32), px(area.h as f32)),
-        ))),
-        titlebar: None,
-        kind: WindowKind::PopUp,
-        focus: false,
-        show: true,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        window_background: WindowBackgroundAppearance::Transparent,
-        app_id: Some("botcito".into()),
-        ..Default::default()
-    };
-    let task = cx.open_window(options, move |window, cx| {
-        if let Some(h) = platform::handle_of(window) {
-            platform::prepare_pet_window(h);
-            platform::make_click_through(h);
-            platform::set_window_rect(h, area);
-        }
-        cx.new(|cx| SlingshotView::new(launch, area, window, cx))
+    crate::overlay::open(area, cx, move |window, cx| {
+        SlingshotView::new(launch, area, window, cx)
     });
-    cx.spawn(async move |_| {
-        if let Err(e) = task.await {
-            eprintln!("botcito: could not open the slingshot overlay: {e:#}");
-        }
-    })
-    .detach();
 }
 
 enum Phase {
@@ -134,10 +94,7 @@ pub struct SlingshotView {
     pet: Rc<Pet>,
     pet_handle: Handle,
     pet_hidden: bool,
-    /// The overlay's own window, to let clicks through except over the pet.
-    overlay_handle: Option<Handle>,
-    /// Primary button state on the previous tick (to detect new presses).
-    button_was_down: bool,
+    catcher: crate::overlay::Catcher,
     area: Rect,
     /// Overlay scale factor (physical px per logical px).
     sf: f32,
@@ -200,8 +157,7 @@ impl SlingshotView {
             pet: launch.pet,
             pet_handle: launch.pet_handle,
             pet_hidden: false,
-            overlay_handle: platform::handle_of(window),
-            button_was_down: true,
+            catcher: crate::overlay::Catcher::new(window),
             area,
             sf: window.scale_factor(),
             win: (r.w as f32, r.h as f32),
@@ -250,32 +206,17 @@ impl SlingshotView {
     /// The overlay only stops letting clicks through while the cursor is over the
     /// pet, so that press is not delivered to the window underneath.
     fn try_catch(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (sx, sy) = platform::cursor_pos();
-        let (x, y) = ((sx - self.area.x) as f32, (sy - self.area.y) as f32);
-        let pad = 8. * self.sf;
         let (bx0, by0, bx1, by1) = self.body;
-        let over_pet = x >= self.pos.0 + bx0 - pad
-            && x <= self.pos.0 + bx1 + pad
-            && y >= self.pos.1 + by0 - pad
-            && y <= self.pos.1 + by1 + pad;
-        if let Some(h) = self.overlay_handle {
-            platform::set_click_through(h, !over_pet);
-        }
-        let down = platform::primary_button_down();
-        let pressed = down && !self.button_was_down;
-        self.button_was_down = down;
-        if pressed && over_pet {
-            let px_ = self.area.x + self.pos.0.round() as i32;
-            let py_ = self.area.y + self.pos.1.round() as i32;
-            self.finish(
-                Outcome::Caught {
-                    x: px_,
-                    y: py_,
-                    cursor: (sx, sy),
-                },
-                window,
-                cx,
-            );
+        let body = (
+            self.pos.0 + bx0,
+            self.pos.1 + by0,
+            self.pos.0 + bx1,
+            self.pos.1 + by1,
+        );
+        if let Some(cursor) = self.catcher.check(self.area, body, 8. * self.sf) {
+            let x = self.area.x + self.pos.0.round() as i32;
+            let y = self.area.y + self.pos.1.round() as i32;
+            self.finish(Outcome::Caught { x, y, cursor }, window, cx);
             return true;
         }
         false
@@ -563,15 +504,7 @@ impl SlingshotView {
 
     fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         self.finished = true;
-        let pet_window: Option<WindowHandle<PetView>> = cx.global::<AppState>().pet_window;
-        window.remove_window();
-        cx.defer(move |cx| {
-            if let Some(handle) = pet_window {
-                let _ = handle.update(cx, |view, window, cx| {
-                    view.end_slingshot(outcome, window, cx)
-                });
-            }
-        });
+        crate::overlay::finish(outcome, window, cx);
     }
 
     /// Pet frame for the current phase (no dedicated "scared" row exists).

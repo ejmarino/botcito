@@ -4,10 +4,12 @@
 mod app;
 mod config;
 mod i18n;
+mod overlay;
 mod pet;
 mod pet_view;
 mod platform;
 mod slingshot;
+mod stalked;
 mod windows_ui;
 
 use gpui::QuitMode;

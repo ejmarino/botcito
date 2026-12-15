@@ -3,7 +3,8 @@
 use crate::app::{self, AppState};
 use crate::config::{
     Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
-    MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES, Modifiers,
+    MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
+    MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, Thruster,
 };
 use crate::i18n::{self, t, tf};
 use gpui::{
@@ -353,6 +354,85 @@ impl Render for OptionsView {
                 toggle("trajectory", cfg.slingshot_trajectory, |c, v| {
                     c.slingshot_trajectory = v
                 }),
+            )
+            .into_any_element(),
+        );
+
+        // Stalked mode
+        let clicks_label = if cfg.stalked_clicks == 0 {
+            t("options.off_short")
+        } else {
+            tf("options.clicks", &[("n", &cfg.stalked_clicks.to_string())])
+        };
+        children.push(
+            row(
+                t("options.stalked_clicks"),
+                stepper(
+                    "stalked-clicks",
+                    clicks_label,
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.stalked_clicks = match c.stalked_clicks {
+                                n if n <= MIN_STALKED_CLICKS => 0,
+                                n => n - 1,
+                            }
+                        })
+                    },
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.stalked_clicks = match c.stalked_clicks {
+                                0 => MIN_STALKED_CLICKS,
+                                n => (n + 1).min(MAX_STALKED_CLICKS),
+                            }
+                        })
+                    },
+                ),
+            )
+            .into_any_element(),
+        );
+        children.push(
+            row(
+                t("options.stalked_speed"),
+                stepper(
+                    "stalked-speed",
+                    format!("{}%", cfg.stalked_speed),
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.stalked_speed = c
+                                .stalked_speed
+                                .saturating_sub(25)
+                                .clamp(MIN_STALKED_SPEED, MAX_STALKED_SPEED)
+                        })
+                    },
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.stalked_speed =
+                                (c.stalked_speed + 25).clamp(MIN_STALKED_SPEED, MAX_STALKED_SPEED)
+                        })
+                    },
+                ),
+            )
+            .into_any_element(),
+        );
+        let effect = cfg.stalked_effect;
+        children.push(
+            row(
+                t("options.stalked_effect"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button(
+                        "fx-fire",
+                        t("options.effect_fire"),
+                        effect == Thruster::Fire,
+                        |_, _, cx| app::update_config(cx, |c| c.stalked_effect = Thruster::Fire),
+                    ))
+                    .child(button(
+                        "fx-bubbles",
+                        t("options.effect_bubbles"),
+                        effect == Thruster::Bubbles,
+                        |_, _, cx| app::update_config(cx, |c| c.stalked_effect = Thruster::Bubbles),
+                    )),
             )
             .into_any_element(),
         );

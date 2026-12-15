@@ -144,8 +144,11 @@ pub struct PetView {
     born: Instant,
     /// Float offset (whole cell pixels) the current hit region was built for.
     region_float: i32,
+    /// Recent consecutive clicks (for stalked mode).
+    click_streak: u32,
+    last_click: Instant,
     /// The slingshot overlay owns the pet right now.
-    in_slingshot: bool,
+    in_overlay: bool,
     /// Walking back to this window position (screen px) after a slingshot.
     walk_to: Option<(f32, f32)>,
     /// Exact window position while walking (sub-pixel).
@@ -192,7 +195,9 @@ impl PetView {
             last_tick: now,
             born: now,
             region_float: 0,
-            in_slingshot: false,
+            in_overlay: false,
+            click_streak: 0,
+            last_click: now,
             walk_to: None,
             walk_pos: (0., 0.),
             _ticker: ticker,
@@ -320,7 +325,7 @@ impl PetView {
 
     fn on_press(&mut self, _: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
-        if self.in_slingshot {
+        if self.in_overlay {
             return;
         }
         let cursor = platform::cursor_pos();
@@ -328,7 +333,7 @@ impl PetView {
         self.walk_to = None;
         let keys = cx.global::<AppState>().config.slingshot_keys;
         if !keys.is_empty() && platform::modifiers_down() == keys {
-            self.in_slingshot = true;
+            self.in_overlay = true;
             self.drag = None;
             self.last_interaction = Instant::now();
             crate::slingshot::start(
@@ -379,17 +384,17 @@ impl PetView {
     }
 
     /// Called by the slingshot overlay when the pet comes to rest (or the shot is cancelled).
-    pub fn end_slingshot(
+    pub fn end_overlay(
         &mut self,
-        outcome: crate::slingshot::Outcome,
+        outcome: crate::overlay::Outcome,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.in_slingshot = false;
+        self.in_overlay = false;
         let now = Instant::now();
         self.last_interaction = now;
         let Some(h) = self.handle else { return };
-        if let crate::slingshot::Outcome::Caught { x, y, cursor } = outcome {
+        if let crate::overlay::Outcome::Caught { x, y, cursor } = outcome {
             // Grabbed mid-air: keep following the mouse as a regular drag.
             platform::move_window(h, x, y);
             self.walk_to = None;
@@ -406,7 +411,14 @@ impl PetView {
             });
             self.set_anim(Anim::DragRight);
         }
-        if let crate::slingshot::Outcome::Landed { x, y, home } = outcome {
+        if let crate::overlay::Outcome::Settled { x, y } = outcome {
+            platform::move_window(h, x, y);
+            self.walk_to = None;
+            self.set_anim(Anim::Rest);
+            self.next_blink = now + random_blink_delay(cx);
+            crate::app::update_config(cx, |c| c.position = Some([x, y]));
+        }
+        if let crate::overlay::Outcome::Landed { x, y, home } = outcome {
             platform::move_window(h, x, y);
             // "Gets up" with a jump first, then maybe walks back to where it was released.
             self.set_anim(Anim::Wake);
@@ -454,8 +466,32 @@ impl PetView {
         true
     }
 
-    fn on_click(&mut self) {
-        self.last_interaction = Instant::now();
+    fn on_click(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.last_interaction = now;
+        // Too many clicks in a row annoy it into stalked mode.
+        let needed = cx.global::<AppState>().config.stalked_clicks;
+        if now.duration_since(self.last_click) > Duration::from_millis(600) {
+            self.click_streak = 0;
+        }
+        self.last_click = now;
+        self.click_streak += 1;
+        if needed > 0 && self.click_streak >= needed {
+            self.click_streak = 0;
+            if let Some(h) = self.handle {
+                self.in_overlay = true;
+                self.walk_to = None;
+                crate::stalked::start(
+                    crate::stalked::Start {
+                        pet: self.pet.clone(),
+                        pet_handle: h,
+                        pet_rect: platform::window_rect(h),
+                    },
+                    cx,
+                );
+                return;
+            }
+        }
         if self.is_asleep() {
             self.set_anim(Anim::Wake);
         } else {
@@ -468,7 +504,7 @@ impl PetView {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.1);
         self.last_tick = now;
-        if self.in_slingshot {
+        if self.in_overlay {
             return Duration::from_millis(50);
         }
         self.stride_scale = cx.global::<AppState>().config.scale * window.scale_factor();
@@ -485,7 +521,7 @@ impl PetView {
                         crate::app::update_config(cx, |c| c.position = Some([r.x, r.y]));
                     }
                 } else {
-                    self.on_click();
+                    self.on_click(cx);
                 }
             } else {
                 let dx = cursor.0 - drag.cursor_start.0;

@@ -39,5 +39,12 @@
   "options.slingshot_after": "Después del tiro",
   "options.return_home": "Volver al punto de lanzamiento",
   "options.stay": "Quedarse donde cae",
-  "options.slingshot_trajectory": "Mostrar trayectoria al apuntar"
+  "options.slingshot_trajectory": "Mostrar trayectoria al apuntar",
+  "options.stalked_clicks": "Se molesta tras (clics seguidos)",
+  "options.off_short": "No",
+  "options.clicks": "{n} clics",
+  "options.stalked_speed": "Velocidad de escape",
+  "options.stalked_effect": "Propulsión",
+  "options.effect_fire": "Fuego",
+  "options.effect_bubbles": "Burbujas"
 }

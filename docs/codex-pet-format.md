@@ -100,6 +100,8 @@ of each row at load time and clamps to what the pet provides.
 | Slingshot: being pulled back    | Row 5 frame 2 (worried eyes); there is no "scared" row          |
 | Slingshot: flying               | Row 1 / row 2 by horizontal direction, cycling faster with speed (capped by the max fps setting) |
 | Slingshot: landed               | Row 5 frame 5 (knocked out), then row 4 to get up              |
+| Stalked: annoyed / slow         | Row 5 frame 2 (frowning eyes) plus a red "!"                  |
+| Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
 | Walking back home               | Row 1 / row 2 looped at 120 ms per frame                       |
 
 Rows 6-8 (waiting, running, review) are loaded but not used yet.

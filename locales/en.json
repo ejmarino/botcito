@@ -39,5 +39,12 @@
   "options.slingshot_after": "After a launch",
   "options.return_home": "Walk back to launch point",
   "options.stay": "Stay where it lands",
-  "options.slingshot_trajectory": "Show trajectory while aiming"
+  "options.slingshot_trajectory": "Show trajectory while aiming",
+  "options.stalked_clicks": "Annoyed after (clicks in a row)",
+  "options.off_short": "Off",
+  "options.clicks": "{n} clicks",
+  "options.stalked_speed": "Escape speed",
+  "options.stalked_effect": "Propulsion",
+  "options.effect_fire": "Fire",
+  "options.effect_bubbles": "Bubbles"
 }
