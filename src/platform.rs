@@ -1,0 +1,317 @@
+//! Thin OS layer for the bits gpui does not expose: window placement in screen
+//! pixels, always-on-top toggling, click-through window regions, the global
+//! cursor, autostart and UI language detection.
+//!
+//! Only Windows is implemented; other targets get inert fallbacks so the rest
+//! of the code stays portable.
+
+pub use imp::*;
+
+/// Screen rectangle in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::Rect;
+    use crate::pet::Run;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, HGDIOBJ, MONITOR_DEFAULTTONULL,
+        MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, RGN_OR, SetWindowRgn,
+    };
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+        HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_EX_NOACTIVATE,
+    };
+    use windows::core::{PCWSTR, w};
+
+    pub type Handle = isize;
+
+    const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const RUN_VALUE: PCWSTR = w!("Botcito");
+
+    fn hwnd(h: Handle) -> HWND {
+        HWND(h as *mut _)
+    }
+
+    pub fn handle_of(window: &gpui::Window) -> Option<Handle> {
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        }
+    }
+
+    /// Keeps clicks on the pet from stealing keyboard focus from other apps.
+    pub fn make_non_activating(h: Handle) {
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+    }
+
+    pub fn window_rect(h: Handle) -> Rect {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(hwnd(h), &mut r).ok() };
+        Rect {
+            x: r.left,
+            y: r.top,
+            w: r.right - r.left,
+            h: r.bottom - r.top,
+        }
+    }
+
+    pub fn move_window(h: Handle, x: i32, y: i32) {
+        unsafe {
+            SetWindowPos(
+                hwnd(h),
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .ok()
+        };
+    }
+
+    pub fn set_window_rect(h: Handle, r: Rect) {
+        unsafe {
+            SetWindowPos(
+                hwnd(h),
+                None,
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .ok()
+        };
+    }
+
+    pub fn set_topmost(h: Handle, topmost: bool) {
+        let after = if topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        unsafe {
+            SetWindowPos(
+                hwnd(h),
+                Some(after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+            .ok()
+        };
+    }
+
+    pub fn cursor_pos() -> (i32, i32) {
+        let mut p = POINT::default();
+        unsafe { GetCursorPos(&mut p).ok() };
+        (p.x, p.y)
+    }
+
+    /// Whether the primary mouse button is currently held (honours swapped buttons).
+    pub fn primary_button_down() -> bool {
+        unsafe {
+            let swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+            let vk = if swapped { VK_RBUTTON } else { VK_LBUTTON };
+            (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0
+        }
+    }
+
+    fn monitor_work_area(x: i32, y: i32, fallback_primary: bool) -> Option<Rect> {
+        unsafe {
+            let flags = if fallback_primary {
+                MONITOR_DEFAULTTOPRIMARY
+            } else {
+                MONITOR_DEFAULTTONULL
+            };
+            let mon = MonitorFromPoint(POINT { x, y }, flags);
+            if mon.is_invalid() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(mon, &mut info).as_bool() {
+                return None;
+            }
+            let r = info.rcWork;
+            Some(Rect {
+                x: r.left,
+                y: r.top,
+                w: r.right - r.left,
+                h: r.bottom - r.top,
+            })
+        }
+    }
+
+    /// Work area (screen minus taskbar) of the primary monitor.
+    pub fn primary_work_area() -> Rect {
+        monitor_work_area(0, 0, true).unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            w: 1280,
+            h: 720,
+        })
+    }
+
+    /// True when the point lies on some monitor.
+    pub fn is_on_screen(x: i32, y: i32) -> bool {
+        monitor_work_area(x, y, false).is_some()
+    }
+
+    /// Clips the window (drawing *and* hit-testing) to the given opaque runs, so
+    /// clicks on transparent pixels fall through to whatever is below the pet.
+    /// `runs` are in cell pixels; `sx`/`sy` map cell pixels to window pixels.
+    pub fn set_window_region(h: Handle, runs: &[Run], sx: f32, sy: f32) {
+        unsafe {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            // Merge identical runs on consecutive rows into taller rectangles.
+            let mut rects: Vec<(u16, u16, u16, u16)> = Vec::new(); // (x0, x1, y0, y1)
+            let mut open: Vec<(u16, u16, u16, u16)> = Vec::new();
+            let mut i = 0;
+            while i < runs.len() {
+                let y = runs[i].0;
+                let mut row = Vec::new();
+                while i < runs.len() && runs[i].0 == y {
+                    row.push((runs[i].1, runs[i].2));
+                    i += 1;
+                }
+                let mut next_open = Vec::new();
+                for (x0, x1) in row {
+                    if let Some(pos) = open.iter().position(|r| r.0 == x0 && r.1 == x1 && r.3 == y)
+                    {
+                        let mut r = open.remove(pos);
+                        r.3 = y + 1;
+                        next_open.push(r);
+                    } else {
+                        next_open.push((x0, x1, y, y + 1));
+                    }
+                }
+                rects.append(&mut open);
+                open = next_open;
+            }
+            rects.append(&mut open);
+            for (x0, x1, y0, y1) in rects {
+                let part = CreateRectRgn(
+                    (x0 as f32 * sx).floor() as i32,
+                    (y0 as f32 * sy).floor() as i32,
+                    (x1 as f32 * sx).ceil() as i32,
+                    (y1 as f32 * sy).ceil() as i32,
+                );
+                CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(HGDIOBJ(part.0));
+            }
+            // The system owns the region after this call.
+            SetWindowRgn(hwnd(h), Some(region), true);
+        }
+    }
+
+    pub fn clear_window_region(h: Handle) {
+        unsafe { SetWindowRgn(hwnd(h), None, true) };
+    }
+
+    /// Windows display language, e.g. `"es-AR"`.
+    pub fn system_ui_language() -> Option<String> {
+        unsafe {
+            let lang = GetUserDefaultUILanguage();
+            let mut buf = [0u16; 85];
+            let len = LCIDToLocaleName(lang as u32, Some(&mut buf), 0);
+            (len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
+        }
+    }
+
+    fn autostart_command() -> Option<String> {
+        let exe = std::env::current_exe().ok()?;
+        Some(format!("\"{}\"", exe.display()))
+    }
+
+    pub fn set_autostart(enabled: bool) {
+        unsafe {
+            if enabled {
+                let Some(cmd) = autostart_command() else {
+                    return;
+                };
+                let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+                let _ = RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    RUN_KEY,
+                    RUN_VALUE,
+                    REG_SZ.0,
+                    Some(wide.as_ptr() as *const _),
+                    (wide.len() * 2) as u32,
+                );
+            } else {
+                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::Rect;
+    use crate::pet::Run;
+
+    pub type Handle = isize;
+
+    pub fn handle_of(_window: &gpui::Window) -> Option<Handle> {
+        None
+    }
+    pub fn make_non_activating(_h: Handle) {}
+    pub fn window_rect(_h: Handle) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+        }
+    }
+    pub fn move_window(_h: Handle, _x: i32, _y: i32) {}
+    pub fn set_window_rect(_h: Handle, _r: Rect) {}
+    pub fn set_topmost(_h: Handle, _topmost: bool) {}
+    pub fn cursor_pos() -> (i32, i32) {
+        (0, 0)
+    }
+    pub fn primary_button_down() -> bool {
+        false
+    }
+    pub fn primary_work_area() -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            w: 1280,
+            h: 720,
+        }
+    }
+    pub fn is_on_screen(_x: i32, _y: i32) -> bool {
+        true
+    }
+    pub fn set_window_region(_h: Handle, _runs: &[Run], _sx: f32, _sy: f32) {}
+    pub fn clear_window_region(_h: Handle) {}
+    pub fn system_ui_language() -> Option<String> {
+        std::env::var("LANG").ok()
+    }
+    pub fn set_autostart(_enabled: bool) {}
+}

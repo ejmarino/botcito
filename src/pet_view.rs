@@ -1,0 +1,458 @@
+//! The floating pet window: animation state machine, dragging and click handling.
+
+use crate::app::AppState;
+use crate::pet::{CELL_H, CELL_W, Pet, row};
+use crate::platform::{self, Handle};
+use gpui::{
+    App, Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Size,
+    Styled, Task, Window, div, img, prelude::*, px, size,
+};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// Pixels the cursor must travel before a press becomes a drag instead of a click.
+const DRAG_THRESHOLD: i32 = 4;
+/// Distance (in physical pixels at 100% pet size) the pet travels per running frame,
+/// so the run cycle speeds up and slows down with the drag speed.
+const DRAG_STRIDE: f32 = 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anim {
+    /// Still, first idle frame.
+    Rest,
+    /// Full idle row once (contains the blink).
+    Blink,
+    /// Waving once or twice (clicked while awake).
+    Wave,
+    /// Jump (clicked while asleep).
+    Wake,
+    /// Slumping into sleep (failed row, slowed down).
+    FallAsleep,
+    /// Looping eyes-closed frames.
+    Sleep,
+    DragRight,
+    DragLeft,
+}
+
+struct Seq {
+    row: usize,
+    frames: &'static [(usize, u64)],
+    looping: bool,
+}
+
+fn seq(anim: Anim) -> Seq {
+    // Frame timings follow the codex-pet guide (see docs/codex-pet-format.md).
+    match anim {
+        Anim::Rest => Seq {
+            row: row::IDLE,
+            frames: &[(0, 1000)],
+            looping: true,
+        },
+        Anim::Blink => Seq {
+            row: row::IDLE,
+            frames: &[(0, 280), (1, 110), (2, 110), (3, 140), (4, 140), (5, 320)],
+            looping: false,
+        },
+        Anim::Wave => Seq {
+            row: row::WAVING,
+            frames: &[
+                (0, 140),
+                (1, 140),
+                (2, 140),
+                (3, 280),
+                (0, 140),
+                (1, 140),
+                (2, 140),
+                (3, 280),
+            ],
+            looping: false,
+        },
+        Anim::Wake => Seq {
+            row: row::JUMPING,
+            frames: &[(0, 140), (1, 140), (2, 140), (3, 140), (4, 280)],
+            looping: false,
+        },
+        Anim::FallAsleep => Seq {
+            row: row::FAILED,
+            frames: &[(0, 260), (1, 260), (2, 300), (3, 360), (4, 500)],
+            looping: false,
+        },
+        Anim::Sleep => Seq {
+            row: row::FAILED,
+            frames: &[(4, 1200), (5, 1200)],
+            looping: true,
+        },
+        Anim::DragRight => Seq {
+            row: row::RUNNING_RIGHT,
+            frames: &[
+                (0, 120),
+                (1, 120),
+                (2, 120),
+                (3, 120),
+                (4, 120),
+                (5, 120),
+                (6, 120),
+                (7, 120),
+            ],
+            looping: true,
+        },
+        Anim::DragLeft => Seq {
+            row: row::RUNNING_LEFT,
+            ..seq(Anim::DragRight)
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    cursor_start: (i32, i32),
+    window_start: (i32, i32),
+    last_x: i32,
+    last_pos: (i32, i32),
+    /// Total distance travelled while dragging, drives the running frames.
+    distance: f32,
+    moved: bool,
+}
+
+pub struct PetView {
+    pub pet: Rc<Pet>,
+    handle: Option<Handle>,
+    anim: Anim,
+    anim_start: Instant,
+    last_interaction: Instant,
+    next_blink: Instant,
+    drag: Option<Drag>,
+    shown: Option<(usize, usize)>,
+    region_dirty: bool,
+    /// Pet scale times display scale factor, refreshed every tick.
+    stride_scale: f32,
+    _ticker: Task<()>,
+}
+
+fn random_blink_delay() -> Duration {
+    Duration::from_millis(fastrand::u64(2500..7000))
+}
+
+/// Logical window size for a scale factor.
+pub fn window_size(scale: f32) -> Size<Pixels> {
+    size(px(CELL_W as f32 * scale), px(CELL_H as f32 * scale))
+}
+
+impl PetView {
+    pub fn new(pet: Rc<Pet>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let handle = platform::handle_of(window);
+        let ticker = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok(interval) = this.update_in(cx, |this, window, cx| this.tick(window, cx))
+                else {
+                    break;
+                };
+                cx.background_executor().timer(interval).await;
+            }
+        });
+        let now = Instant::now();
+        let mut view = Self {
+            pet,
+            handle,
+            anim: Anim::Rest,
+            anim_start: now,
+            last_interaction: now,
+            next_blink: now + random_blink_delay(),
+            drag: None,
+            shown: None,
+            region_dirty: true,
+            stride_scale: 1.0,
+            _ticker: ticker,
+        };
+        view.place_initially(window, cx);
+        view
+    }
+
+    fn place_initially(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        platform::make_non_activating(h);
+        let cfg = cx.global::<AppState>().config.clone();
+        let (w, hh) = self.physical_size(window, cx);
+        let pos = cfg
+            .position
+            .filter(|[x, y]| platform::is_on_screen(x + w / 2, y + hh / 2));
+        let [x, y] = pos.unwrap_or_else(|| {
+            // Bottom-right corner, just above the taskbar.
+            let wa = platform::primary_work_area();
+            [wa.x + wa.w - w - 24, wa.y + wa.h - hh - 8]
+        });
+        platform::set_window_rect(h, platform::Rect { x, y, w, h: hh });
+        platform::set_topmost(h, cfg.always_on_top);
+    }
+
+    fn physical_size(&self, window: &Window, cx: &App) -> (i32, i32) {
+        let scale = cx.global::<AppState>().config.scale;
+        let s = window_size(scale);
+        let f = window.scale_factor();
+        (
+            (f32::from(s.width) * f).round() as i32,
+            (f32::from(s.height) * f).round() as i32,
+        )
+    }
+
+    /// Re-applies size, always-on-top, shadow and pet after a settings change.
+    pub fn apply_config(
+        &mut self,
+        pet: Option<Rc<Pet>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pet) = pet {
+            self.pet = pet;
+            self.set_anim(Anim::Wave);
+        }
+        if let Some(h) = self.handle {
+            let cfg = cx.global::<AppState>().config.clone();
+            let old = platform::window_rect(h);
+            let (w, hh) = self.physical_size(window, cx);
+            if (w, hh) != (old.w, old.h) {
+                // Keep the feet where they were: anchor bottom-center.
+                let x = old.x + (old.w - w) / 2;
+                let y = old.y + old.h - hh;
+                platform::set_window_rect(h, platform::Rect { x, y, w, h: hh });
+            }
+            platform::set_topmost(h, cfg.always_on_top);
+        }
+        self.region_dirty = true;
+        self.shown = None;
+        cx.notify();
+    }
+
+    fn set_anim(&mut self, anim: Anim) {
+        if self.anim != anim {
+            self.anim = anim;
+            self.anim_start = Instant::now();
+        }
+    }
+
+    /// Current `(row, col)` and whether a non-looping animation finished.
+    fn current_frame(&self, now: Instant) -> ((usize, usize), bool) {
+        let s = seq(self.anim);
+        if let (Some(drag), Anim::DragLeft | Anim::DragRight) = (self.drag, self.anim) {
+            let stride = DRAG_STRIDE * self.stride_scale;
+            let i = (drag.distance / stride.max(1.0)) as usize % s.frames.len();
+            return ((s.row, s.frames[i].0), false);
+        }
+        let total: u64 = s.frames.iter().map(|f| f.1).sum();
+        let mut t = now.duration_since(self.anim_start).as_millis() as u64;
+        if s.looping {
+            t %= total.max(1);
+        } else if t >= total {
+            let last = s.frames.last().unwrap().0;
+            return ((s.row, last), true);
+        }
+        for (col, ms) in s.frames {
+            if t < *ms {
+                return ((s.row, *col), false);
+            }
+            t -= ms;
+        }
+        ((s.row, s.frames.last().unwrap().0), !s.looping)
+    }
+
+    fn is_asleep(&self) -> bool {
+        matches!(self.anim, Anim::FallAsleep | Anim::Sleep)
+    }
+
+    fn on_press(&mut self, _: &MouseDownEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        let cursor = platform::cursor_pos();
+        let r = platform::window_rect(h);
+        self.drag = Some(Drag {
+            cursor_start: cursor,
+            window_start: (r.x, r.y),
+            last_x: cursor.0,
+            last_pos: cursor,
+            distance: 0.0,
+            moved: false,
+        });
+    }
+
+    fn on_click(&mut self) {
+        self.last_interaction = Instant::now();
+        if self.is_asleep() {
+            self.set_anim(Anim::Wake);
+        } else {
+            self.set_anim(Anim::Wave);
+        }
+    }
+
+    /// Advances the state machine. Returns the delay until the next tick.
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
+        let now = Instant::now();
+        self.stride_scale = cx.global::<AppState>().config.scale * window.scale_factor();
+        if let Some(mut drag) = self.drag {
+            let cursor = platform::cursor_pos();
+            if !platform::primary_button_down() {
+                self.drag = None;
+                if drag.moved {
+                    self.last_interaction = now;
+                    self.set_anim(Anim::Rest);
+                    self.next_blink = now + random_blink_delay();
+                    if let Some(h) = self.handle {
+                        let r = platform::window_rect(h);
+                        crate::app::update_config(cx, |c| c.position = Some([r.x, r.y]));
+                    }
+                } else {
+                    self.on_click();
+                }
+            } else {
+                let dx = cursor.0 - drag.cursor_start.0;
+                let dy = cursor.1 - drag.cursor_start.1;
+                if !drag.moved && (dx.abs() > DRAG_THRESHOLD || dy.abs() > DRAG_THRESHOLD) {
+                    drag.moved = true;
+                    self.set_anim(if dx < 0 {
+                        Anim::DragLeft
+                    } else {
+                        Anim::DragRight
+                    });
+                }
+                if drag.moved {
+                    if let Some(h) = self.handle {
+                        platform::move_window(
+                            h,
+                            drag.window_start.0 + dx,
+                            drag.window_start.1 + dy,
+                        );
+                    }
+                    let (lx, ly) = drag.last_pos;
+                    drag.distance +=
+                        (((cursor.0 - lx).pow(2) + (cursor.1 - ly).pow(2)) as f32).sqrt();
+                    drag.last_pos = cursor;
+                    let step = cursor.0 - drag.last_x;
+                    if step > 1 {
+                        self.set_anim(Anim::DragRight);
+                        drag.last_x = cursor.0;
+                    } else if step < -1 {
+                        self.set_anim(Anim::DragLeft);
+                        drag.last_x = cursor.0;
+                    }
+                }
+                self.drag = Some(drag);
+            }
+        } else {
+            let sleep_after = Duration::from_secs(cx.global::<AppState>().config.sleep_after_secs);
+            let (_, finished) = self.current_frame(now);
+            if finished {
+                match self.anim {
+                    Anim::FallAsleep => self.set_anim(Anim::Sleep),
+                    _ => {
+                        self.set_anim(Anim::Rest);
+                        self.next_blink = now + random_blink_delay();
+                    }
+                }
+            }
+            if !self.is_asleep() && now.duration_since(self.last_interaction) >= sleep_after {
+                self.set_anim(Anim::FallAsleep);
+            } else if self.anim == Anim::Rest && now >= self.next_blink {
+                self.set_anim(Anim::Blink);
+            }
+        }
+
+        let (frame, _) = self.current_frame(now);
+        if self.shown != Some(frame) || self.region_dirty {
+            self.shown = Some(frame);
+            self.update_region(window, cx);
+            cx.notify();
+        } else if self.anim == Anim::Sleep {
+            cx.notify(); // floating "z"s
+        }
+
+        if self.drag.is_some() {
+            Duration::from_millis(8)
+        } else {
+            Duration::from_millis(33)
+        }
+    }
+
+    fn update_region(&mut self, window: &Window, cx: &App) {
+        self.region_dirty = false;
+        let (Some(h), Some((r, c))) = (self.handle, self.shown) else {
+            return;
+        };
+        let shadow = cx.global::<AppState>().config.shadow;
+        let frame = self.pet.frame(r, c);
+        let runs = if shadow {
+            &frame.runs_with_shadow
+        } else {
+            &frame.runs
+        };
+        let (w, hh) = self.physical_size(window, cx);
+        if runs.is_empty() {
+            platform::clear_window_region(h);
+            return;
+        }
+        let sx = w as f32 / CELL_W as f32;
+        let sy = hh as f32 / CELL_H as f32;
+        let mut runs = runs.clone();
+        if self.anim == Anim::Sleep {
+            // Keep the "z"s area clickable/visible.
+            let zx0 = (CELL_W * 6 / 10) as u16;
+            for y in 0..(CELL_H / 3) as u16 {
+                runs.push((y, zx0, CELL_W as u16));
+            }
+            runs.sort_unstable();
+        }
+        platform::set_window_region(h, &runs, sx, sy);
+    }
+}
+
+impl Render for PetView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        let ((r, c), _) = self.current_frame(now);
+        let frame = self.pet.frame(r, c);
+        let cfg = &cx.global::<AppState>().config;
+        let sz = window_size(cfg.scale);
+
+        let mut root = div()
+            .id("pet")
+            .relative()
+            .w(sz.width)
+            .h(sz.height)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press));
+        if cfg.shadow {
+            root = root.child(
+                img(frame.shadow.clone())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            );
+        }
+        root = root.child(
+            img(frame.image.clone())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+        );
+
+        if self.anim == Anim::Sleep {
+            let t = now.duration_since(self.anim_start).as_secs_f32();
+            for i in 0..3 {
+                // Each "z" rises and fades over 2.4 s, staggered.
+                let phase = ((t + i as f32 * 0.8) % 2.4) / 2.4;
+                let font = (10.0 + phase * 10.0) * cfg.scale.max(0.5);
+                let x = sz.width * (0.66 + phase * 0.18);
+                let y = sz.height * (0.28 - phase * 0.24);
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(x)
+                        .top(y)
+                        .text_size(px(font))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(gpui::hsla(0.58, 0.55, 0.62, 1.0 - phase))
+                        .child("z"),
+                );
+            }
+        }
+        root
+    }
+}

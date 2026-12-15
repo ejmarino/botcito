@@ -1,0 +1,316 @@
+//! Application-wide state: config, pet window, tray icon and dialog windows.
+
+use crate::config::Config;
+use crate::i18n::{self, t, tf};
+use crate::pet::Pet;
+use crate::pet_view::{PetView, window_size};
+use crate::platform;
+use crate::windows_ui::{AboutView, OptionsView};
+use futures::StreamExt;
+use gpui::{
+    App, AppContext, Bounds, Global, PathPromptOptions, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
+    size,
+};
+use std::path::PathBuf;
+use std::rc::Rc;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+pub struct AppState {
+    pub config: Config,
+    pub pet_window: Option<WindowHandle<PetView>>,
+    pub pet: Rc<Pet>,
+    /// Error from the last attempt to load a pet folder, shown in Options.
+    pub pet_error: Option<String>,
+    options_window: Option<WindowHandle<OptionsView>>,
+    about_window: Option<WindowHandle<AboutView>>,
+    tray: Option<Tray>,
+}
+
+impl Global for AppState {}
+
+struct Tray {
+    icon: TrayIcon,
+    options: MenuItem,
+    about: MenuItem,
+    quit: MenuItem,
+}
+
+pub fn run(cx: &mut App) {
+    let mut config = Config::load();
+    i18n::set_language(&config.language);
+
+    let (pet, pet_error) = match &config.pet_dir {
+        Some(dir) => match Pet::load_dir(dir) {
+            Ok(p) => (p, None),
+            Err(e) => (Pet::bundled(), Some(format!("{e:#}"))),
+        },
+        None => (Pet::bundled(), None),
+    };
+    if pet_error.is_some() {
+        config.pet_dir = None;
+    }
+    // Keep the autostart entry pointing at the current executable.
+    if config.start_with_windows {
+        platform::set_autostart(true);
+    }
+
+    cx.set_global(AppState {
+        config,
+        pet_window: None,
+        pet: Rc::new(pet),
+        pet_error,
+        options_window: None,
+        about_window: None,
+        tray: None,
+    });
+
+    open_pet_window(cx);
+    create_tray(cx);
+}
+
+fn open_pet_window(cx: &mut App) {
+    let state = cx.global::<AppState>();
+    let pet = state.pet.clone();
+    let sz = window_size(state.config.scale);
+    let task = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                sz,
+            ))),
+            titlebar: None,
+            kind: WindowKind::PopUp,
+            focus: false,
+            show: true,
+            is_movable: false,
+            is_resizable: false,
+            is_minimizable: false,
+            window_background: WindowBackgroundAppearance::Transparent,
+            app_id: Some("botcito".into()),
+            ..Default::default()
+        },
+        move |window, cx| cx.new(|cx| PetView::new(pet, window, cx)),
+    );
+    cx.spawn(async move |cx| match task.await {
+        Ok(handle) => cx.update(|cx| cx.global_mut::<AppState>().pet_window = Some(handle)),
+        Err(e) => {
+            eprintln!("botcito: could not open the pet window: {e:#}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+fn tray_icon_for(pet: &Pet) -> Option<Icon> {
+    let (rgba, w, h) = pet.icon_rgba(32);
+    Icon::from_rgba(rgba, w, h).ok()
+}
+
+fn create_tray(cx: &mut App) {
+    let options = MenuItem::new(t("tray.options"), true, None);
+    let about = MenuItem::new(t("tray.about"), true, None);
+    let quit = MenuItem::new(t("tray.quit"), true, None);
+    let menu = Menu::new();
+    let _ = menu.append_items(&[&options, &about, &PredefinedMenuItem::separator(), &quit]);
+
+    let pet = cx.global::<AppState>().pet.clone();
+    let mut builder = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip(tf("app.tooltip", &[("pet", &pet.display_name)]));
+    if let Some(icon) = tray_icon_for(&pet) {
+        builder = builder.with_icon(icon);
+    }
+    let icon = match builder.build() {
+        Ok(icon) => icon,
+        Err(e) => {
+            eprintln!("botcito: could not create the tray icon: {e}");
+            return;
+        }
+    };
+
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<MenuEvent>();
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
+        let _ = tx.unbounded_send(event);
+    })));
+    let ids = (options.id().clone(), about.id().clone(), quit.id().clone());
+    cx.spawn(async move |cx| {
+        while let Some(event) = rx.next().await {
+            let id = event.id;
+            cx.update(|cx| {
+                if id == ids.0 {
+                    open_options(cx);
+                } else if id == ids.1 {
+                    open_about(cx);
+                } else if id == ids.2 {
+                    quit_app(cx);
+                }
+            });
+        }
+    })
+    .detach();
+
+    cx.global_mut::<AppState>().tray = Some(Tray {
+        icon,
+        options,
+        about,
+        quit,
+    });
+}
+
+/// Refreshes texts and icon of the tray after a language or pet change.
+fn refresh_tray(cx: &mut App) {
+    let state = cx.global::<AppState>();
+    if let Some(tray) = &state.tray {
+        tray.options.set_text(t("tray.options"));
+        tray.about.set_text(t("tray.about"));
+        tray.quit.set_text(t("tray.quit"));
+        let _ = tray
+            .icon
+            .set_tooltip(Some(tf("app.tooltip", &[("pet", &state.pet.display_name)])));
+        let _ = tray.icon.set_icon(tray_icon_for(&state.pet));
+    }
+}
+
+pub fn quit_app(cx: &mut App) {
+    cx.global::<AppState>().config.save();
+    // Drop the tray icon first so it disappears from the notification area immediately.
+    cx.global_mut::<AppState>().tray = None;
+    cx.quit();
+}
+
+/// Mutates the config, saves it and re-applies it everywhere.
+pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
+    let before = cx.global::<AppState>().config.clone();
+    let mut after = before.clone();
+    f(&mut after);
+    if after == before {
+        return;
+    }
+    after.save();
+    cx.global_mut::<AppState>().config = after.clone();
+
+    if after.language != before.language {
+        i18n::set_language(&after.language);
+        refresh_tray(cx);
+    }
+    if after.start_with_windows != before.start_with_windows {
+        platform::set_autostart(after.start_with_windows);
+    }
+    let only_position = Config {
+        position: before.position,
+        ..after.clone()
+    } == before;
+    if !only_position {
+        apply_to_pet_window(cx, None);
+    }
+    cx.refresh_windows();
+}
+
+fn apply_to_pet_window(cx: &mut App, pet: Option<Rc<Pet>>) {
+    if let Some(handle) = cx.global::<AppState>().pet_window {
+        let _ = handle.update(cx, |view, window, cx| view.apply_config(pet, window, cx));
+    }
+}
+
+/// Loads a pet folder (or the bundled pet for `None`) and switches to it.
+pub fn set_pet_dir(cx: &mut App, dir: Option<PathBuf>) {
+    let loaded = match &dir {
+        Some(d) => Pet::load_dir(d),
+        None => Ok(Pet::bundled()),
+    };
+    match loaded {
+        Ok(pet) => {
+            let pet = Rc::new(pet);
+            {
+                let state = cx.global_mut::<AppState>();
+                state.pet = pet.clone();
+                state.pet_error = None;
+            }
+            update_config(cx, |c| c.pet_dir = dir);
+            apply_to_pet_window(cx, Some(pet));
+            refresh_tray(cx);
+        }
+        Err(e) => cx.global_mut::<AppState>().pet_error = Some(format!("{e:#}")),
+    }
+    cx.refresh_windows();
+}
+
+pub fn choose_pet_folder(cx: &mut App) {
+    let rx = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(t("options.choose_folder").into()),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = rx.await
+            && let Some(dir) = paths.into_iter().next()
+        {
+            cx.update(|cx| set_pet_dir(cx, Some(dir)));
+        }
+    })
+    .detach();
+}
+
+fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(w), px(h)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        }),
+        kind: WindowKind::Normal,
+        focus: true,
+        show: true,
+        is_resizable: false,
+        is_minimizable: false,
+        app_id: Some("botcito".into()),
+        ..Default::default()
+    }
+}
+
+pub fn open_options(cx: &mut App) {
+    if let Some(handle) = cx.global::<AppState>().options_window
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        return;
+    }
+    let task = cx.open_window(
+        dialog_options(t("options.title"), 520., 560., cx),
+        |_, cx| cx.new(|_| OptionsView),
+    );
+    cx.spawn(async move |cx| {
+        if let Ok(handle) = task.await {
+            cx.update(|cx| cx.global_mut::<AppState>().options_window = Some(handle));
+        }
+    })
+    .detach();
+}
+
+pub fn open_about(cx: &mut App) {
+    if let Some(handle) = cx.global::<AppState>().about_window
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        return;
+    }
+    let task = cx.open_window(dialog_options(t("about.title"), 420., 400., cx), |_, cx| {
+        cx.new(|_| AboutView)
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(handle) = task.await {
+            cx.update(|cx| cx.global_mut::<AppState>().about_window = Some(handle));
+        }
+    })
+    .detach();
+}

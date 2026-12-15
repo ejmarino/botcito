@@ -1,0 +1,272 @@
+//! Loading codex-pet packages (`pet.json` + spritesheet). See `docs/codex-pet-format.md`.
+
+use anyhow::{Context as _, Result, bail};
+use gpui::RenderImage;
+use image::{Frame, ImageBuffer, Rgba, RgbaImage, imageops};
+use serde::Deserialize;
+use std::path::Path;
+use std::sync::Arc;
+
+pub const CELL_W: u32 = 192;
+pub const CELL_H: u32 = 208;
+pub const MIN_ROWS: u32 = 9;
+
+/// Standard rows of the codex-pet atlas (v1 and v2 share rows 0-8).
+pub mod row {
+    pub const IDLE: usize = 0;
+    pub const RUNNING_RIGHT: usize = 1;
+    pub const RUNNING_LEFT: usize = 2;
+    pub const WAVING: usize = 3;
+    pub const JUMPING: usize = 4;
+    pub const FAILED: usize = 5;
+    #[allow(dead_code)]
+    pub const WAITING: usize = 6;
+    #[allow(dead_code)]
+    pub const RUNNING: usize = 7;
+    #[allow(dead_code)]
+    pub const REVIEW: usize = 8;
+}
+
+const BUNDLED_JSON: &str = include_str!("../assets/pets/otto/pet.json");
+const BUNDLED_SHEET: &[u8] = include_bytes!("../assets/pets/otto/spritesheet.webp");
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    id: Option<String>,
+    display_name: Option<String>,
+    description: Option<String>,
+    spritesheet_path: Option<String>,
+}
+
+/// Horizontal run of opaque pixels: `(y, x_start, x_end_exclusive)` in cell pixels.
+pub type Run = (u16, u16, u16);
+
+pub struct PetFrame {
+    pub image: Arc<RenderImage>,
+    pub shadow: Arc<RenderImage>,
+    /// Opaque area of the sprite alone.
+    pub runs: Vec<Run>,
+    /// Opaque area of sprite + shadow.
+    pub runs_with_shadow: Vec<Run>,
+}
+
+pub struct Pet {
+    pub id: String,
+    pub display_name: String,
+    pub description: String,
+    /// `rows[row][col]`; each row only holds its non-empty leading cells.
+    pub rows: Vec<Vec<PetFrame>>,
+    /// First idle frame, RGBA, used for the tray icon.
+    pub icon_source: RgbaImage,
+}
+
+impl Pet {
+    pub fn bundled() -> Pet {
+        Self::from_parts(BUNDLED_JSON, BUNDLED_SHEET).expect("bundled pet is valid")
+    }
+
+    pub fn load_dir(dir: &Path) -> Result<Pet> {
+        let json_path = dir.join("pet.json");
+        let json = std::fs::read_to_string(&json_path)
+            .with_context(|| format!("{} not found", json_path.display()))?;
+        let manifest: Manifest = serde_json::from_str(&json).context("pet.json is not valid")?;
+        let sheet_name = manifest
+            .spritesheet_path
+            .clone()
+            .unwrap_or_else(|| "spritesheet.webp".into());
+        let sheet_path = dir.join(&sheet_name);
+        let bytes = std::fs::read(&sheet_path)
+            .with_context(|| format!("{} not found", sheet_path.display()))?;
+        Self::from_parts(&json, &bytes)
+    }
+
+    fn from_parts(json: &str, sheet: &[u8]) -> Result<Pet> {
+        let manifest: Manifest = serde_json::from_str(json).context("pet.json is not valid")?;
+        let sheet = image::load_from_memory(sheet)
+            .context("could not decode the spritesheet")?
+            .into_rgba8();
+        let (w, h) = sheet.dimensions();
+        if w % CELL_W != 0 || h % CELL_H != 0 || h / CELL_H < MIN_ROWS {
+            bail!(
+                "unexpected spritesheet size {w}x{h} (expected a grid of {CELL_W}x{CELL_H} cells with at least {MIN_ROWS} rows, e.g. 1536x1872)"
+            );
+        }
+        let cols = w / CELL_W;
+        let mut rows = Vec::new();
+        for r in 0..MIN_ROWS {
+            let mut frames = Vec::new();
+            for c in 0..cols {
+                let cell =
+                    imageops::crop_imm(&sheet, c * CELL_W, r * CELL_H, CELL_W, CELL_H).to_image();
+                if cell.pixels().all(|p| p[3] == 0) {
+                    break;
+                }
+                frames.push(make_frame(cell));
+            }
+            rows.push(frames);
+        }
+        if rows[row::IDLE].is_empty() {
+            bail!("the idle row (row 0) is empty");
+        }
+        let icon_source = imageops::crop_imm(&sheet, 0, 0, CELL_W, CELL_H).to_image();
+        let id = manifest.id.clone().unwrap_or_else(|| "pet".into());
+        Ok(Pet {
+            display_name: manifest.display_name.clone().unwrap_or_else(|| id.clone()),
+            description: manifest.description.clone().unwrap_or_default(),
+            id,
+            rows,
+            icon_source,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn frame_count(&self, row: usize) -> usize {
+        self.rows.get(row).map_or(0, |r| r.len())
+    }
+
+    /// Returns the requested frame, clamping the column and falling back to idle.
+    pub fn frame(&self, row: usize, col: usize) -> &PetFrame {
+        match self.rows.get(row) {
+            Some(frames) if !frames.is_empty() => &frames[col.min(frames.len() - 1)],
+            _ => &self.rows[row::IDLE][0],
+        }
+    }
+
+    /// Square RGBA icon of `size`x`size` pixels cropped around the idle sprite.
+    pub fn icon_rgba(&self, size: u32) -> (Vec<u8>, u32, u32) {
+        let src = &self.icon_source;
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for (x, y, p) in src.enumerate_pixels() {
+            if p[3] > 16 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+        if x0 > x1 {
+            (x0, y0, x1, y1) = (0, 0, CELL_W - 1, CELL_H - 1);
+        }
+        let side = (x1 - x0 + 1).max(y1 - y0 + 1);
+        let mut square = RgbaImage::new(side, side);
+        let ox = (side - (x1 - x0 + 1)) / 2;
+        let oy = (side - (y1 - y0 + 1)) / 2;
+        let crop = imageops::crop_imm(src, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
+        imageops::overlay(&mut square, &crop, ox as i64, oy as i64);
+        let icon = imageops::resize(&square, size, size, imageops::FilterType::Lanczos3);
+        (icon.into_raw(), size, size)
+    }
+}
+
+fn make_frame(cell: RgbaImage) -> PetFrame {
+    let shadow = make_shadow(&cell);
+    let runs = opaque_runs(|x, y| cell.get_pixel(x, y)[3] > 24);
+    let runs_with_shadow =
+        opaque_runs(|x, y| cell.get_pixel(x, y)[3] > 24 || shadow.get_pixel(x, y)[3] > 24);
+    PetFrame {
+        image: to_render_image(cell),
+        shadow: to_render_image(shadow),
+        runs,
+        runs_with_shadow,
+    }
+}
+
+/// Soft drop shadow: the sprite silhouette, shifted down and blurred.
+fn make_shadow(cell: &RgbaImage) -> RgbaImage {
+    const OFFSET_Y: i32 = 4;
+    const RADIUS: i32 = 5;
+    const OPACITY: f32 = 0.45;
+    let (w, h) = (CELL_W as i32, CELL_H as i32);
+    let mut alpha = vec![0f32; (w * h) as usize];
+    for y in 0..h {
+        let sy = y - OFFSET_Y;
+        if sy < 0 {
+            continue;
+        }
+        for x in 0..w {
+            alpha[(y * w + x) as usize] = cell.get_pixel(x as u32, sy as u32)[3] as f32;
+        }
+    }
+    for _ in 0..2 {
+        alpha = box_blur(&alpha, w, h, RADIUS);
+    }
+    ImageBuffer::from_fn(CELL_W, CELL_H, |x, y| {
+        let a = alpha[(y as i32 * w + x as i32) as usize] * OPACITY;
+        Rgba([0, 0, 0, a.round().clamp(0.0, 255.0) as u8])
+    })
+}
+
+fn box_blur(src: &[f32], w: i32, h: i32, r: i32) -> Vec<f32> {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    let mut tmp = vec![0f32; src.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = 0.0;
+            for k in -r..=r {
+                let xx = (x + k).clamp(0, w - 1);
+                sum += src[(y * w + xx) as usize];
+            }
+            tmp[(y * w + x) as usize] = sum * norm;
+        }
+    }
+    let mut out = vec![0f32; src.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = 0.0;
+            for k in -r..=r {
+                let yy = (y + k).clamp(0, h - 1);
+                sum += tmp[(yy * w + x) as usize];
+            }
+            out[(y * w + x) as usize] = sum * norm;
+        }
+    }
+    out
+}
+
+fn opaque_runs(opaque: impl Fn(u32, u32) -> bool) -> Vec<Run> {
+    // Grow runs a little so anti-aliased edges are never clipped by the window region.
+    const PAD: i32 = 2;
+    let mut runs = Vec::new();
+    for y in 0..CELL_H {
+        let mut x = 0;
+        while x < CELL_W {
+            if opaque(x, y) {
+                let start = x;
+                while x < CELL_W && opaque(x, y) {
+                    x += 1;
+                }
+                let s = (start as i32 - PAD).max(0) as u16;
+                let e = (x as i32 + PAD).min(CELL_W as i32) as u16;
+                match runs.last_mut() {
+                    Some((ry, _, re)) if *ry == y as u16 && *re >= s => *re = e,
+                    _ => runs.push((y as u16, s, e)),
+                }
+            } else {
+                x += 1;
+            }
+        }
+    }
+    runs
+}
+
+/// gpui expects BGRA with straight alpha.
+fn to_render_image(mut img: RgbaImage) -> Arc<RenderImage> {
+    for p in img.pixels_mut() {
+        p.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new([Frame::new(img)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_pet_matches_the_codex_layout() {
+        let pet = Pet::bundled();
+        assert_eq!(pet.id, "otto");
+        let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
+        assert_eq!(counts, vec![6, 8, 8, 4, 5, 8, 6, 6, 6]);
+    }
+}
