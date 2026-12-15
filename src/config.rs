@@ -58,6 +58,8 @@ pub struct Config {
     pub slingshot_keys: Modifiers,
     /// After a slingshot launch, walk back to where it was (true) or stay where it landed.
     pub slingshot_return_home: bool,
+    /// Show the dotted trajectory preview while aiming.
+    pub slingshot_trajectory: bool,
     pub always_on_top: bool,
     pub shadow: bool,
     pub start_with_windows: bool,
@@ -81,6 +83,7 @@ impl Default for Config {
                 ..Default::default()
             },
             slingshot_return_home: true,
+            slingshot_trajectory: true,
             always_on_top: true,
             shadow: true,
             start_with_windows: false,

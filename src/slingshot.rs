@@ -44,8 +44,9 @@ const MAX_FLIGHT: Duration = Duration::from_secs(15);
 pub enum Outcome {
     /// The pull was too short; nothing moved.
     Cancelled,
-    /// Pet window top-left (screen, physical px) where it came to rest.
-    Landed { x: i32, y: i32 },
+    /// Pet window top-left (screen, physical px) where it came to rest, and
+    /// where it was released from (the "home" it may walk back to).
+    Landed { x: i32, y: i32, home: (i32, i32) },
 }
 
 pub struct Launch {
@@ -143,6 +144,10 @@ pub struct SlingshotView {
     mass: f32,
     phase: Phase,
     launched_at: Instant,
+    /// Window top-left (overlay px) at the moment of release.
+    release_pos: (f32, f32),
+    /// When the slingshot keys were let go while aiming.
+    keys_released_at: Option<Instant>,
     settling_since: Option<Instant>,
     last_tick: Instant,
     last_smoke: Instant,
@@ -204,6 +209,8 @@ impl SlingshotView {
             mass,
             phase: Phase::Aim,
             launched_at: now,
+            release_pos: start,
+            keys_released_at: None,
             settling_since: None,
             last_tick: now,
             last_smoke: now,
@@ -213,6 +220,16 @@ impl SlingshotView {
             finished: false,
             _ticker: ticker,
         }
+    }
+
+    /// Window position adjusted so the pet's body lies inside the work area.
+    fn clamped_to_area(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let (bx0, by0, bx1, by1) = self.body;
+        let (w, h) = (self.area.w as f32, self.area.h as f32);
+        (
+            x.clamp(-bx0, (w - bx1).max(-bx0)),
+            y.clamp(-by0, (h - by1).max(-by0)),
+        )
     }
 
     fn pull(&self) -> (f32, f32) {
@@ -260,13 +277,35 @@ impl SlingshotView {
                 }
                 self.pos = (self.start.0 + dx, self.start.1 + dy);
                 if !platform::primary_button_down() {
+                    // Released the mouse: launch (checked before the keys, since people
+                    // often let go of both at almost the same time).
                     if len < MIN_PULL * self.sf {
                         self.finish(Outcome::Cancelled, window, cx);
                         return false;
                     }
                     self.vel = self.launch_velocity();
+                    self.release_pos = self.clamped_to_area(self.pos);
                     self.phase = Phase::Flight;
                     self.launched_at = now;
+                } else {
+                    // Letting go of the slingshot keys while still holding the mouse
+                    // cancels the shot. A short grace period avoids cancelling when the
+                    // keys are released a hair before the mouse button.
+                    let keys = cx.global::<AppState>().config.slingshot_keys;
+                    let held = platform::modifiers_down();
+                    let keys_held = (!keys.ctrl || held.ctrl)
+                        && (!keys.alt || held.alt)
+                        && (!keys.shift || held.shift)
+                        && (!keys.meta || held.meta);
+                    if keys_held {
+                        self.keys_released_at = None;
+                    } else {
+                        let since = *self.keys_released_at.get_or_insert(now);
+                        if now.duration_since(since) > Duration::from_millis(60) {
+                            self.finish(Outcome::Cancelled, window, cx);
+                            return false;
+                        }
+                    }
                 }
             }
             Phase::Flight => {
@@ -284,7 +323,11 @@ impl SlingshotView {
                 if now.duration_since(since) > Duration::from_millis(700) {
                     let x = self.area.x + self.pos.0.round() as i32;
                     let y = self.area.y + self.pos.1.round() as i32;
-                    self.finish(Outcome::Landed { x, y }, window, cx);
+                    let home = (
+                        self.area.x + self.release_pos.0.round() as i32,
+                        self.area.y + self.release_pos.1.round() as i32,
+                    );
+                    self.finish(Outcome::Landed { x, y, home }, window, cx);
                     return false;
                 }
             }
@@ -480,7 +523,8 @@ struct Line {
 }
 
 impl Render for SlingshotView {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_trajectory = cx.global::<AppState>().config.slingshot_trajectory;
         let sf = window.scale_factor();
         let l = |v: f32| v / sf;
         let now = Instant::now();
@@ -556,13 +600,13 @@ impl Render for SlingshotView {
             // Trajectory preview: where it would go, ignoring bounces. One dot
             // every DOT_SPACING logical px along the path, fading out.
             const DOT_SPACING: f32 = 26.0;
-            const DOTS: usize = 40;
+            let dot_count: usize = if show_trajectory { 40 } else { 0 };
             let (mut x, mut y) = self.body_center();
             let (vx, mut vy) = self.launch_velocity();
             let g = GRAVITY * sf;
             let dt = 0.002;
             let mut travelled = 0.0;
-            for _ in 0..2000 {
+            for _ in 0..(if dot_count == 0 { 0 } else { 2000 }) {
                 vy += g * dt;
                 x += vx * dt;
                 y += vy * dt;
@@ -572,9 +616,9 @@ impl Render for SlingshotView {
                 }
                 if travelled >= DOT_SPACING * sf {
                     travelled = 0.0;
-                    let fade = 1.0 - dots.len() as f32 / DOTS as f32;
+                    let fade = 1.0 - dots.len() as f32 / dot_count as f32;
                     dots.push((l(x), l(y), fade));
-                    if dots.len() == DOTS {
+                    if dots.len() == dot_count {
                         break;
                     }
                 }

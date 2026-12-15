@@ -347,6 +347,16 @@ impl Render for OptionsView {
             .into_any_element(),
         );
 
+        children.push(
+            row(
+                t("options.slingshot_trajectory"),
+                toggle("trajectory", cfg.slingshot_trajectory, |c, v| {
+                    c.slingshot_trajectory = v
+                }),
+            )
+            .into_any_element(),
+        );
+
         // Idle mode
         let mode_button = |id: &'static str, label: String, mode: IdleMode| {
             button(id, label, cfg.idle_mode == mode, move |_, _, cx| {

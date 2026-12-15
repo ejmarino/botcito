@@ -37,6 +37,7 @@
   "options.slingshot_keys": "Slingshot (hold while pressing)",
   "options.disabled": "(off)",
   "options.slingshot_after": "After a launch",
-  "options.return_home": "Walk back",
-  "options.stay": "Stay where it lands"
+  "options.return_home": "Walk back to launch point",
+  "options.stay": "Stay where it lands",
+  "options.slingshot_trajectory": "Show trajectory while aiming"
 }

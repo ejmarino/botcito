@@ -389,14 +389,14 @@ impl PetView {
         let now = Instant::now();
         self.last_interaction = now;
         let Some(h) = self.handle else { return };
-        if let crate::slingshot::Outcome::Landed { x, y } = outcome {
-            let home = platform::window_rect(h);
+        if let crate::slingshot::Outcome::Landed { x, y, home } = outcome {
             platform::move_window(h, x, y);
-            // "Gets up" with a jump first, then maybe walks home.
+            // "Gets up" with a jump first, then maybe walks back to where it was released.
             self.set_anim(Anim::Wake);
             if cx.global::<AppState>().config.slingshot_return_home {
-                self.walk_to = Some((home.x as f32, home.y as f32));
+                self.walk_to = Some((home.0 as f32, home.1 as f32));
                 self.walk_pos = (x as f32, y as f32);
+                crate::app::update_config(cx, |c| c.position = Some([home.0, home.1]));
             } else {
                 crate::app::update_config(cx, |c| c.position = Some([x, y]));
             }

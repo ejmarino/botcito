@@ -22,12 +22,14 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   pets that look odd when they run too fast stay smooth.
 - **Slingshot mode**: hold **Ctrl** (configurable: any combination of Ctrl, Alt,
   Shift and Win) and press the pet. A slingshot appears where you clicked. Pull
-  back and the rubber bands stretch, and a dotted line previews the trajectory.
+  back and the rubber bands stretch, and a dotted line previews the trajectory
+  (optional). Letting go of the keys before the mouse cancels the shot.
   Let go and the pet is launched. The speed depends on how far you pulled and on
   the pet's estimated mass: bigger pets and bigger sizes are heavier. It leaves a
   smoke trail, falls with gravity and bounces off the screen edges, throwing
   sparks and a shock ring when it hits them hard. Once it stops on the floor it
-  gets up and walks back to where it was, or stays where it landed (configurable).
+  gets up and walks back to the point where you released it, or stays where it
+  landed (configurable).
   A very short pull cancels the shot.
 - Idle mode: *Still*, or *Floating*, where it slowly bobs up and down as if
   hovering in the air while its shadow stays on the ground.
@@ -74,7 +76,8 @@ Right-click the tray icon (Otto's face) to open the menu:
     cycle follows the drag speed but never goes faster than this.
   - **Slingshot (hold while pressing)**: the keys to hold. If none is selected,
     slingshot mode is off.
-  - **After a launch**: walk back, or stay where it lands.
+  - **After a launch**: walk back to the launch point, or stay where it lands.
+  - **Show trajectory while aiming**: on/off.
   - **Idle mode**: Still or Floating.
   - **Always on top**, **Soft shadow**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
