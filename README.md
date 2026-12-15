@@ -24,7 +24,8 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   Shift and Win) and press the pet. A slingshot appears where you clicked. Pull
   back and the rubber bands stretch, and a dotted line previews the trajectory
   (optional). Letting go of the keys before the mouse cancels the shot.
-  Let go and the pet is launched. The speed depends on how far you pulled and on
+  Let go and the pet is launched; in the air it faces the direction it is
+  flying and flails its arms and legs that way. The speed depends on how far you pulled and on
   the pet's estimated mass: bigger pets and bigger sizes are heavier. It leaves a
   smoke trail, falls with gravity and bounces off the screen edges, throwing
   sparks and a shock ring when it hits them hard. Once it stops on the floor it

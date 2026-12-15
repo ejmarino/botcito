@@ -148,6 +148,9 @@ pub struct SlingshotView {
     release_pos: (f32, f32),
     /// When the slingshot keys were let go while aiming.
     keys_released_at: Option<Instant>,
+    /// Flight pose: facing direction and running-cycle position (in frames).
+    facing_right: bool,
+    flail_phase: f32,
     settling_since: Option<Instant>,
     last_tick: Instant,
     last_smoke: Instant,
@@ -211,6 +214,8 @@ impl SlingshotView {
             launched_at: now,
             release_pos: start,
             keys_released_at: None,
+            facing_right: true,
+            flail_phase: 0.0,
             settling_since: None,
             last_tick: now,
             last_smoke: now,
@@ -286,6 +291,7 @@ impl SlingshotView {
                     self.vel = self.launch_velocity();
                     self.release_pos = self.clamped_to_area(self.pos);
                     self.phase = Phase::Flight;
+                    self.facing_right = self.vel.0 >= 0.;
                     self.launched_at = now;
                 } else {
                     // Letting go of the slingshot keys while still holding the mouse
@@ -315,6 +321,7 @@ impl SlingshotView {
                     self.step(dt / steps as f32, now);
                 }
                 self.emit_smoke(now);
+                self.update_flail(dt, cx);
                 if now.duration_since(self.launched_at) > MAX_FLIGHT {
                     self.phase = Phase::Landed(now);
                 }
@@ -442,6 +449,25 @@ impl SlingshotView {
         }
     }
 
+    /// Turns towards the horizontal direction of travel and advances the
+    /// arm/leg cycle in proportion to the speed (capped by the drag fps limit).
+    fn update_flail(&mut self, dt: f32, cx: &App) {
+        let sf = self.sf;
+        // Hysteresis so a near-vertical flight does not flicker left/right.
+        if self.vel.0 > 40. * sf {
+            self.facing_right = true;
+        } else if self.vel.0 < -40. * sf {
+            self.facing_right = false;
+        }
+        let speed = (self.vel.0 * self.vel.0 + self.vel.1 * self.vel.1).sqrt();
+        let mut fps = (speed / (120. * sf)).clamp(6., 24.);
+        let limit = cx.global::<AppState>().config.drag_max_fps;
+        if limit > 0 {
+            fps = fps.min(limit as f32);
+        }
+        self.flail_phase += fps * dt;
+    }
+
     fn emit_smoke(&mut self, now: Instant) {
         let speed = (self.vel.0 * self.vel.0 + self.vel.1 * self.vel.1).sqrt();
         if speed < SMOKE_SPEED * self.sf
@@ -506,8 +532,17 @@ impl SlingshotView {
         match self.phase {
             // Worried eyes while being pulled back.
             Phase::Aim => (row::FAILED, 2),
-            // Wide eyes while flying.
-            Phase::Flight if self.settling_since.is_none() => (row::JUMPING, 1),
+            // Flying: face the direction of travel, flailing arms and legs
+            // (the running rows), faster the faster it goes.
+            Phase::Flight if self.settling_since.is_none() => {
+                let r = if self.facing_right {
+                    row::RUNNING_RIGHT
+                } else {
+                    row::RUNNING_LEFT
+                };
+                let count = self.pet.rows.get(r).map_or(1, |f| f.len()).max(1);
+                (r, self.flail_phase as usize % count)
+            }
             // Knocked out on the floor.
             _ => (row::FAILED, 5),
         }
