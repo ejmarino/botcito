@@ -1,6 +1,7 @@
 //! The floating pet window: animation state machine, dragging and click handling.
 
 use crate::app::AppState;
+use crate::config::IdleMode;
 use crate::pet::{CELL_H, CELL_W, Pet, row};
 use crate::platform::{self, Handle};
 use gpui::{
@@ -12,6 +13,10 @@ use std::time::{Duration, Instant};
 
 /// Pixels the cursor must travel before a press becomes a drag instead of a click.
 const DRAG_THRESHOLD: i32 = 4;
+/// Floating idle mode: peak height (cell pixels) and period of the bob.
+const FLOAT_AMPLITUDE: f32 = 8.0;
+const FLOAT_PERIOD_SECS: f32 = 3.2;
+
 /// Distance (in physical pixels at 100% pet size) the pet travels per running frame,
 /// so the run cycle speeds up and slows down with the drag speed.
 const DRAG_STRIDE: f32 = 14.0;
@@ -132,6 +137,10 @@ pub struct PetView {
     /// Pet scale times display scale factor, refreshed every tick.
     stride_scale: f32,
     redraw_until: Instant,
+    /// Reference time for the floating bob.
+    born: Instant,
+    /// Float offset (whole cell pixels) the current hit region was built for.
+    region_float: i32,
     _ticker: Task<()>,
 }
 
@@ -171,6 +180,8 @@ impl PetView {
             region_dirty: true,
             stride_scale: 1.0,
             redraw_until: now,
+            born: now,
+            region_float: 0,
             _ticker: ticker,
         };
         view.place_initially(window, cx);
@@ -277,6 +288,17 @@ impl PetView {
             t -= ms;
         }
         ((s.row, s.frames.last().unwrap().0), !s.looping)
+    }
+
+    /// How far up (in cell pixels) the sprite is lifted right now. Always >= 0 so
+    /// the feet never go below the window; 0 in "still" mode.
+    fn float_offset(&self, now: Instant, cx: &App) -> f32 {
+        if cx.global::<AppState>().config.idle_mode != IdleMode::Floating {
+            return 0.0;
+        }
+        let t = now.duration_since(self.born).as_secs_f32();
+        let phase = t / FLOAT_PERIOD_SECS * std::f32::consts::TAU;
+        FLOAT_AMPLITUDE * 0.5 * (1.0 - phase.cos())
     }
 
     fn is_asleep(&self) -> bool {
@@ -409,12 +431,16 @@ impl PetView {
         if now < self.redraw_until {
             self.region_dirty = true;
         }
+        let float = self.float_offset(now, cx);
+        if float.round() as i32 != self.region_float {
+            self.region_dirty = true;
+        }
         if self.shown != Some(frame) || self.region_dirty {
             self.shown = Some(frame);
             self.update_region(window, cx);
             cx.notify();
-        } else if self.anim == Anim::Sleep {
-            cx.notify(); // floating "z"s
+        } else if self.anim == Anim::Sleep || float > 0.0 {
+            cx.notify(); // floating "z"s / bobbing
         }
 
         if self.drag.is_some() {
@@ -443,7 +469,17 @@ impl PetView {
         }
         let sx = w as f32 / CELL_W as f32;
         let sy = hh as f32 / CELL_H as f32;
+        // The sprite is drawn lifted by the float offset; the shadow stays on the ground.
+        let lift = self.float_offset(Instant::now(), cx).round() as i32;
+        self.region_float = lift;
         let mut runs = runs.clone();
+        if lift > 0 {
+            runs.extend(frame.runs.iter().filter_map(|&(y, x0, x1)| {
+                let y = y as i32 - lift;
+                (y >= 0).then_some((y as u16, x0, x1))
+            }));
+            runs.sort_unstable();
+        }
         if self.anim == Anim::Sleep {
             // Keep the "z"s area clickable/visible.
             let zx0 = (CELL_W * 6 / 10) as u16;
@@ -463,6 +499,9 @@ impl Render for PetView {
         let frame = self.pet.frame(r, c);
         let cfg = &cx.global::<AppState>().config;
         let sz = window_size(cfg.scale);
+        let lift = self.float_offset(now, cx);
+        // Shadow fades a little as the pet rises.
+        let shadow_opacity = 1.0 - 0.35 * lift / FLOAT_AMPLITUDE;
 
         let mut root = div()
             .id("pet")
@@ -474,6 +513,7 @@ impl Render for PetView {
             root = root.child(
                 img(frame.shadow.clone())
                     .absolute()
+                    .opacity(shadow_opacity)
                     .top_0()
                     .left_0()
                     .size_full(),
@@ -482,7 +522,7 @@ impl Render for PetView {
         root = root.child(
             img(frame.image.clone())
                 .absolute()
-                .top_0()
+                .top(px(-lift * cfg.scale))
                 .left_0()
                 .size_full(),
         );

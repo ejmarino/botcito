@@ -20,6 +20,8 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   speeds up or slows down with the drag speed. It goes back to idle when you
   release it. You can cap the frame rate of that animation (12 fps by default), so
   pets that look odd when they run too fast stay smooth.
+- Idle mode: *Still*, or *Floating*, where it slowly bobs up and down as if
+  hovering in the air while its shadow stays on the ground.
 - Soft drop shadow (can be turned off).
 - System tray icon with **Options**, **About...** and **Quit**.
 - English and Spanish UI. The language follows Windows by default.
@@ -61,6 +63,7 @@ Right-click the tray icon (Otto's face) to open the menu:
     half and one and a half times this value.
   - **Max animation speed when dragging**: 4 to 30 fps, or unlimited. The run
     cycle follows the drag speed but never goes faster than this.
+  - **Idle mode**: Still or Floating.
   - **Always on top**, **Soft shadow**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
   - **Language**: Automatic, English or Español.

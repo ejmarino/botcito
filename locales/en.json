@@ -30,5 +30,8 @@
   "options.seconds": "{n} s",
   "options.drag_max_fps": "Max animation speed when dragging",
   "options.fps": "{n} fps",
-  "options.unlimited": "Unlimited"
+  "options.unlimited": "Unlimited",
+  "options.idle_mode": "Idle mode",
+  "options.idle_still": "Still",
+  "options.idle_floating": "Floating"
 }

@@ -2,8 +2,8 @@
 
 use crate::app::{self, AppState};
 use crate::config::{
-    Config, DRAG_FPS_CHOICES, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES, MIN_BLINK_SECS,
-    MIN_SCALE, MIN_SLEEP_MINUTES,
+    Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
+    MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
 };
 use crate::i18n::{self, t, tf};
 use gpui::{
@@ -289,6 +289,32 @@ impl Render for OptionsView {
                     |cx| app::update_config(cx, |c| c.drag_max_fps = step_fps(c.drag_max_fps, -1)),
                     |cx| app::update_config(cx, |c| c.drag_max_fps = step_fps(c.drag_max_fps, 1)),
                 ),
+            )
+            .into_any_element(),
+        );
+
+        // Idle mode
+        let mode_button = |id: &'static str, label: String, mode: IdleMode| {
+            button(id, label, cfg.idle_mode == mode, move |_, _, cx| {
+                app::update_config(cx, |c| c.idle_mode = mode)
+            })
+        };
+        children.push(
+            row(
+                t("options.idle_mode"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(mode_button(
+                        "idle-still",
+                        t("options.idle_still"),
+                        IdleMode::Still,
+                    ))
+                    .child(mode_button(
+                        "idle-floating",
+                        t("options.idle_floating"),
+                        IdleMode::Floating,
+                    )),
             )
             .into_any_element(),
         );

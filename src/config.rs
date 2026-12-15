@@ -12,6 +12,17 @@ pub const MAX_BLINK_SECS: u64 = 60;
 /// Choices for the drag animation speed limit; 0 means unlimited.
 pub const DRAG_FPS_CHOICES: &[u32] = &[4, 6, 8, 10, 12, 15, 20, 24, 30, 0];
 
+/// How the pet behaves while it is not being dragged.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IdleMode {
+    /// Stays put (the original behaviour).
+    #[default]
+    Still,
+    /// Bobs up and down slowly, as if hovering in the air.
+    Floating,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -25,6 +36,7 @@ pub struct Config {
     pub blink_every_secs: u64,
     /// Max frames per second of the running animation while dragging; 0 = unlimited.
     pub drag_max_fps: u32,
+    pub idle_mode: IdleMode,
     pub always_on_top: bool,
     pub shadow: bool,
     pub start_with_windows: bool,
@@ -42,6 +54,7 @@ impl Default for Config {
             sleep_after_secs: 120,
             blink_every_secs: 5,
             drag_max_fps: 12,
+            idle_mode: IdleMode::Still,
             always_on_top: true,
             shadow: true,
             start_with_windows: false,
