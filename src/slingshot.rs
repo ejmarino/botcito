@@ -47,6 +47,9 @@ pub enum Outcome {
     /// Pet window top-left (screen, physical px) where it came to rest, and
     /// where it was released from (the "home" it may walk back to).
     Landed { x: i32, y: i32, home: (i32, i32) },
+    /// Grabbed with the mouse mid-flight: pet window top-left and the cursor
+    /// (screen, physical px). The pet window continues as a normal drag.
+    Caught { x: i32, y: i32, cursor: (i32, i32) },
 }
 
 pub struct Launch {
@@ -131,6 +134,10 @@ pub struct SlingshotView {
     pet: Rc<Pet>,
     pet_handle: Handle,
     pet_hidden: bool,
+    /// The overlay's own window, to let clicks through except over the pet.
+    overlay_handle: Option<Handle>,
+    /// Primary button state on the previous tick (to detect new presses).
+    button_was_down: bool,
     area: Rect,
     /// Overlay scale factor (physical px per logical px).
     sf: f32,
@@ -193,6 +200,8 @@ impl SlingshotView {
             pet: launch.pet,
             pet_handle: launch.pet_handle,
             pet_hidden: false,
+            overlay_handle: platform::handle_of(window),
+            button_was_down: true,
             area,
             sf: window.scale_factor(),
             win: (r.w as f32, r.h as f32),
@@ -237,6 +246,41 @@ impl SlingshotView {
         )
     }
 
+    /// While the pet is airborne (or knocked out), a new press on it grabs it.
+    /// The overlay only stops letting clicks through while the cursor is over the
+    /// pet, so that press is not delivered to the window underneath.
+    fn try_catch(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (sx, sy) = platform::cursor_pos();
+        let (x, y) = ((sx - self.area.x) as f32, (sy - self.area.y) as f32);
+        let pad = 8. * self.sf;
+        let (bx0, by0, bx1, by1) = self.body;
+        let over_pet = x >= self.pos.0 + bx0 - pad
+            && x <= self.pos.0 + bx1 + pad
+            && y >= self.pos.1 + by0 - pad
+            && y <= self.pos.1 + by1 + pad;
+        if let Some(h) = self.overlay_handle {
+            platform::set_click_through(h, !over_pet);
+        }
+        let down = platform::primary_button_down();
+        let pressed = down && !self.button_was_down;
+        self.button_was_down = down;
+        if pressed && over_pet {
+            let px_ = self.area.x + self.pos.0.round() as i32;
+            let py_ = self.area.y + self.pos.1.round() as i32;
+            self.finish(
+                Outcome::Caught {
+                    x: px_,
+                    y: py_,
+                    cursor: (sx, sy),
+                },
+                window,
+                cx,
+            );
+            return true;
+        }
+        false
+    }
+
     fn pull(&self) -> (f32, f32) {
         (self.pos.0 - self.start.0, self.pos.1 - self.start.1)
     }
@@ -269,6 +313,9 @@ impl SlingshotView {
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
         self.last_tick = now;
 
+        if !matches!(self.phase, Phase::Aim) && self.try_catch(window, cx) {
+            return false;
+        }
         match self.phase {
             Phase::Aim => {
                 let (cx_, cy_) = platform::cursor_pos();

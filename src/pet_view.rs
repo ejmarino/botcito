@@ -389,6 +389,23 @@ impl PetView {
         let now = Instant::now();
         self.last_interaction = now;
         let Some(h) = self.handle else { return };
+        if let crate::slingshot::Outcome::Caught { x, y, cursor } = outcome {
+            // Grabbed mid-air: keep following the mouse as a regular drag.
+            platform::move_window(h, x, y);
+            self.walk_to = None;
+            self.drag = Some(Drag {
+                cursor_start: cursor,
+                window_start: (x, y),
+                last_x: cursor.0,
+                last_pos: cursor,
+                distance: 0.0,
+                frame: 0,
+                consumed_steps: 0,
+                last_step: now,
+                moved: true,
+            });
+            self.set_anim(Anim::DragRight);
+        }
         if let crate::slingshot::Outcome::Landed { x, y, home } = outcome {
             platform::move_window(h, x, y);
             // "Gets up" with a jump first, then maybe walks back to where it was released.

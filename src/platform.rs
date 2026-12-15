@@ -206,6 +206,20 @@ mod imp {
         }
     }
 
+    /// Turns the "mouse goes through this window" behaviour of a window made with
+    /// [`make_click_through`] on or off.
+    pub fn set_click_through(h: Handle, through: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT;
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
+            let flag = WS_EX_TRANSPARENT.0 as isize;
+            let new = if through { ex | flag } else { ex & !flag };
+            if new != ex {
+                SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, new);
+            }
+        }
+    }
+
     /// Makes a window ignore the mouse entirely (clicks go to whatever is below)
     /// and keeps it out of the taskbar and Alt+Tab.
     pub fn make_click_through(h: Handle) {
@@ -387,6 +401,7 @@ mod imp {
     }
     pub fn set_visible(_h: Handle, _visible: bool) {}
     pub fn make_click_through(_h: Handle) {}
+    pub fn set_click_through(_h: Handle, _through: bool) {}
     pub fn modifiers_down() -> crate::config::Modifiers {
         crate::config::Modifiers::default()
     }

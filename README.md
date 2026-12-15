@@ -31,7 +31,9 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   sparks and a shock ring when it hits them hard. Once it stops on the floor it
   gets up and walks back to the point where you released it, or stays where it
   landed (configurable).
-  A very short pull cancels the shot.
+  A very short pull cancels the shot. You can catch it at any moment while it
+  is in the air: press on it and it stops falling and follows the mouse like a
+  normal drag.
 - Idle mode: *Still*, or *Floating*, where it slowly bobs up and down as if
   hovering in the air while its shadow stays on the ground.
 - Soft drop shadow (can be turned off).
