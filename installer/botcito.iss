@@ -1,0 +1,177 @@
+; Botcito installer (Inno Setup 6). Build with installer\build.ps1, which passes
+; AppVersion from Cargo.toml:  ISCC /DAppVersion=0.1.0 installer\botcito.iss
+;
+; - Per-user install (no admin): %LOCALAPPDATA%\Programs\Botcito, Start menu
+;   shortcut, entry in "Installed apps".
+; - Running it again over an existing install upgrades in place (same AppId):
+;   it says which version is installed, closes the running app, replaces the
+;   files and keeps the user's settings.
+; - The uninstaller closes the app, removes the program folder, the "Start with
+;   Windows" entry, and optionally the settings in %APPDATA%\botcito.
+
+#ifndef AppVersion
+  #define AppVersion "0.0.0"
+#endif
+#define AppName "Botcito"
+#define AppExe "botcito.exe"
+#define AppPublisher "Botcito"
+
+[Setup]
+; Never change AppId: upgrades and uninstall rely on it.
+AppId={{A4970F8A-8AF8-4C9E-ABCB-F1648AA40C1B}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppPublisher}
+VersionInfoVersion={#AppVersion}
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+UsePreviousAppDir=yes
+DisableReadyPage=no
+; We close the app ourselves (it has no regular window for Restart Manager).
+CloseApplications=no
+RestartApplications=no
+OutputDir=..\dist
+OutputBaseFilename=botcito-setup-{#AppVersion}
+SetupIconFile=botcito.ico
+UninstallDisplayIcon={app}\botcito.ico
+UninstallDisplayName={#AppName}
+WizardStyle=modern
+WizardSmallImageFile=wizard-small.bmp
+Compression=lzma2/max
+SolidCompression=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+
+[Languages]
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+es.LaunchApp=Iniciar Botcito
+en.LaunchApp=Launch Botcito
+es.DesktopIcon=Crear un acceso directo en el escritorio
+en.DesktopIcon=Create a desktop shortcut
+es.UpgradeFrom=Botcito %1 ya está instalado. Se actualizará a la versión %2 y se conservará tu configuración.%n%n¿Continuar?
+en.UpgradeFrom=Botcito %1 is already installed. It will be updated to version %2 and your settings will be kept.%n%nContinue?
+es.SameVersion=Botcito %1 ya está instalado. ¿Querés reinstalarlo?
+en.SameVersion=Botcito %1 is already installed. Do you want to reinstall it?
+es.Downgrade=Hay una versión más nueva de Botcito instalada (%1). ¿Querés reemplazarla por la %2?
+en.Downgrade=A newer version of Botcito is installed (%1). Do you want to replace it with %2?
+es.DeleteSettings=¿Borrar también tu configuración de Botcito?%n%n%1%n%nSi elegís No, se conservará para una futura instalación.
+en.DeleteSettings=Also delete your Botcito settings?%n%n%1%n%nIf you choose No, they are kept for a future install.
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
+
+[Files]
+Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "botcito.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\botcito.ico"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\botcito.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Anything left in the program folder (it only ever holds our files).
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A4970F8A-8AF8-4C9E-ABCB-F1648AA40C1B}_is1';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+function InstalledVersion(): String;
+begin
+  Result := '';
+  RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', Result);
+end;
+
+{ Compares dotted versions like 0.1.10 vs 0.1.9. Returns -1, 0 or 1. }
+function CompareVersions(A, B: String): Integer;
+var
+  PA, PB, NA, NB: Integer;
+begin
+  Result := 0;
+  while (Result = 0) and ((A <> '') or (B <> '')) do
+  begin
+    PA := Pos('.', A); PB := Pos('.', B);
+    if PA = 0 then begin NA := StrToIntDef(A, 0); A := ''; end
+    else begin NA := StrToIntDef(Copy(A, 1, PA - 1), 0); A := Copy(A, PA + 1, Length(A)); end;
+    if PB = 0 then begin NB := StrToIntDef(B, 0); B := ''; end
+    else begin NB := StrToIntDef(Copy(B, 1, PB - 1), 0); B := Copy(B, PB + 1, Length(B)); end;
+    if NA < NB then Result := -1
+    else if NA > NB then Result := 1;
+  end;
+end;
+
+procedure CloseBotcito();
+var
+  Code: Integer;
+begin
+  { Botcito lives in the tray with no regular window, so stop it directly. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE,
+    ewWaitUntilTerminated, Code);
+  Sleep(300);
+end;
+
+function InitializeSetup(): Boolean;
+var
+  Installed, Msg: String;
+  Cmp: Integer;
+begin
+  Result := True;
+  Installed := InstalledVersion();
+  if (Installed = '') or WizardSilent() then
+    Exit;
+  Cmp := CompareVersions(Installed, '{#AppVersion}');
+  if Cmp < 0 then
+    Msg := FmtMessage(CustomMessage('UpgradeFrom'), [Installed, '{#AppVersion}'])
+  else if Cmp = 0 then
+    Msg := FmtMessage(CustomMessage('SameVersion'), [Installed])
+  else
+    Msg := FmtMessage(CustomMessage('Downgrade'), [Installed, '{#AppVersion}']);
+  Result := MsgBox(Msg, mbConfirmation, MB_YESNO) = IDYES;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  { Upgrading while it runs would fail to replace the exe. }
+  CloseBotcito();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseBotcito();
+  Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Settings: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    { "Start with Windows" entry written by the app itself. }
+    RegDeleteValue(HKCU, RunKey, 'Botcito');
+  end;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Settings := ExpandConstant('{userappdata}\botcito');
+    if DirExists(Settings) and not UninstallSilent() then
+      if MsgBox(FmtMessage(CustomMessage('DeleteSettings'), [Settings]),
+          mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        DelTree(Settings, True, True, True);
+    { Make sure the program folder is gone even if something was left behind. }
+    DelTree(ExpandConstant('{app}'), True, True, True);
+  end;
+end;

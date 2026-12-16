@@ -74,6 +74,34 @@ Only one Botcito runs at a time; launching it again does nothing. Optional flags
 Run the tests with `cargo test`. They check the locale files and the codex-pet
 layout of the bundled pet.
 
+## Installer
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e --scope user   # once
+.\installer\build.ps1
+```
+
+This builds the release binary and `dist\botcito-setup-<version>.exe`, using
+Inno Setup and `installer\botcito.iss`. The version comes from `Cargo.toml`.
+
+- **Install**: per user, with no admin rights, into
+  `%LOCALAPPDATA%\Programs\Botcito`. It adds a Start menu shortcut, an optional
+  desktop shortcut and an entry in *Settings → Apps → Installed apps*. The last
+  page offers to launch Botcito.
+- **Upgrade**: run a newer installer over an existing install. It shows which
+  version is installed and which one will replace it, and asks before it
+  reinstalls the same version or downgrades. It closes the running app,
+  replaces the files in the same folder and keeps your settings.
+- **Uninstall**: from *Settings → Apps → Installed apps*. It closes the
+  app and removes the program folder, the shortcuts and the *Start with Windows*
+  entry. Then it asks whether to delete your settings (`%APPDATA%\botcito`).
+  A silent uninstall (`/VERYSILENT`) keeps them.
+- Silent install: `botcito-setup-<version>.exe /VERYSILENT`.
+
+To release a new version, bump `version` in `Cargo.toml` and run
+`installer\build.ps1` again. Never change the `AppId` in `botcito.iss`:
+upgrades and uninstall rely on it.
+
 ## Using it
 
 Right-click the tray icon (Otto's face) to open the menu:
