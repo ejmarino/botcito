@@ -58,7 +58,10 @@ The docs do not say whether a desktop app that drives the user's own Claude Code
 - User machine: Claude Code CLI, installed and signed in by the user (plan mode), or installed plus an API key (API key mode). Windows Terminal for "Continue in terminal", with a fallback to `cmd`.
 - Docs: README and PRODUCT.md mention the new modes and the terms notice.
 
-## Open questions (defaults proposed)
+## Decisions on the open questions
+
+On 2026-12-16 the owner approved this proposal and accepted all five defaults below as written. They are decisions now, not open questions.
+
 
 1. **Minimum CLI version.** Default: require the version installed on the dev machine (2.1.337) or newer, so Botcito only targets features it was tested against. Detect it with `claude --version` at chat start and cache it per launch; when it is older, show an "update Claude Code" card with the `claude update` command. Owner to confirm the floor.
 2. **Not installed / not signed in.** Default: a setup card inside the chat. Missing: explain what Claude Code is, link to the official install page, and offer "Check again". Not signed in: a button opens Windows Terminal running `claude` so the user signs in with Claude's own screens, then "Check again". An option to switch to API key mode is always shown. Botcito never signs in for the user.
