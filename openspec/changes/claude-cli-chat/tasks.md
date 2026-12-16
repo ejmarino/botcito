@@ -1,0 +1,63 @@
+# Tasks
+
+Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). Group 5 adds the cards (slice 2), group 6 history and the terminal (slice 3), group 7 API key mode (slice 4), and group 8 is release work.
+
+## 1. Spike and protocol fixtures
+
+- [ ] 1.1 Run `claude -p` with stream-json input and output by hand (a throwaway script outside `src/`). Record NDJSON fixtures for: a plain reply, a reply with thinking, a Read tool use, a Bash permission request answered allow and deny, `AskUserQuestion` single and multi, `ExitPlanMode` approve and reject, interrupt mid-turn, `--resume`, `--no-session-persistence`, an error result. Save them in `src/claude/fixtures/`. Write the confirmed flag for host permission prompts, the control field names, and whether an env `ANTHROPIC_API_KEY` beats a plan sign-in in `src/claude/fixtures/README.md`. Verify: each listed fixture file exists and the README answers the three questions
+- [ ] 1.2 Update design.md Decisions 1, 3 and 6 if the spike contradicts them, and verify `openspec validate claude-cli-chat --strict` still passes
+
+## 2. Protocol and process layer (`src/claude/`)
+
+- [ ] 2.1 Add `protocol.rs` serde types for outgoing and incoming lines with `Unknown` catch-alls, and verify with unit tests that every fixture line parses and that an unknown `type` parses as `Unknown`
+- [ ] 2.2 Add `process.rs`: spawn with `CREATE_NO_WINDOW`, Job Object kill-on-close, a stdout line reader to an mpsc channel, a stdin writer, a stderr ring buffer, and an env builder (`CLAUDE_CODE_ENTRYPOINT=botcito`, plan mode strips `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`). Verify: unit test of the env builder; manual check in Task Manager that killing Botcito kills `claude.exe`
+- [ ] 2.3 Add `session.rs`, the state machine from protocol lines to `AgentEvent`s (text deltas, thinking, tool started/finished, permission/question/plan requests, cancel, turn done/failed/stopped, exit). Verify with fixture replay unit tests for each fixture from 1.1
+- [ ] 2.4 Add a safe default for unhandled control requests (deny or cancel) and verify with a unit test that an unknown control subtype produces a response line
+
+## 3. Setup checks and settings
+
+- [ ] 3.1 Add the `claude` section to `Config` (mode, path, default_model, default_permission_mode, last_folder) and verify that an old config.json without it loads with defaults (unit test)
+- [ ] 3.2 Add `setup.rs`: binary resolution, `--version` parse and compare with `MIN_CLI_VERSION`, `claude auth status --json` reading only the needed fields, all with a timeout and a per-run cache. Verify with unit tests for version parsing/comparison and auth JSON parsing on sample strings
+- [ ] 3.3 Add setup cards in the chat for NotInstalled, TooOld, NotSignedIn and FolderMissing, with "Check again", the install link, and "Open terminal to sign in" (`wt.exe claude auth login`, fallback `cmd /k`). Add en/es strings. Verify manually by renaming `claude.exe` temporarily (card shows; "Check again" clears it after restoring), and verify the i18n key test passes
+
+## 4. Slice 1: streaming chat with the real backend
+
+- [ ] 4.1 Replace the `ChatBackend` trait with the session API (`open`, `SessionHandle::send/answer/interrupt/set_model/set_permission_mode`, `AgentEvent`) and port `StubBackend` to it. Verify `cargo build` and that the stub chat still works in a debug build with `BOTCITO_CHAT_STUB=1`
+- [ ] 4.2 Implement `ClaudeBackend` on `process.rs` + `session.rs`. The first slice runs with `--permission-mode default` and `--allowedTools` limited to read-only tools (Read, Glob, Grep, WebSearch, WebFetch), and anything else is denied automatically with a message. Verify manually: ask the pet to summarize a file in the working folder, and the reply streams
+- [ ] 4.3 Change the chat `Message` model to blocks (text, tool card, options) and render tool cards (name, one-line summary, status, collapsed output truncated to 200 lines). Verify manually with a Read and a Grep tool use
+- [ ] 4.4 Add the working folder control (folder picker; a change starts a new session; folder name in the top bar) and persist `last_folder`. Verify manually and by restarting Botcito
+- [ ] 4.5 Add the stop button (replaces send while a turn runs, sends `interrupt`, turn marked stopped, session reusable). Verify manually during a long reply
+- [ ] 4.6 Add the pet persona via `--append-system-prompt` from locale text, and verify the pet answers with its name in Spanish when the UI is Spanish
+- [ ] 4.7 Add `Anim::Waiting` (row 6) and the state-to-animation mapping from design.md Decision 10. Verify manually that thinking plays running and done plays review
+- [ ] 4.8 Handle process exit: turn failed with stderr summary, the next message resumes with `--resume`, and quitting Botcito ends the process. Verify by killing `claude.exe` mid-turn in Task Manager
+- [ ] 4.9 Slice 1 check: full flow on a clean config (setup card, sign in in terminal, chat, tools, stop), en and es, `cargo test` and `cargo clippy` clean
+
+## 5. Slice 2: permission, question and plan cards; pickers
+
+- [ ] 5.1 Remove the slice-1 tool restriction and send permission requests to the UI. Render permission cards (Allow once, Allow for this session, Deny with optional feedback), and remove cards on cancel. Verify with fixture replay tests for the reply JSON, and manually by asking the pet to create a file
+- [ ] 5.2 Render `AskUserQuestion` cards (single, multi, Other text, Submit) and send the `answers` reply. Verify with a fixture replay test of the reply JSON and manually by asking the pet to ask a multiple-choice question
+- [ ] 5.3 Render `ExitPlanMode` plan cards (Markdown plan, Approve, Keep planning with feedback), and restore the previous permission mode on approve. Verify manually in plan mode
+- [ ] 5.4 Add the model picker and permission mode picker (`set_model`, `set_permission_mode`, persisted defaults, confirmation for "allow everything"). Verify manually that the next turn reports the new model in `system/init` or the result
+- [ ] 5.5 Map open cards to the waiting animation, and verify that the pet waits while a card is open and returns to running after the answer
+- [ ] 5.6 Add en/es strings for all cards and pickers, and verify the i18n key test passes and the Spanish UI shows no English labels
+
+## 6. Slice 3: session history, temporary sessions, Continue in terminal
+
+- [ ] 6.1 Add `sessions.json` storage (add on first message, update last_active, rename, remove) and verify with unit tests on a temp directory
+- [ ] 6.2 Add a session list view in the chat window (newest first, open, rename, remove, "New session", "New temporary session"). Verify manually with three sessions
+- [ ] 6.3 Resume from the list with `--resume`, loading past messages best-effort from the transcript file, with the fallback note on failure. Verify manually, and with a unit test on a sample transcript and on a corrupt one
+- [ ] 6.4 Temporary sessions: `--no-session-persistence`, never written to the list, a "temporary" badge, end on window close, survive minimize, and no "Continue in terminal". Verify manually
+- [ ] 6.5 Default session on opening: continue the latest saved session if active in the last 8 hours, otherwise start new. Verify with a unit test of the rule
+- [ ] 6.6 "Continue in terminal": stop Botcito's process, then open `wt.exe -d <folder> claude --resume <id>` (fallback cmd), mark the session, and resume from the chat later. Verify manually in both directions
+
+## 7. Slice 4: API key mode and Options
+
+- [ ] 7.1 Credential Manager helpers (write, read, delete generic credential `Botcito/AnthropicApiKey`) and verify with a manual round-trip and by checking that `config.json` has no key
+- [ ] 7.2 Add a Claude section in Options: mode (Claude plan / API key), masked key field with replace and remove, CLI path override, the plan-mode terms notice with a link to Anthropic's terms, and en/es strings. Verify manually
+- [ ] 7.3 Pass the key to the child process env in API key mode, and show the NoApiKey setup card when it is missing. Verify manually that a turn succeeds with a key and that Claude Code shows API billing (`/status` in a terminal session, or the result's cost field)
+
+## 8. Release readiness
+
+- [ ] 8.1 Update README.md and PRODUCT.md (modes, requirements, terms notice, minimum CLI version) and verify the docs mention both modes
+- [ ] 8.2 Confirm with the owner the answer from Anthropic (proposal open question 5) and whether plan mode ships in the public build. Record the decision in proposal.md
+- [ ] 8.3 End-to-end check on a second Windows account with a fresh Claude Code install: plan mode, API key mode, a missing CLI, and an old CLI. Verify each path ends in a working chat or the right setup card
