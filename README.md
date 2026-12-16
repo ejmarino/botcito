@@ -78,11 +78,11 @@ layout of the bundled pet.
 
 ```powershell
 winget install --id JRSoftware.InnoSetup -e --scope user   # once
-.\installeruild.ps1
+.\installer\build.ps1
 ```
 
-This builds the release binary and `distotcito-setup-<version>.exe`, using
-Inno Setup and `installerotcito.iss`. The version comes from `Cargo.toml`.
+This builds the release binary and `dist\botcito-setup-<version>.exe`, using
+Inno Setup and `installer\botcito.iss`. The version comes from `Cargo.toml`.
 
 - **Install**: per user, with no admin rights, into
   `%LOCALAPPDATA%\Programs\Botcito`. It adds a Start menu shortcut, an optional
@@ -92,14 +92,14 @@ Inno Setup and `installerotcito.iss`. The version comes from `Cargo.toml`.
   version is installed and which one will replace it, and asks before it
   reinstalls the same version or downgrades. It closes the running app,
   replaces the files in the same folder and keeps your settings.
-- **Uninstall**: from *Installed apps* or the Start menu entry. It closes the
+- **Uninstall**: from *Settings → Apps → Installed apps*. It closes the
   app and removes the program folder, the shortcuts and the *Start with Windows*
-  entry. Then it asks whether to delete your settings (`%APPDATA%otcito`).
+  entry. Then it asks whether to delete your settings (`%APPDATA%\botcito`).
   A silent uninstall (`/VERYSILENT`) keeps them.
 - Silent install: `botcito-setup-<version>.exe /VERYSILENT`.
 
 To release a new version, bump `version` in `Cargo.toml` and run
-`installeruild.ps1` again. Never change the `AppId` in `botcito.iss`:
+`installer\build.ps1` again. Never change the `AppId` in `botcito.iss`:
 upgrades and uninstall rely on it.
 
 ## Using it
