@@ -1,0 +1,40 @@
+schema: spec-driven
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+context: |
+  Botcito: Windows desktop pet (codex-pet compatible) that floats above all windows and lives in the system tray.
+  Tech stack: Rust (toolchain pinned in rust-toolchain.toml), gpui 0.3 for UI, small Win32 calls via the windows crate where gpui falls short.
+  Pets use the codex-pet format (pet.json + spritesheet.webp, see docs/codex-pet-format.md). Bundled pets live in assets/pets.
+  All UI text is multi-language: one locale file per language (English and Spanish), with an Automatic option taken from the OS language.
+  Settings are saved to %APPDATA%/botcito/config.json.
+  Setup and build: scripts/setup.ps1 (installs or checks dependencies), scripts/build.ps1 (release build plus Inno Setup installer).
+  Local repository only, no remote. Branches are merged into main with a merge commit.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
