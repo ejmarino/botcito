@@ -59,7 +59,7 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 
 ## 6. Slice 3: session history, temporary sessions, Continue in terminal
 
-- [ ] 6.1 Add `sessions.json` storage (add on first message, update last_active, rename, remove) and verify with unit tests on a temp directory
+- [x] 6.1 Add `sessions.json` storage (add on first message, update last_active, rename, remove) and verify with unit tests on a temp directory
 - [ ] 6.2 Add a session list view in the chat window (newest first, open, rename, remove, "New session", "New temporary session"). Verify manually with three sessions
 - [ ] 6.3 Resume from the list with `--resume`, loading past messages best-effort from the transcript file, with the fallback note on failure. Verify manually, and with a unit test on a sample transcript and on a corrupt one
 - [ ] 6.4 Temporary sessions: `--no-session-persistence`, never written to the list, a "temporary" badge, end on window close, survive minimize, and no "Continue in terminal". Verify manually

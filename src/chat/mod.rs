@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod backend;
 mod cards;
+mod history;
 mod input;
 mod markdown;
 mod pickers;
