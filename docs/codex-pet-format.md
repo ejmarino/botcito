@@ -77,7 +77,7 @@ Counting the non-empty cells of each row (any pixel with alpha > 0) gives:
 | Non-empty cells | 6 | 8 | 8 | 4 | 5 | 8 | 6 | 6 | 6 |
 
 which matches the table above exactly (this is also checked by a unit test,
-`pet::tests::bundled_pet_matches_the_codex_layout`). Visually:
+`pet::tests::bundled_pets_match_the_codex_layout`). Visually:
 
 - Row 0 (idle): eyes open → half closed → closed → half → open → glance. A blink.
 - Rows 1/2: Otto leans and runs to the right / left.

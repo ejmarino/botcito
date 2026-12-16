@@ -32,7 +32,7 @@ const SPARK_SPEED: f32 = 1300.0;
 /// Speed (logical px/s) above which the pet leaves a smoke trail.
 const SMOKE_SPEED: f32 = 260.0;
 /// Solid-pixel area of Otto's idle frame: Otto at 100% has mass 1.
-const REFERENCE_AREA: f32 = 10422.0;
+const REFERENCE_AREA: f32 = 14658.0;
 /// Pulls shorter than this (logical px) cancel the shot.
 const MIN_PULL: f32 = 12.0;
 /// Safety net: never keep the overlay longer than this.

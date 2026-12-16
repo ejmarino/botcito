@@ -183,12 +183,17 @@ impl Render for OptionsView {
                             false,
                             |_, _, cx| app::choose_pet_folder(cx),
                         ))
-                        .child(button(
-                            "bundled",
-                            t("options.use_default"),
-                            cfg.pet_dir.is_none(),
-                            |_, _, cx| app::set_pet_dir(cx, None),
-                        )),
+                        .children(crate::pet::bundled_ids().map(|id| {
+                            button(
+                                SharedString::from(format!("bundled-{id}")),
+                                tf(
+                                    "options.use_bundled",
+                                    &[("pet", &crate::pet::Pet::bundled_display_name(id))],
+                                ),
+                                cfg.pet_dir.is_none() && cfg.bundled_pet == id,
+                                move |_, _, cx| app::set_bundled_pet(cx, id),
+                            )
+                        })),
                 )
                 .children(error.map(|e| {
                     div()
