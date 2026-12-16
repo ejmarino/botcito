@@ -103,6 +103,26 @@ Only one Botcito runs at a time; launching it again does nothing. Optional flags
 Run the tests with `cargo test`. They check the locale files and the codex-pet
 layout of the bundled pets.
 
+### Testing the chat (debug builds only)
+
+`--chat` opens the chat window at startup. These environment variables only
+work in debug builds; release builds ignore them:
+
+| Variable | Effect |
+|---|---|
+| `BOTCITO_CHAT_STUB=1` | Use the offline stand-in instead of Claude Code (canned replies). |
+| `BOTCITO_CLAUDE_PATH` | Use this program instead of the installed `claude`. A path that does not exist shows the "Claude Code is not installed" card. |
+| `BOTCITO_FAKE_CLAUDE_VERSION` | Pretend `claude --version` printed this, e.g. `2.1.100` shows the "needs an update" card. |
+| `BOTCITO_SLOWMO=8` | Stretch the chat window's open and close transitions. |
+
+They let you see the setup cards without renaming the real `claude.exe`, which
+every other Claude Code session on the machine is using. For the "not signed
+in" card, point `CLAUDE_CONFIG_DIR` at an empty folder for that run only.
+
+```powershell
+$env:BOTCITO_FAKE_CLAUDE_VERSION = "2.1.100"; cargo run -- --chat
+```
+
 ## Installer
 
 ```powershell

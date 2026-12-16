@@ -47,10 +47,41 @@ pub fn check(settings: &ClaudeSettings) -> Result<Ready, SetupProblem> {
     result
 }
 
+/// Debug-only overrides for testing the setup cards without touching the
+/// real `claude.exe` (design Decision 14). Release builds ignore them.
+#[derive(Debug, Default, PartialEq)]
+pub struct DebugOverrides {
+    /// `BOTCITO_CLAUDE_PATH`: the program to use instead of `claude`.
+    pub path: Option<PathBuf>,
+    /// `BOTCITO_FAKE_CLAUDE_VERSION`: pretend `claude --version` printed this.
+    pub version: Option<String>,
+}
+
+impl DebugOverrides {
+    pub fn read(debug: bool, var: impl Fn(&str) -> Option<String>) -> Self {
+        if !debug {
+            return Self::default();
+        }
+        Self {
+            path: var("BOTCITO_CLAUDE_PATH").map(PathBuf::from),
+            version: var("BOTCITO_FAKE_CLAUDE_VERSION"),
+        }
+    }
+
+    fn from_env() -> Self {
+        Self::read(cfg!(debug_assertions), |k| std::env::var(k).ok())
+    }
+}
+
 fn check_uncached(settings: &ClaudeSettings) -> Result<Ready, SetupProblem> {
-    let program = resolve_binary(settings.path.as_deref()).ok_or(SetupProblem::NotInstalled)?;
-    let out =
-        run_capture(&program, &["--version"], CHECK_TIMEOUT).ok_or(SetupProblem::NotInstalled)?;
+    let debug = DebugOverrides::from_env();
+    let custom = debug.path.as_deref().or(settings.path.as_deref());
+    let program = resolve_binary(custom).ok_or(SetupProblem::NotInstalled)?;
+    let out = match debug.version {
+        Some(v) => v,
+        None => run_capture(&program, &["--version"], CHECK_TIMEOUT)
+            .ok_or(SetupProblem::NotInstalled)?,
+    };
     let version = parse_version(&out).ok_or(SetupProblem::NotInstalled)?;
     if version < MIN_CLI_VERSION {
         return Err(SetupProblem::TooOld {
@@ -143,6 +174,19 @@ mod tests {
         );
         assert_eq!(parse_logged_in(r#"{"loggedIn":false}"#), Some(false));
         assert_eq!(parse_logged_in("garbage"), None);
+    }
+
+    #[test]
+    fn debug_overrides_only_in_debug_builds() {
+        let var = |k: &str| match k {
+            "BOTCITO_CLAUDE_PATH" => Some(r"Z:\nope\claude.exe".to_string()),
+            "BOTCITO_FAKE_CLAUDE_VERSION" => Some("2.1.100".to_string()),
+            _ => None,
+        };
+        assert_eq!(DebugOverrides::read(false, var), DebugOverrides::default());
+        let d = DebugOverrides::read(true, var);
+        assert_eq!(d.version.as_deref(), Some("2.1.100"));
+        assert!(d.path.is_some());
     }
 
     #[test]
