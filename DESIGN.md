@@ -192,6 +192,31 @@ A warm, low-chroma paper palette (hue around 90 in OKLCH) with one saturated ter
 
 **The Neutral Focus Rule.** Pointer focus on the composer shifts its border from Sand Edge to Dune Edge, never to terracotta. The terracotta ring appears only on keyboard focus-visible.
 
+### Dark Theme
+Options → Theme offers System (the default; it follows Windows app mode live), Light and Dark. Every role keeps its job in dark mode. Only the values change (`src/chat/theme.rs`):
+
+| Role | Light | Dark |
+|---|---|---|
+| ground | #faf9f5 | #262624 |
+| bubble | #f0eee6 | #3a3935 |
+| ink | #1f1e1d | #ecebe6 |
+| muted | #6b675e | #a9a59b |
+| placeholder | #77736a | #9c988f |
+| hairline | #e6e3da | #393834 |
+| control border | #d6d2c6 | #4a4843 |
+| control border strong | #b3ad9f | #6e6b63 |
+| surface | #ffffff | #30302d |
+| hover | #f3f1ea | #383733 |
+| code bg | #efece3 | #1e1e1c |
+| accent | #c96442 | #d97757 |
+| accent hover | #b5583a | #e48a6c |
+| on accent | #ffffff | #1f1e1d |
+| error | #b3261e | #f2847b |
+
+The accent brightens in dark mode to keep its contrast against the ground. The arrow on Send switches to ink because the dark accent is light.
+
+**The Live Theme Rule.** No window caches the theme. Each render resolves it from the preference and the window's current appearance, so a Windows light/dark switch in the middle of the day reaches open windows right away. The Options and About windows follow the same preference with their own palette.
+
 ## Typography
 
 **Display Font:** Segoe UI Variable Display (with Segoe UI)
@@ -266,7 +291,11 @@ Gently rounded throughout, with radius growing with the size of the container: 2
 - **Rule:** a 1px Hairline across the full width.
 
 ### Navigation
-- **Top bar:** 36px, pet name in Title at the left, close at the right, Hairline divider. Pressing anywhere else on it drags the window.
+- **Top bar:** 36px tall, with a Hairline divider underneath. The pet's name sits at the left in Title. Minimize and close sit at the right as 26px icon buttons. Pressing anywhere else on the bar drags the window.
+- **Taskbar:** while the chat exists it has its own taskbar button, showing the pet's face and name. The button offers Minimize/Restore and Close but no Maximize.
+  - **Minimize** sends the pet back to the desktop in its own window, at the same pixels.
+  - **Restore** (from the taskbar, or a click on the pet) rebuilds the window around wherever the pet is now, with the beam, and keeps the conversation.
+  - **Close** (taskbar, Alt+F4, X, Esc) beams the window out and leaves the pet on the desktop.
 
 ### The Pet (signature component)
 The pet's sprite sits in the window's bottom-right corner per the Corner Anchor Rule and is the window's second handle: dragging it moves the window, a single click (after the double-click window) closes the chat, a double click waves. Its animation follows the conversation: working while a reply streams, review when it finishes, failed on error, then back to rest with random blinks every 2.5-7s.

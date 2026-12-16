@@ -22,6 +22,10 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/close.svg"),
     ),
     ("icons/copy.svg", include_bytes!("../assets/icons/copy.svg")),
+    (
+        "icons/minimize.svg",
+        include_bytes!("../assets/icons/minimize.svg"),
+    ),
 ];
 
 pub struct Assets;

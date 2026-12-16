@@ -322,18 +322,25 @@ mod imp {
     }
 
     /// Prepares the chat window: a plain `WS_POPUP` (no frame, no caption) that
-    /// can take keyboard focus, with DWM's open/close animations turned off so it
-    /// appears in place instead of flying in.
+    /// can take keyboard focus and has its own taskbar button. `WS_SYSMENU` +
+    /// `WS_MINIMIZEBOX` (no maximize box) give the taskbar's Minimize/Restore and
+    /// Close; DWM's open/close animations are off so it appears in place.
     pub fn prepare_chat_window(h: Handle) {
         use windows::Win32::Graphics::Dwm::{
             DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
         };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+        };
         use windows::core::BOOL;
         unsafe {
             let style = GetWindowLongPtrW(hwnd(h), GWL_STYLE);
-            let style =
-                (style & !((WS_CAPTION.0 | WS_THICKFRAME.0) as isize)) | WS_POPUP.0 as isize;
+            let style = (style & !((WS_CAPTION.0 | WS_THICKFRAME.0 | WS_MAXIMIZEBOX.0) as isize))
+                | (WS_POPUP.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0) as isize;
             SetWindowLongPtrW(hwnd(h), GWL_STYLE, style);
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
+            let ex = (ex & !(WS_EX_TOOLWINDOW.0 as isize)) | WS_EX_APPWINDOW.0 as isize;
+            SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex);
             let disable = BOOL(1);
             let _ = DwmSetWindowAttribute(
                 hwnd(h),
@@ -384,6 +391,88 @@ mod imp {
     pub fn double_click_time() -> std::time::Duration {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
         std::time::Duration::from_millis(unsafe { GetDoubleClickTime() } as u64)
+    }
+
+    pub fn is_minimized(h: Handle) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+        unsafe { IsIconic(hwnd(h)).as_bool() }
+    }
+
+    pub fn minimize(h: Handle) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, ShowWindow};
+        unsafe {
+            let _ = ShowWindow(hwnd(h), SW_MINIMIZE);
+        }
+    }
+
+    /// Restores a minimized window and brings it to the front.
+    pub fn restore(h: Handle) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindow};
+        unsafe {
+            let _ = ShowWindow(hwnd(h), SW_RESTORE);
+        }
+        show_and_activate(h);
+    }
+
+    /// Sets the window's taskbar / Alt+Tab icon from straight RGBA pixels.
+    pub fn set_window_icon(h: Handle, rgba: &[u8], w: u32, hgt: u32) {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateIcon, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON,
+        };
+        let bgra: Vec<u8> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect();
+        // Opaque AND mask (all zero): the alpha channel does the masking.
+        let row = (w as usize).div_ceil(32) * 4;
+        let and = vec![0u8; row * hgt as usize];
+        unsafe {
+            if let Ok(icon) = CreateIcon(
+                None,
+                w as i32,
+                hgt as i32,
+                1,
+                32,
+                and.as_ptr(),
+                bgra.as_ptr(),
+            ) {
+                for kind in [ICON_SMALL, ICON_BIG] {
+                    SendMessageW(
+                        hwnd(h),
+                        WM_SETICON,
+                        Some(WPARAM(kind as usize)),
+                        Some(LPARAM(icon.0 as isize)),
+                    );
+                }
+            }
+        }
+    }
+
+    thread_local! {
+        static DARK_FRAMES: std::cell::RefCell<std::collections::HashMap<Handle, bool>> =
+            Default::default();
+    }
+
+    /// Dark or light title bar / frame (only matters for windows with a caption).
+    pub fn set_dark_frame(h: Handle, dark: bool) {
+        use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+        use windows::core::BOOL;
+        let changed = DARK_FRAMES.with(|m| m.borrow_mut().insert(h, dark) != Some(dark));
+        if !changed {
+            return;
+        }
+        let v = BOOL(dark as i32);
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd(h),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &v as *const _ as *const _,
+                std::mem::size_of::<BOOL>() as u32,
+            );
+        }
     }
 
     /// Whether "Animation effects" is on in Windows settings (reduced motion off).
@@ -509,6 +598,13 @@ mod imp {
     pub fn animations_enabled() -> bool {
         true
     }
+    pub fn is_minimized(_h: Handle) -> bool {
+        false
+    }
+    pub fn minimize(_h: Handle) {}
+    pub fn restore(_h: Handle) {}
+    pub fn set_window_icon(_h: Handle, _rgba: &[u8], _w: u32, _hgt: u32) {}
+    pub fn set_dark_frame(_h: Handle, _dark: bool) {}
     pub fn double_click_time() -> std::time::Duration {
         std::time::Duration::from_millis(400)
     }

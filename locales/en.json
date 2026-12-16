@@ -63,5 +63,9 @@
   "chat.stub.plan": "## Three steps for today\n\nBudget → Design → Friday delivery\n\n| Task | Who | When |\n|---|---|---|\n| Close the budget | Ana | Today, 11:00 |\n| Review the design | Leo | Today, 15:00 |\n| Task with **no owner** | — | To decide |\n\nShould I remind you of something?",
   "chat.stub.option_remind": "Remind me at 3 pm",
   "chat.stub.option_tomorrow": "Tomorrow",
-  "chat.stub.option_no": "No, thanks"
+  "chat.stub.option_no": "No, thanks",
+  "options.theme": "Theme",
+  "options.theme_system": "System",
+  "options.theme_light": "Light",
+  "options.theme_dark": "Dark"
 }

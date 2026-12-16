@@ -1,63 +1,79 @@
-//! Chat window palette and metrics.
+//! Chat window palette (light and dark) and fonts. Colours follow the theme
+//! made current by [`crate::appearance::apply`].
 
+use crate::appearance::pick;
 use gpui::{Hsla, rgb, rgba};
 
 pub const FONT: &str = "Segoe UI Variable Text";
 /// Optical size for headings (16-20px).
 pub const FONT_DISPLAY: &str = "Segoe UI Variable Display";
 
+fn c(light: u32, dark: u32) -> Hsla {
+    rgb(pick(light, dark)).into()
+}
+fn ca(light: u32, dark: u32) -> Hsla {
+    rgba(pick(light, dark)).into()
+}
+
 pub fn ground() -> Hsla {
-    rgb(0xfaf9f5).into()
+    c(0xfaf9f5, 0x262624)
 }
 pub fn bubble() -> Hsla {
-    rgb(0xf0eee6).into()
+    c(0xf0eee6, 0x3a3935)
 }
 pub fn ink() -> Hsla {
-    rgb(0x1f1e1d).into()
+    c(0x1f1e1d, 0xecebe6)
 }
-/// Secondary text; 5.1:1 on the ground.
+/// Secondary text; >= 4.5:1 on the ground in both themes.
 pub fn muted() -> Hsla {
-    rgb(0x6b675e).into()
+    c(0x6b675e, 0xa9a59b)
 }
-/// Placeholder text; 4.6:1 on white.
+/// Placeholder text; >= 4.5:1 on the control surface in both themes.
 pub fn placeholder() -> Hsla {
-    rgb(0x77736a).into()
+    c(0x77736a, 0x9c988f)
 }
 pub fn hairline() -> Hsla {
-    rgb(0xe6e3da).into()
+    c(0xe6e3da, 0x393834)
 }
 pub fn control_border() -> Hsla {
-    rgb(0xd6d2c6).into()
+    c(0xd6d2c6, 0x4a4843)
 }
 /// Border of a hovered control and of the focused composer (neutral, not accent).
 pub fn control_border_strong() -> Hsla {
-    rgb(0xb3ad9f).into()
+    c(0xb3ad9f, 0x6e6b63)
 }
 pub fn scrollbar() -> Hsla {
-    rgba(0x1f1e1d33).into()
+    ca(0x1f1e1d33, 0xecebe640)
 }
 pub fn surface() -> Hsla {
-    rgb(0xffffff).into()
+    c(0xffffff, 0x30302d)
 }
 pub fn hover() -> Hsla {
-    rgb(0xf3f1ea).into()
+    c(0xf3f1ea, 0x383733)
 }
 pub fn code_bg() -> Hsla {
-    rgb(0xefece3).into()
+    c(0xefece3, 0x1e1e1c)
 }
 /// The one action colour: Send, the caret, and the keyboard-focused control's ring.
 pub fn accent() -> Hsla {
-    rgb(0xc96442).into()
+    c(0xc96442, 0xd97757)
 }
 pub fn accent_hover() -> Hsla {
-    rgb(0xb5583a).into()
+    c(0xb5583a, 0xe48a6c)
+}
+/// Text and icons on the accent.
+pub fn on_accent() -> Hsla {
+    c(0xffffff, 0x1f1e1d)
 }
 pub fn selection() -> Hsla {
-    rgba(0xc964423d).into()
+    ca(0xc964423d, 0xd9775752)
 }
 pub fn error() -> Hsla {
-    rgb(0xb3261e).into()
+    c(0xb3261e, 0xf2847b)
 }
 pub fn shadow() -> Hsla {
-    rgba(0x2a22183a).into()
+    ca(0x2a22183a, 0x00000080)
+}
+pub fn composer_shadow() -> Hsla {
+    ca(0x2a22180f, 0x00000033)
 }

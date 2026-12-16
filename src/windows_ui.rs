@@ -4,7 +4,7 @@ use crate::app::{self, AppState};
 use crate::config::{
     Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
     MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
-    MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, Thruster,
+    MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
 use crate::i18n::{self, t, tf};
 use gpui::{
@@ -14,14 +14,36 @@ use gpui::{
 
 const FONT: &str = "Segoe UI";
 
+/// Light or dark variant, following [`crate::appearance`].
+fn c(light: u32, dark: u32) -> Hsla {
+    rgb(crate::appearance::pick(light, dark)).into()
+}
 fn text_color() -> Hsla {
-    rgb(0x1f2328).into()
+    c(0x1f2328, 0xe6edf3)
 }
 fn muted() -> Hsla {
-    rgb(0x656d76).into()
+    c(0x656d76, 0x9198a1)
 }
 fn accent() -> Hsla {
     rgb(0xf07a1a).into()
+}
+fn page_bg() -> Hsla {
+    c(0xf6f8fa, 0x0d1117)
+}
+fn surface() -> Hsla {
+    c(0xffffff, 0x161b22)
+}
+fn border() -> Hsla {
+    c(0xd0d7de, 0x30363d)
+}
+fn divider() -> Hsla {
+    c(0xeaeef2, 0x21262d)
+}
+fn toggle_off() -> Hsla {
+    c(0xc4ccd4, 0x484f58)
+}
+fn danger() -> Hsla {
+    c(0xcf222e, 0xf85149)
 }
 
 fn button(
@@ -33,7 +55,7 @@ fn button(
     let (bg, fg, border) = if selected {
         (accent(), gpui::white(), accent())
     } else {
-        (gpui::white(), text_color(), rgb(0xd0d7de).into())
+        (surface(), text_color(), border())
     };
     div()
         .id(id.into())
@@ -59,7 +81,7 @@ fn row(label: String, control: impl IntoElement) -> impl IntoElement {
         .gap_4()
         .py_2()
         .border_b_1()
-        .border_color(rgb(0xeaeef2))
+        .border_color(divider())
         .child(div().text_color(text_color()).child(label))
         .child(control)
 }
@@ -69,7 +91,7 @@ fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl Int
     let (track, knob_offset) = if value {
         (accent(), px(20.))
     } else {
-        (rgb(0xc4ccd4).into(), px(2.))
+        (toggle_off(), px(2.))
     };
     div()
         .id(id)
@@ -114,7 +136,7 @@ fn page(window: &mut Window, title: String, children: Vec<AnyElement>) -> impl I
         .id("page")
         .overflow_y_scroll()
         .size_full()
-        .bg(rgb(0xf6f8fa))
+        .bg(page_bg())
         .font_family(FONT)
         .text_size(px(14.))
         .text_color(text_color())
@@ -139,6 +161,7 @@ pub struct OptionsView;
 
 impl Render for OptionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::apply(window, cx);
         let state = cx.global::<AppState>();
         let cfg = state.config.clone();
         let pet_name = state.pet.display_name.clone();
@@ -158,7 +181,7 @@ impl Render for OptionsView {
                 .gap_1()
                 .py_2()
                 .border_b_1()
-                .border_color(rgb(0xeaeef2))
+                .border_color(divider())
                 .child(
                     div()
                         .flex()
@@ -198,7 +221,7 @@ impl Render for OptionsView {
                 .children(error.map(|e| {
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(0xcf222e))
+                        .text_color(danger())
                         .child(tf("options.pet_error", &[("error", &e)]))
                 }))
                 .into_any_element(),
@@ -492,6 +515,37 @@ impl Render for OptionsView {
             .into_any_element(),
         );
 
+        // Theme
+        let theme_button = |id: &'static str, label: String, theme: ThemePref| {
+            button(id, label, cfg.theme == theme, move |_, _, cx| {
+                app::update_config(cx, |c| c.theme = theme)
+            })
+        };
+        children.push(
+            row(
+                t("options.theme"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(theme_button(
+                        "theme-system",
+                        t("options.theme_system"),
+                        ThemePref::System,
+                    ))
+                    .child(theme_button(
+                        "theme-light",
+                        t("options.theme_light"),
+                        ThemePref::Light,
+                    ))
+                    .child(theme_button(
+                        "theme-dark",
+                        t("options.theme_dark"),
+                        ThemePref::Dark,
+                    )),
+            )
+            .into_any_element(),
+        );
+
         // Language
         let mut langs = div().flex().gap_1();
         langs = langs.child(button(
@@ -540,6 +594,7 @@ pub struct AboutView;
 
 impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::apply(window, cx);
         let pet = cx.global::<AppState>().pet.clone();
         let frame = pet.frame(0, 0).image.clone();
         let children: Vec<AnyElement> = vec![
@@ -573,9 +628,9 @@ impl Render for AboutView {
                 .mt_2()
                 .p_3()
                 .rounded_md()
-                .bg(gpui::white())
+                .bg(surface())
                 .border_1()
-                .border_color(rgb(0xd0d7de))
+                .border_color(border())
                 .flex()
                 .flex_col()
                 .gap_1()

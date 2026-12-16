@@ -43,6 +43,17 @@ pub const MAX_STALKED_CLICKS: u32 = 30;
 pub const MIN_STALKED_SPEED: u32 = 25;
 pub const MAX_STALKED_SPEED: u32 = 300;
 
+/// Colour theme of the windows.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePref {
+    /// Follow Windows' app mode, live.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// How the pet behaves while it is not being dragged.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -90,6 +101,7 @@ pub struct Config {
     pub position: Option<[i32; 2]>,
     /// Size of the chat panel (logical pixels), remembered after a resize.
     pub chat_size: Option<[f32; 2]>,
+    pub theme: ThemePref,
 }
 
 impl Default for Config {
@@ -117,6 +129,7 @@ impl Default for Config {
             language: crate::i18n::AUTO.to_string(),
             position: None,
             chat_size: None,
+            theme: ThemePref::System,
         }
     }
 }

@@ -63,5 +63,9 @@
   "chat.stub.plan": "## Tres pasos para hoy\n\nPresupuesto → Diseño → Entrega del viernes\n\n| Tarea | Quién | Cuándo |\n|---|---|---|\n| Cerrar el presupuesto | Ana | Hoy, 11:00 |\n| Revisar el diseño | Leo | Hoy, 15:00 |\n| Tarea **sin dueño** | — | A definir |\n\n¿Querés que te recuerde algo?",
   "chat.stub.option_remind": "Recordame a las 15",
   "chat.stub.option_tomorrow": "Mañana",
-  "chat.stub.option_no": "No, gracias"
+  "chat.stub.option_no": "No, gracias",
+  "options.theme": "Tema",
+  "options.theme_system": "Sistema",
+  "options.theme_light": "Claro",
+  "options.theme_dark": "Oscuro"
 }

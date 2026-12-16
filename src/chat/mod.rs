@@ -171,6 +171,9 @@ enum Phase {
     Closing { since: Instant },
     /// The pet window is back; this window is about to be removed.
     Handed,
+    /// Minimized to the taskbar. The pet is back on the desktop in its own
+    /// window; restoring rebuilds the window around wherever the pet is then.
+    Minimized,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -249,6 +252,7 @@ struct TickOut {
     show: bool,
     hide_pet: bool,
     remove: bool,
+    minimize: bool,
 }
 
 pub struct ChatView {
@@ -290,7 +294,18 @@ impl ChatView {
         if let Some(h) = handle {
             platform::prepare_chat_window(h);
             platform::set_window_rect(h, geo.rect);
+            let (rgba, w, hh) = req.pet.icon_rgba(32);
+            platform::set_window_icon(h, &rgba, w, hh);
+            cx.global_mut::<AppState>().chat_window = Some(h);
         }
+        window.set_window_title(&req.pet.display_name);
+        // The taskbar's Close (or Alt+F4) closes the chat like the X does: the
+        // window goes away with the beam and the pet stays on the desktop.
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            weak.update(cx, |this, cx| this.close_requested(cx))
+                .unwrap_or(true)
+        });
         let pet_name = req.pet.display_name.clone();
         let input = cx.new(|cx| {
             TextInput::new(
@@ -321,6 +336,9 @@ impl ChatView {
                     if out.show {
                         platform::show_and_activate(h);
                     }
+                    if out.minimize {
+                        platform::minimize(h);
+                    }
                 }
                 if out.hide_pet {
                     let pet = this.read_with(cx, |this, _| this.pet_handle);
@@ -329,7 +347,10 @@ impl ChatView {
                     }
                 }
                 if out.remove {
-                    let _ = this.update_in(cx, |_, window, _| window.remove_window());
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        cx.global_mut::<AppState>().chat_window = None;
+                        window.remove_window()
+                    });
                     break;
                 }
                 cx.background_executor().timer(out.delay).await;
@@ -428,6 +449,54 @@ impl ChatView {
 
     fn on_close_action(&mut self, _: &CloseChat, _: &mut Window, cx: &mut Context<Self>) {
         self.close(cx);
+    }
+
+    /// The OS asked to close the window (taskbar Close, Alt+F4). Always handled
+    /// here: open, it beams out; minimized, the pet is already home, so it just goes.
+    fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.phase {
+            Phase::Minimized => self.phase = Phase::Handed,
+            _ => self.close(cx),
+        }
+        false
+    }
+
+    /// Pet back to the desktop (its own window, same pixels) while the chat
+    /// sits minimized in the taskbar.
+    fn park(&mut self, cx: &mut Context<Self>) {
+        self.gesture = None;
+        self.pending_click = None;
+        self.hand_back(cx);
+        self.phase = Phase::Minimized;
+    }
+
+    /// Restored from the taskbar: take the pet again and rebuild the window
+    /// around wherever it is now. Returns the new window rect, or `None` when
+    /// the pet is busy (slingshot, stalked, being dragged): stay minimized.
+    fn unpark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Rect> {
+        let pet_window = cx.global::<AppState>().pet_window?;
+        let taken = pet_window
+            .update(cx, |v, _, _| v.resume_chat())
+            .ok()
+            .flatten()?;
+        let (pet_rect, anim, start) = taken;
+        self.anim = anim;
+        self.anim_start = start;
+        let r = self.rect;
+        let rect = Rect {
+            x: pet_rect.x + pet_rect.w - r.w,
+            y: pet_rect.y + pet_rect.h - r.h,
+            w: r.w,
+            h: r.h,
+        };
+        self.rect = rect;
+        self.phase = Phase::Open {
+            since: Instant::now(),
+            pet_hidden: false,
+        };
+        let focus = self.input.focus_handle(cx);
+        window.focus(&focus, cx);
+        Some(rect)
     }
 
     fn send(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -538,6 +607,26 @@ impl ChatView {
                     window.focus(&focus, cx);
                 }
                 out.delay = Duration::from_millis(8);
+            }
+            Phase::Open { .. } if self.handle.is_some_and(platform::is_minimized) => {
+                // Minimized from the taskbar or the top bar button.
+                self.park(cx);
+                out.delay = Duration::from_millis(50);
+                return out;
+            }
+            Phase::Minimized => {
+                out.delay = Duration::from_millis(50);
+                if !self.handle.is_some_and(platform::is_minimized) {
+                    match self.unpark(window, cx) {
+                        Some(r) => {
+                            out.set_rect = Some(r);
+                            out.delay = Duration::from_millis(8);
+                        }
+                        None => out.minimize = true,
+                    }
+                    cx.notify();
+                }
+                return out;
             }
             Phase::Open { since, pet_hidden } => {
                 if !pet_hidden && now.duration_since(since) >= HIDE_PET_AFTER {
@@ -772,7 +861,7 @@ impl ChatView {
             t * t * (3. - 2. * t)
         };
         match (self.phase, self.transition(now)) {
-            (Phase::Opening { .. } | Phase::Handed, _) => 0.0,
+            (Phase::Opening { .. } | Phase::Handed | Phase::Minimized, _) => 0.0,
             (_, None) => 1.0,
             // With sparks: the panel solidifies in the middle of the shimmer.
             (_, Some((t, false))) if self.effects => smooth((t - 0.3) / 0.55),
@@ -913,21 +1002,22 @@ impl ChatView {
             )
             .child(
                 div()
-                    .id("close")
-                    .tab_index(100)
-                    .size(px(26.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .focus_visible(|s| s.border_color(theme::accent()))
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor(CursorStyle::PointingHand)
-                    .hover(|s| s.bg(theme::hover()))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)))
-                    .child(icon("icons/close.svg", 14., theme::muted())),
+                    .gap(px(2.))
+                    .child(
+                        bar_button("minimize", 99, "icons/minimize.svg").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                // ShowWindow re-enters gpui: run it after this update.
+                                if let Some(h) = this.handle {
+                                    cx.spawn(async move |_, _| platform::minimize(h)).detach();
+                                }
+                            },
+                        )),
+                    )
+                    .child(
+                        bar_button("close", 100, "icons/close.svg")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
+                    ),
             )
     }
 
@@ -1089,7 +1179,7 @@ impl ChatView {
             })
             .bg(theme::surface())
             .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.08, 0.3, 0.2, 0.06),
+                color: theme::composer_shadow(),
                 offset: point(px(0.), px(1.)),
                 blur_radius: px(3.),
                 spread_radius: px(0.),
@@ -1124,7 +1214,7 @@ impl ChatView {
                         .on_click(move |_, window, cx| {
                             input.update(cx, |i, cx| i.take_and_submit(window, cx))
                         })
-                        .child(icon("icons/arrow-up.svg", 16., gpui::white())),
+                        .child(icon("icons/arrow-up.svg", 16., theme::on_accent())),
                 ),
             )
     }
@@ -1230,6 +1320,25 @@ fn relative_px(f: f32) -> gpui::DefiniteLength {
     gpui::relative(f)
 }
 
+/// A 26px icon button of the top bar (minimize, close).
+fn bar_button(id: &'static str, tab: isize, icon_path: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .tab_index(tab)
+        .size(px(26.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(|s| s.border_color(theme::accent()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(CursorStyle::PointingHand)
+        .hover(|s| s.bg(theme::hover()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(icon(icon_path, 14., theme::muted()))
+}
+
 fn text_button(id: SharedString, label: String) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -1273,6 +1382,7 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::apply(window, cx);
         let now = Instant::now();
         let f = self.scale_factor;
         let vp: Size<Pixels> = window.viewport_size();
@@ -1407,6 +1517,10 @@ impl Render for ChatView {
             .children(self.sparkles(panel, now));
         if matches!(self.phase, Phase::Open { .. }) && self.gesture.is_none() {
             root = root.children(self.edges(panel, pet_top + px(by0 as f32 * sy), body_left, cx));
+        }
+        if self.phase == Phase::Minimized {
+            // The pet is on the desktop in its own window meanwhile.
+            return root;
         }
         root.child(
             sprite(&self.pet, frame, cell, lift, shadow_on)

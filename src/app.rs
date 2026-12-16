@@ -23,6 +23,8 @@ pub struct AppState {
     pub pet: Rc<Pet>,
     /// Error from the last attempt to load a pet folder, shown in Options.
     pub pet_error: Option<String>,
+    /// The chat window, while it exists (open or minimized).
+    pub chat_window: Option<platform::Handle>,
     options_window: Option<WindowHandle<OptionsView>>,
     about_window: Option<WindowHandle<AboutView>>,
     tray: Option<Tray>,
@@ -61,6 +63,7 @@ pub fn run(cx: &mut App) {
         pet_window: None,
         pet: Rc::new(pet),
         pet_error,
+        chat_window: None,
         options_window: None,
         about_window: None,
         tray: None,
@@ -299,7 +302,14 @@ pub fn open_options(cx: &mut App) {
     }
     let task = cx.open_window(
         dialog_options(t("options.title"), 560., 860., cx),
-        |_, cx| cx.new(|_| OptionsView),
+        |window, cx| {
+            cx.new(|cx| {
+                // Follow Windows light/dark changes live.
+                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                    .detach();
+                OptionsView
+            })
+        },
     );
     cx.spawn(async move |cx| {
         if let Ok(handle) = task.await {
@@ -317,9 +327,16 @@ pub fn open_about(cx: &mut App) {
     {
         return;
     }
-    let task = cx.open_window(dialog_options(t("about.title"), 420., 400., cx), |_, cx| {
-        cx.new(|_| AboutView)
-    });
+    let task = cx.open_window(
+        dialog_options(t("about.title"), 420., 400., cx),
+        |window, cx| {
+            cx.new(|cx| {
+                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                    .detach();
+                AboutView
+            })
+        },
+    );
     cx.spawn(async move |cx| {
         if let Ok(handle) = task.await {
             cx.update(|cx| cx.global_mut::<AppState>().about_window = Some(handle));

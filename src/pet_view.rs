@@ -590,6 +590,12 @@ impl PetView {
         if self.is_asleep() {
             self.set_anim(Anim::Wake);
         }
+        if let Some(chat) = cx.global::<AppState>().chat_window {
+            // The chat is minimized: restore it; it comes back around the pet.
+            // ShowWindow re-enters gpui, so do it after this update.
+            cx.spawn(async move |_, _| platform::restore(chat)).detach();
+            return;
+        }
         self.in_chat = true;
         self.walk_to = None;
         crate::chat::open(
@@ -604,6 +610,22 @@ impl PetView {
             },
             cx,
         );
+    }
+
+    /// Called by a minimized chat window being restored: hands the pet over
+    /// (window rect and current animation), or `None` while the pet is busy.
+    pub fn resume_chat(&mut self) -> Option<(platform::Rect, Anim, Instant)> {
+        let h = self.handle?;
+        if self.in_chat || self.in_overlay || self.drag.is_some() {
+            return None;
+        }
+        self.in_chat = true;
+        self.walk_to = None;
+        self.pending_click = None;
+        if self.is_asleep() {
+            self.set_anim(Anim::Wake);
+        }
+        Some((platform::window_rect(h), self.anim, self.anim_start))
     }
 
     /// Called by the chat window when it closes: the pet is on its own again at
