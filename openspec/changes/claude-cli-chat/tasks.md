@@ -4,8 +4,8 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 
 ## 1. Spike and protocol fixtures
 
-- [ ] 1.1 Run `claude -p` with stream-json input and output by hand (a throwaway script outside `src/`). Record NDJSON fixtures for: a plain reply, a reply with thinking, a Read tool use, a Bash permission request answered allow and deny, `AskUserQuestion` single and multi, `ExitPlanMode` approve and reject, interrupt mid-turn, `--resume`, `--no-session-persistence`, an error result. Save them in `src/claude/fixtures/`. Write the confirmed flag for host permission prompts, the control field names, and whether an env `ANTHROPIC_API_KEY` beats a plan sign-in in `src/claude/fixtures/README.md`. Verify: each listed fixture file exists and the README answers the three questions
-- [ ] 1.2 Update design.md Decisions 1, 3 and 6 if the spike contradicts them, and verify `openspec validate claude-cli-chat --strict` still passes
+- [x] 1.1 Run `claude -p` with stream-json input and output by hand (a throwaway script outside `src/`). Record NDJSON fixtures for: a plain reply, a reply with thinking, a Read tool use, a Bash permission request answered allow and deny, `AskUserQuestion` single and multi, `ExitPlanMode` approve and reject, interrupt mid-turn, `--resume`, `--no-session-persistence`, an error result. Save them in `src/claude/fixtures/`. Write the confirmed flag for host permission prompts, the control field names, and whether an env `ANTHROPIC_API_KEY` beats a plan sign-in in `src/claude/fixtures/README.md`. Verify: each listed fixture file exists and the README answers the three questions
+- [x] 1.2 Update design.md Decisions 1, 3 and 6 if the spike contradicts them, and verify `openspec validate claude-cli-chat --strict` still passes
 
 ## 2. Protocol and process layer (`src/claude/`)
 

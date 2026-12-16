@@ -31,8 +31,8 @@ Botcito runs one long-lived `claude` process per open session:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose
-       --include-partial-messages --replay-user-messages
-       --permission-prompts host            (or --permission-prompt-tool stdio; spike decides)
+       --include-partial-messages
+       --permission-prompt-tool stdio       (confirmed by the spike; --permission-prompts host alone does not route prompts)
        (--session-id <new uuid> | --resume <id>) [--no-session-persistence]
        --model <m> --permission-mode <mode>
        --append-system-prompt <pet persona>
@@ -60,10 +60,10 @@ A `control_request` with `subtype: "can_use_tool"` carries `tool_name`, `input`,
 | tool_name | Card | Reply |
 |---|---|---|
 | `AskUserQuestion` | Question card | `{behavior:"allow", updatedInput:{...input, answers:{<question id or text>: value or [values]}}}` |
-| `ExitPlanMode` | Plan card (`input.plan` as Markdown) | Approve: `allow` + `updatedInput: input`, then `set_permission_mode` back to the mode chosen before planning. Keep planning: `{behavior:"deny", message:"The user asked you to keep planning..." + feedback}` |
+| `ExitPlanMode` | Plan card. The spike showed `input` is `{}` in 2.1.337: the plan text is the content of the plan file Claude wrote just before (a Write to `<claude config dir>\plans\*.md`, which itself needs permission), so the card takes the text from that Write | Approve: `allow` + `updatedInput: input`, then `set_permission_mode` back to the mode chosen before planning. Keep planning: `{behavior:"deny", message:"The user asked you to keep planning..." + feedback}` |
 | any other | Permission card | Allow once: `allow` + `updatedInput: input`. Allow for session: plus `updatedPermissions` = the suggestions with `destination:"session"`. Deny: `{behavior:"deny", message}` |
 
-The reply is sent as `control_response` `{subtype:"success", request_id, response:{...}}` and echoes `toolUseID`. A `control_cancel_request` removes the card without a reply. A request that cannot be decoded is answered with deny ("Botcito could not show this request"). Other control subtypes (MCP elicitation, dialogs) are answered with decline or cancel. The exact field names (`answers` keys, `updatedPermissions` shape) are confirmed in the spike against the fixtures; Orca's `claude-structured-prompt-replies.ts` is the reference, used for knowledge only. No code is copied, so no MIT notice is required; if code is ever ported, its notice goes into `THIRD_PARTY_NOTICES.md`.
+The reply is sent as `control_response` `{subtype:"success", request_id, response:{...}}` and echoes `toolUseID`. A `control_cancel_request` removes the card without a reply. A request that cannot be decoded is answered with deny ("Botcito could not show this request"). Other control subtypes (MCP elicitation, dialogs) are answered with decline or cancel. The spike confirmed the shapes (see `src/claude/fixtures/README.md`): `answers` is keyed by question text, multiSelect answers are labels joined with ", ", and `updatedPermissions` echoes the suggestions with `destination:"session"`; Orca's `claude-structured-prompt-replies.ts` is the reference, used for knowledge only. No code is copied, so no MIT notice is required; if code is ever ported, its notice goes into `THIRD_PARTY_NOTICES.md`.
 
 The "allow everything" permission mode maps to `bypassPermissions`. Even in that mode, `AskUserQuestion` and `ExitPlanMode` still reach the user, because the CLI routes them to the host.
 
@@ -105,7 +105,7 @@ The results are cached per Botcito run. "Check again" clears the cache. The whol
 
 ### 6. Payment modes and credentials
 - **Plan:** the child environment is the user's environment minus `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, so a stray key never silently switches the user to API billing. The user signs in themselves: the button runs `wt.exe claude auth login` (fallback `cmd /k`).
-- **API key:** stored with `CredWriteW` as a generic credential `Botcito/AnthropicApiKey` (`windows` crate feature `Win32_Security_Credentials`), so no new crate is needed. It is read with `CredReadW` only at spawn time and put in the child's `ANTHROPIC_API_KEY`. In `-p` mode the CLI uses an `ANTHROPIC_API_KEY` from the environment (Orca's notes confirm that headless Claude bills the environment key). The spike confirms that the key takes priority over an existing plan sign-in. If it does not, the fallback is `--bare`, which reads only `ANTHROPIC_API_KEY` but skips hooks and CLAUDE.md, a documented trade-off.
+- **API key:** stored with `CredWriteW` as a generic credential `Botcito/AnthropicApiKey` (`windows` crate feature `Win32_Security_Credentials`), so no new crate is needed. It is read with `CredReadW` only at spawn time and put in the child's `ANTHROPIC_API_KEY`. In `-p` mode the CLI uses an `ANTHROPIC_API_KEY` from the environment (Orca's notes confirm that headless Claude bills the environment key). The spike confirmed that an environment key takes priority over an existing plan sign-in (`apiKeySource: "ANTHROPIC_API_KEY"` in `system/init`), so `--bare` is not needed.
 - `config.json` gets a `claude` section: `mode` (`plan` | `api_key`), `path`, `default_model`, `default_permission_mode`, `last_folder`. It never holds the key.
 
 ### 7. Pet persona
@@ -140,6 +140,5 @@ No user data to migrate. Old `config.json` files load with the new `claude` sect
 
 ## Open Questions
 
-- The exact flag for host permission prompts (`--permission-prompts host` vs `--permission-prompt-tool stdio`) and exact control message field names. Settled by the spike in task 1.1. This does not change the specs or tasks.
-- Whether API key in the environment takes priority over a plan sign-in in `-p` mode (spike 1.1; fallback `--bare` described above).
+- Settled by the spike (task 1.1): the host permission flag is `--permission-prompt-tool stdio`, the control message shapes are as recorded in the fixtures, and an environment API key beats the plan sign-in.
 - Product defaults listed in proposal.md (minimum version, setup wording, animation mapping, which session opens by default, Anthropic approval) are proposed defaults pending owner confirmation; changing them only adjusts constants and text.
