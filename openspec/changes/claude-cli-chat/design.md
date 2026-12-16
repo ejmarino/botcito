@@ -162,3 +162,9 @@ No user data to migrate. Old `config.json` files load with the new `claude` sect
 - The CLI loads the user's own settings and hooks (`settingSources` default). On the dev machine, user-level SessionStart hooks changed the reply style; that is the user's Claude Code configuration and Botcito does not override it.
 - The plan text for `ExitPlanMode` comes from the plan file Write (see Decision 3), not from `input.plan`.
 - Slice 1 answers every permission, question and plan request itself with a denial that tells Claude only read-only tools are available; Claude then explains this to the user. Section 5 replaces this with cards.
+
+## Notes from section 5 and the slash commands
+
+- Debug builds also read `BOTCITO_CHAT_SEND` (send a first message when the chat opens) and `BOTCITO_CHAT_DRAFT` (start with text in the input), so cards and the "/" list can be shown and screenshotted without typing into the window. Release builds ignore them; both are in the README developer section.
+- Rows for `AskUserQuestion`, `ExitPlanMode` and the plan-file Write are not shown as tool cards; their cards say it all, and the plan file path is internal.
+- Text selection works per run with gpui's `TextLayout::index_for_position`; a selection can span runs and messages in reading order (keys `(message, piece, run)`), and Ctrl+C joins the selected parts of each run with line breaks. Dragging over gaps between runs keeps the last position.

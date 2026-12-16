@@ -39,9 +39,26 @@ pub struct PlanCard {
     pub plan: String,
 }
 
+/// A command Claude Code offers in this session (built-in, custom or skill).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandInfo {
+    pub name: String,
+    pub description: String,
+    pub argument_hint: String,
+}
+
+/// A model the user can pick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelInfo {
+    /// What to send in `set_model` (an alias like `opus`, or `default`).
+    pub value: String,
+    pub display_name: String,
+    pub description: String,
+    /// The model id this choice resolves to, when Claude Code says.
+    pub resolved: Option<String>,
+}
+
 /// The user's answer to a card.
-// Built by the cards UI (tasks section 5); slice 1 only refuses.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CardAnswer {
     AllowOnce,
@@ -86,6 +103,14 @@ pub enum AgentEvent {
     Plan(PlanCard),
     /// Claude withdrew the request, or the turn ended with the card open.
     CardCancelled(CardId),
+    /// Commands available in the session (for the "/" list).
+    Commands(Vec<CommandInfo>),
+    /// Models the user can pick.
+    Models(Vec<ModelInfo>),
+    /// The permission mode changed (picker, plan approval).
+    PermissionMode(String),
+    /// The command the user sent only works in Claude Code's terminal UI.
+    TerminalOnly,
     /// Suggested answers (the stub's buttons); the label is sent as a message.
     Options(Vec<String>),
     TurnDone,

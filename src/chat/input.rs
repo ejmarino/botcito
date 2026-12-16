@@ -33,6 +33,7 @@ actions!(
         Copy,
         Submit,
         Newline,
+        MenuTab,
     ]
 );
 
@@ -62,11 +63,22 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, c),
         KeyBinding::new("enter", Submit, c),
         KeyBinding::new("shift-enter", Newline, c),
+        KeyBinding::new("tab", MenuTab, c),
     ]);
 }
 
 pub enum InputEvent {
     Submit(String),
+    /// Keys taken while a suggestion menu is open (see `TextInput::menu_open`).
+    Menu(MenuKey),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MenuKey {
+    Up,
+    Down,
+    /// Enter or Tab.
+    Pick,
 }
 
 /// One shaped paragraph (text between newlines) and where it sits.
@@ -86,6 +98,9 @@ pub struct TextInput {
     paras: Vec<Para>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Set by the owner while a suggestion menu is shown: Up, Down, Enter and
+    /// Tab then go to the menu instead of the text.
+    pub menu_open: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -102,6 +117,31 @@ impl TextInput {
             paras: Vec::new(),
             last_bounds: None,
             is_selecting: false,
+            menu_open: false,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    /// Replaces the whole text and puts the cursor at the end.
+    pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.content = text;
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn menu_tab(&mut self, _: &MenuTab, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(InputEvent::Menu(MenuKey::Pick));
+        } else {
+            // Not ours: let Tab move the focus as usual.
+            cx.propagate();
         }
     }
 
@@ -110,6 +150,10 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open && self.marked_range.is_none() {
+            cx.emit(InputEvent::Menu(MenuKey::Pick));
+            return;
+        }
         if self.marked_range.is_some() || self.is_empty() {
             return;
         }
@@ -147,11 +191,19 @@ impl TextInput {
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(InputEvent::Menu(MenuKey::Up));
+            return;
+        }
         let to = self.vertical(self.cursor_offset(), -1.);
         self.move_to(to, window, cx);
     }
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(InputEvent::Menu(MenuKey::Down));
+            return;
+        }
         let to = self.vertical(self.cursor_offset(), 1.);
         self.move_to(to, window, cx);
     }
@@ -726,6 +778,7 @@ impl Element for TextElement {
             paras,
             last_bounds: None,
             is_selecting: false,
+            menu_open: false,
         };
         let lh = px(LINE_HEIGHT);
         let at = |p: Point<Pixels>| point(bounds.left() + p.x, bounds.top() + p.y);
@@ -830,6 +883,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::menu_tab))
             .on_action(cx.listener(Self::newline))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

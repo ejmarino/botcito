@@ -1,23 +1,17 @@
-//! The Claude Code chat backend: checks the setup, starts `claude` on the
-//! first message, pumps its lines through [`SessionState`], and restarts it
-//! with `--resume` if it exits.
+//! The Claude Code chat backend: checks the setup, starts `claude` when the
+//! chat opens (and asks it for its commands and models), pumps its lines
+//! through [`SessionState`], and restarts it with `--resume` if it exits.
 
 use super::process::{Auth, ClaudeProcess, ProcessEvent, child_env};
 use super::protocol::parse_line;
-use super::session::SessionState;
+use super::session::{SessionState, default_plans_dir};
 use super::setup::{self, Ready, SetupProblem};
-use crate::chat::agent::{AgentEvent, CardAnswer};
+use crate::chat::agent::AgentEvent;
 use crate::chat::backend::{ChatBackend, Command, Session, SessionConfig};
 use crate::config::{ClaudeMode, ClaudeSettings};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt, StreamExt};
 use gpui::App;
-
-/// Tools a slice-1 session may use without asking: read-only ones.
-const READ_ONLY_TOOLS: &str = "Read,Glob,Grep,WebSearch,WebFetch";
-/// Sent to Claude when slice 1 refuses a tool that would need a card.
-const READ_ONLY_REFUSAL: &str = "Botcito's chat can only use read-only tools for now (Read, Glob, Grep, \
-WebSearch, WebFetch), so this was not run. Tell the user, and suggest doing it in Claude Code in a terminal.";
 
 pub struct ClaudeBackend;
 
@@ -77,8 +71,6 @@ pub fn launch_args(
             .clone()
             .unwrap_or_else(|| "default".into()),
     );
-    a.push("--allowedTools".into());
-    a.push(READ_ONLY_TOOLS.into());
     a.push("--append-system-prompt".into());
     a.push(persona.into());
     if resume {
@@ -105,8 +97,29 @@ enum Input {
     Proc(Option<ProcessEvent>),
 }
 
+/// Starts `claude` and sends `initialize` (commands and models for the UI).
+fn start(
+    ready: &Ready,
+    cfg: &SessionConfig,
+    persona: &str,
+    session_id: &str,
+    resume: bool,
+    auth: &Auth,
+) -> std::io::Result<Live> {
+    let args = launch_args(cfg, persona, session_id, resume);
+    let env = child_env(std::env::vars(), auth);
+    let (process, lines) = ClaudeProcess::spawn(&ready.program, &args, &cfg.cwd, env)?;
+    let mut state = SessionState::new(Some(cfg.cwd.clone()), default_plans_dir());
+    process.send(state.initialize());
+    Ok(Live {
+        process,
+        lines,
+        state,
+    })
+}
+
 async fn run(
-    cfg: SessionConfig,
+    mut cfg: SessionConfig,
     settings: ClaudeSettings,
     persona: String,
     mut cmds: UnboundedReceiver<Command>,
@@ -130,11 +143,13 @@ async fn run(
         // Unreachable until API key mode lands: setup::check refuses it.
         ClaudeMode::ApiKey => return,
     };
-    let (session_id, mut started) = match &cfg.resume {
+    // `has_turn`: a message was sent under this id, so a restart must resume it.
+    let (session_id, mut has_turn) = match &cfg.resume {
         Some(id) => (id.clone(), true),
         None => (new_session_id(), false),
     };
-    let mut live: Option<Live> = None;
+    // Start now, so the "/" list has the commands before the first message.
+    let mut live: Option<Live> = start(&ready, &cfg, &persona, &session_id, has_turn, &auth).ok();
     let mut turn_active = false;
 
     loop {
@@ -151,17 +166,8 @@ async fn run(
             Input::Cmd(Some(cmd)) => match cmd {
                 Command::Send(text) => {
                     if live.is_none() {
-                        let args = launch_args(&cfg, &persona, &session_id, started);
-                        let env = child_env(std::env::vars(), &auth);
-                        match ClaudeProcess::spawn(&ready.program, &args, &cfg.cwd, env) {
-                            Ok((process, lines)) => {
-                                started = true;
-                                live = Some(Live {
-                                    process,
-                                    lines,
-                                    state: SessionState::new(Some(cfg.cwd.clone())),
-                                });
-                            }
+                        match start(&ready, &cfg, &persona, &session_id, has_turn, &auth) {
+                            Ok(l) => live = Some(l),
                             Err(e) => {
                                 let _ = tx.unbounded_send(AgentEvent::TurnFailed(e.to_string()));
                                 continue;
@@ -171,6 +177,7 @@ async fn run(
                     let l = live.as_mut().unwrap();
                     let line = l.state.user_message(&text);
                     turn_active = l.process.send(line);
+                    has_turn = true;
                     if !turn_active {
                         let _ = tx.unbounded_send(AgentEvent::TurnFailed(crate::i18n::t(
                             "chat.error.dropped",
@@ -178,10 +185,10 @@ async fn run(
                     }
                 }
                 Command::Answer(id, answer) => {
-                    if let Some(l) = live.as_mut()
-                        && let Some(line) = l.state.answer(&id, answer)
-                    {
-                        l.process.send(line);
+                    if let Some(l) = live.as_mut() {
+                        for line in l.state.answer(&id, answer) {
+                            l.process.send(line);
+                        }
                     }
                 }
                 Command::Interrupt => {
@@ -191,12 +198,15 @@ async fn run(
                     }
                 }
                 Command::SetModel(m) => {
+                    // Kept for restarts too.
+                    cfg.model = Some(m.clone());
                     if let Some(l) = live.as_mut() {
                         let line = l.state.set_model(&m);
                         l.process.send(line);
                     }
                 }
                 Command::SetPermissionMode(m) => {
+                    cfg.permission_mode = Some(m.clone());
                     if let Some(l) = live.as_mut() {
                         let line = l.state.set_permission_mode(&m);
                         l.process.send(line);
@@ -213,31 +223,6 @@ async fn run(
                     l.process.send(r);
                 }
                 for ev in out.events {
-                    // Slice 1: no cards yet. Anything that needs the user is refused.
-                    let refusal = match &ev {
-                        AgentEvent::Permission(c) => Some((
-                            c.id.clone(),
-                            CardAnswer::Deny {
-                                feedback: Some(READ_ONLY_REFUSAL.into()),
-                            },
-                        )),
-                        AgentEvent::Question(c) => {
-                            Some((c.id.clone(), CardAnswer::Deny { feedback: None }))
-                        }
-                        AgentEvent::Plan(c) => Some((
-                            c.id.clone(),
-                            CardAnswer::KeepPlanning {
-                                feedback: Some(READ_ONLY_REFUSAL.into()),
-                            },
-                        )),
-                        _ => None,
-                    };
-                    if let Some((id, answer)) = refusal {
-                        if let Some(line) = l.state.answer(&id, answer) {
-                            l.process.send(line);
-                        }
-                        continue;
-                    }
                     if matches!(
                         ev,
                         AgentEvent::TurnDone | AgentEvent::TurnFailed(_) | AgentEvent::TurnStopped
@@ -251,7 +236,7 @@ async fn run(
             }
             Input::Proc(exit) => {
                 // claude exited on its own. The next message starts it again
-                // with --resume, so the conversation continues.
+                // (with --resume once a message was sent), so the conversation continues.
                 let (code, stderr) = match exit {
                     Some(ProcessEvent::Exited { code, stderr }) => (code, stderr),
                     _ => (None, String::new()),
@@ -315,7 +300,7 @@ mod tests {
         assert_eq!(a[pos("--permission-mode") + 1], "default");
         assert_eq!(a[pos("--session-id") + 1], "abc");
         assert_eq!(a[pos("--model") + 1], "haiku");
-        assert_eq!(a[pos("--allowedTools") + 1], READ_ONLY_TOOLS);
+        assert!(!a.contains(&"--allowedTools".to_string()));
         assert!(!a.contains(&"--resume".to_string()));
         let a = launch_args(&cfg(), "persona", "abc", true);
         assert!(a.contains(&"--resume".to_string()));

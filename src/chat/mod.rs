@@ -7,8 +7,10 @@
 
 pub mod agent;
 pub mod backend;
+mod cards;
 mod input;
 mod markdown;
+mod pickers;
 mod select;
 mod theme;
 
@@ -236,7 +238,7 @@ enum ToolState {
 /// Lines of tool output kept for the card.
 const TOOL_OUTPUT_LINES: usize = 200;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct ToolPiece {
     id: String,
     name: String,
@@ -247,11 +249,15 @@ struct ToolPiece {
 }
 
 /// A piece of a pet message, in order.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 enum Piece {
     Text(String),
     Tool(ToolPiece),
     Setup(SetupProblem),
+    /// A permission, question or plan card.
+    Card(Box<cards::CardPiece>),
+    /// A short muted note from Botcito (not from Claude).
+    Note(String),
 }
 
 #[derive(Clone)]
@@ -380,6 +386,22 @@ pub struct ChatView {
     seed: u64,
     _ticker: Task<()>,
     _input_sub: Subscription,
+    /// Subscriptions to the text fields inside cards.
+    card_subs: Vec<Subscription>,
+    /// Commands and models Claude Code reported for this session.
+    commands: Vec<agent::CommandInfo>,
+    models: Vec<agent::ModelInfo>,
+    /// Model picked by the user (a `value` from `models`), if any.
+    model_choice: Option<String>,
+    permission_mode: String,
+    /// The open picker popover.
+    menu: Option<pickers::Menu>,
+    /// Selected row of the "/" list.
+    slash_ix: usize,
+    /// Input text for which the user closed the "/" list with Esc.
+    slash_dismissed: Option<String>,
+    /// The "/" query of the last frame, to reset the selected row when it changes.
+    slash_last: Option<String>,
 }
 
 /// The working folder for a new chat: the last one used, else the home folder.
@@ -430,10 +452,15 @@ impl ChatView {
                 cx,
             )
         });
-        let input_sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-            let InputEvent::Submit(text) = ev;
-            this.send(text.clone(), window, cx);
-        });
+        let input_sub =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::Submit(text) => this.send(text.clone(), window, cx),
+                    InputEvent::Menu(key) => this.on_menu_key(*key, window, cx),
+                },
+            );
         let ticker = cx.spawn_in(window, async move |this, cx| {
             loop {
                 let Ok(out) = this.update_in(cx, |this, window, cx| this.tick(window, cx)) else {
@@ -515,10 +542,37 @@ impl ChatView {
             seed: fastrand::u64(..),
             _ticker: ticker,
             _input_sub: input_sub,
+            card_subs: Vec::new(),
+            commands: Vec::new(),
+            models: Vec::new(),
+            model_choice: cx.global::<AppState>().config.claude.default_model.clone(),
+            permission_mode: cx
+                .global::<AppState>()
+                .config
+                .claude
+                .default_permission_mode
+                .clone()
+                .unwrap_or_else(|| "default".into()),
+            menu: None,
+            slash_ix: 0,
+            slash_dismissed: None,
+            slash_last: None,
         };
         view.update_region();
         let mut view = view;
         view.open_session(window, cx);
+        // Debug builds: send a first message at once (for scripted UI tests).
+        if cfg!(debug_assertions)
+            && let Ok(text) = std::env::var("BOTCITO_CHAT_SEND")
+        {
+            view.send(text, window, cx);
+        }
+        // Debug builds: start with this text in the input (e.g. "/con").
+        if cfg!(debug_assertions)
+            && let Ok(text) = std::env::var("BOTCITO_CHAT_DRAFT")
+        {
+            view.input.update(cx, |i, cx| i.set_text(text, window, cx));
+        }
         view
     }
 
@@ -613,6 +667,16 @@ impl ChatView {
 
     /// Esc: interrupt the running reply; otherwise nothing (closing is on the X).
     fn on_escape(&mut self, _: &EscapePressed, _: &mut Window, cx: &mut Context<Self>) {
+        // Menus first; then a running reply. Never closes the window.
+        if self.slash_query(cx).is_some() {
+            self.slash_dismissed = Some(self.input.read(cx).text().to_string());
+            cx.notify();
+            return;
+        }
+        if self.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
         self.stop(cx);
     }
 
@@ -753,7 +817,23 @@ impl ChatView {
                 self.messages.push(Message::setup(problem));
                 self.set_anim(Anim::Failed);
             }
-            AgentEvent::Ready { model, .. } => self.model = Some(model),
+            AgentEvent::Ready {
+                model,
+                permission_mode,
+                ..
+            } => {
+                self.model = Some(model);
+                self.permission_mode = permission_mode;
+            }
+            AgentEvent::Commands(c) => self.commands = c,
+            AgentEvent::Models(m) => self.models = m,
+            AgentEvent::PermissionMode(m) => self.permission_mode = m,
+            AgentEvent::TerminalOnly => {
+                if let Some(m) = self.streaming() {
+                    m.pieces
+                        .push(Piece::Note(crate::i18n::t("chat.slash.terminal_only")));
+                }
+            }
             AgentEvent::Thinking => self.set_anim(Anim::Working),
             AgentEvent::TextDelta(t) => {
                 if let Some(m) = self.streaming() {
@@ -789,10 +869,10 @@ impl ChatView {
                 }
             }
             // Cards arrive with tasks section 5; slice 1 refuses them in the backend.
-            AgentEvent::Permission(_) | AgentEvent::Question(_) | AgentEvent::Plan(_) => {
-                self.set_anim(Anim::Waiting)
+            ev @ (AgentEvent::Permission(_) | AgentEvent::Question(_) | AgentEvent::Plan(_)) => {
+                self.open_card(ev, cx)
             }
-            AgentEvent::CardCancelled(_) => {}
+            AgentEvent::CardCancelled(id) => self.cancel_card(&id, cx),
             AgentEvent::Options(o) => {
                 if let Some(m) = self.streaming() {
                     m.options = o;
@@ -1392,10 +1472,20 @@ impl ChatView {
                         ),
                         Piece::Tool(t) => self.tool_card(ix, pi, t, cx),
                         Piece::Setup(p) => self.setup_card(ix, p, cx),
+                        Piece::Card(c) => self.card_view(ix, pi, c, cx),
+                        Piece::Note(n) => div()
+                            .text_size(px(12.5))
+                            .text_color(theme::muted())
+                            .child(n.clone())
+                            .into_any_element(),
                     });
                 }
                 let has_text = m.pieces.iter().any(|p| matches!(p, Piece::Text(_)));
-                if m.status == Status::Streaming && !has_text {
+                let waiting_card = m
+                    .pieces
+                    .iter()
+                    .any(|p| matches!(p, Piece::Card(c) if c.state == cards::CardState::Open));
+                if m.status == Status::Streaming && !has_text && !waiting_card {
                     col = col.child(
                         div()
                             .text_color(theme::muted())
@@ -1732,48 +1822,70 @@ impl ChatView {
                     .overflow_y_scroll()
                     .child(self.input.clone()),
             )
-            .child(div().flex().justify_end().child(if replying {
+            .children(
+                self.slash_view(cx)
+                    .or_else(|| self.menu_view(cx))
+                    .map(|pop| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(gpui::relative(1.))
+                            .pb(px(6.))
+                            .child(pop)
+                    }),
+            )
+            .child(
                 div()
-                    .id("stop")
-                    .tab_index(2)
-                    .size(px(30.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .focus_visible(|s| s.border_color(theme::ink()))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .bg(theme::accent())
-                    .cursor(CursorStyle::PointingHand)
-                    .hover(|s| s.bg(theme::accent_hover()))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
-                    .child(icon("icons/stop.svg", 14., theme::on_accent()))
-                    .into_any_element()
-            } else {
-                div()
-                    .id("send")
-                    .tab_index(2)
-                    .size(px(30.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .focus_visible(|s| s.border_color(theme::ink()))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme::accent())
-                    .when(!can_send, |s| s.opacity(0.35))
-                    .when(can_send, |s| {
-                        s.cursor(CursorStyle::PointingHand)
+                    .gap(px(6.))
+                    .child(self.picker_row(cx))
+                    .child(if replying {
+                        div()
+                            .id("stop")
+                            .tab_index(2)
+                            .flex_none()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|s| s.border_color(theme::ink()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::accent())
+                            .cursor(CursorStyle::PointingHand)
                             .hover(|s| s.bg(theme::accent_hover()))
-                    })
-                    .on_click(move |_, window, cx| {
-                        input.update(cx, |i, cx| i.take_and_submit(window, cx))
-                    })
-                    .child(icon("icons/arrow-up.svg", 16., theme::on_accent()))
-                    .into_any_element()
-            }))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
+                            .child(icon("icons/stop.svg", 14., theme::on_accent()))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id("send")
+                            .tab_index(2)
+                            .flex_none()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|s| s.border_color(theme::ink()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::accent())
+                            .when(!can_send, |s| s.opacity(0.35))
+                            .when(can_send, |s| {
+                                s.cursor(CursorStyle::PointingHand)
+                                    .hover(|s| s.bg(theme::accent_hover()))
+                            })
+                            .on_click(move |_, window, cx| {
+                                input.update(cx, |i, cx| i.take_and_submit(window, cx))
+                            })
+                            .child(icon("icons/arrow-up.svg", 16., theme::on_accent()))
+                            .into_any_element()
+                    }),
+            )
     }
 
     fn edges(
@@ -1978,6 +2090,14 @@ impl Render for ChatView {
 
         let count = self.messages.len();
         self.run_texts.borrow_mut().clear();
+        // While the "/" list shows, the input hands Up/Down/Enter/Tab to it.
+        let slash = self.slash_query(cx);
+        if slash != self.slash_last {
+            self.slash_ix = 0;
+            self.slash_last = slash.clone();
+        }
+        let slash_open = slash.is_some();
+        self.input.update(cx, |i, _| i.menu_open = slash_open);
         let mut log = div()
             .flex()
             .flex_col()

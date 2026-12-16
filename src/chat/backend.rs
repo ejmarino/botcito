@@ -30,8 +30,6 @@ pub struct SessionConfig {
 }
 
 /// What the chat window asks of a session.
-// Answer and the pickers are wired with tasks section 5.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum Command {
     Send(String),

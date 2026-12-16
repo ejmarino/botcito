@@ -43,16 +43,41 @@ pub struct SessionState {
     last_plan: Option<String>,
     text_in_turn: bool,
     tool_since_text: bool,
-    streamed_this_message: bool,
+    /// API message ids that streamed text deltas (their full text is not repeated).
+    streamed_ids: HashSet<String>,
     interrupting: bool,
     next_request: u64,
+    /// Our `initialize` request, whose answer carries commands and models.
+    init_request: Option<String>,
+    /// Claude Code's plan folder; writes of plan files there need no card.
+    plans_dir: Option<PathBuf>,
+    /// Current permission mode, and the last one that was not `plan`.
+    mode: String,
+    build_mode: String,
 }
 
 impl SessionState {
-    pub fn new(cwd: Option<PathBuf>) -> Self {
+    pub fn new(cwd: Option<PathBuf>, plans_dir: Option<PathBuf>) -> Self {
         Self {
             cwd,
+            plans_dir,
+            mode: "default".into(),
+            build_mode: "default".into(),
             ..Default::default()
+        }
+    }
+
+    /// The `initialize` request, sent right after start.
+    pub fn initialize(&mut self) -> String {
+        let id = self.request_id("init");
+        self.init_request = Some(id.clone());
+        protocol::control_request_line(&id, "initialize", Value::Null)
+    }
+
+    fn note_mode(&mut self, mode: &str) {
+        self.mode = mode.to_string();
+        if mode != "plan" && !mode.is_empty() {
+            self.build_mode = mode.to_string();
         }
     }
 
@@ -77,6 +102,7 @@ impl SessionState {
     }
 
     pub fn set_permission_mode(&mut self, mode: &str) -> String {
+        self.note_mode(mode);
         let id = self.request_id("mode");
         protocol::control_request_line(&id, "set_permission_mode", json!({ "mode": mode }))
     }
@@ -91,10 +117,13 @@ impl SessionState {
         !self.pending.is_empty()
     }
 
-    /// The reply line for the user's answer to an open card. `None` when the
-    /// card is no longer open.
-    pub fn answer(&mut self, id: &str, answer: CardAnswer) -> Option<String> {
-        let pending = self.pending.remove(id)?;
+    /// The lines for the user's answer to an open card; empty when the card
+    /// is no longer open. Approving a plan also leaves plan mode.
+    pub fn answer(&mut self, id: &str, answer: CardAnswer) -> Vec<String> {
+        let Some(pending) = self.pending.remove(id) else {
+            return Vec::new();
+        };
+        let mut after = Vec::new();
         self.pending_order.retain(|p| p != id);
         let (req, decision) = match pending {
             Pending::Permission { req } => {
@@ -132,7 +161,13 @@ impl SessionState {
             }
             Pending::Plan { req } => {
                 let d = match answer {
-                    CardAnswer::ApprovePlan => protocol::allow(&req.input),
+                    CardAnswer::ApprovePlan => {
+                        if self.mode == "plan" {
+                            let back = self.build_mode.clone();
+                            after.push(self.set_permission_mode(&back));
+                        }
+                        protocol::allow(&req.input)
+                    }
                     CardAnswer::KeepPlanning { feedback } => protocol::deny(&match feedback {
                         Some(f) if !f.trim().is_empty() => {
                             format!("The user asked you to keep planning and said:\n{}", f.trim())
@@ -145,31 +180,44 @@ impl SessionState {
                 (req, d)
             }
         };
-        Some(protocol::permission_response(
+        let mut lines = vec![protocol::permission_response(
             id,
             decision,
             req.tool_use_id.as_deref(),
-        ))
+        )];
+        lines.extend(after);
+        lines
+    }
+
+    /// Current permission mode as last reported or set.
+    #[cfg(test)]
+    pub fn mode(&self) -> &str {
+        &self.mode
     }
 
     /// Feeds one parsed stdout line.
     pub fn feed(&mut self, msg: Incoming) -> Output {
         let mut out = Output::default();
         match msg {
-            Incoming::Init(init) => out.events.push(AgentEvent::Ready {
-                session_id: init.session_id,
-                model: init.model,
-                permission_mode: init.permission_mode,
-            }),
+            Incoming::Init(init) => {
+                self.note_mode(&init.permission_mode);
+                out.events.push(AgentEvent::Ready {
+                    session_id: init.session_id,
+                    model: init.model,
+                    permission_mode: init.permission_mode,
+                })
+            }
             Incoming::Stream {
                 parent_tool_use_id: None,
+                message_id,
                 event,
             } => match event {
-                StreamEvent::MessageStart => self.streamed_this_message = false,
                 StreamEvent::ThinkingStart { .. } => out.events.push(AgentEvent::Thinking),
                 StreamEvent::TextStart { .. } => self.start_text(&mut out),
                 StreamEvent::TextDelta { text, .. } => {
-                    self.streamed_this_message = true;
+                    if let Some(id) = message_id {
+                        self.streamed_ids.insert(id);
+                    }
                     if !text.is_empty() {
                         out.events.push(AgentEvent::TextDelta(text));
                     }
@@ -178,11 +226,18 @@ impl SessionState {
             },
             Incoming::Assistant {
                 parent_tool_use_id: None,
+                message_id,
                 blocks,
+                ..
             } => {
+                // Text arrives as deltas, except for messages that never stream
+                // (the output of local slash commands, model "<synthetic>").
+                let streamed = message_id
+                    .as_ref()
+                    .is_some_and(|id| self.streamed_ids.contains(id));
                 for b in blocks {
                     match b {
-                        Block::Text(t) if !self.streamed_this_message && !t.is_empty() => {
+                        Block::Text(t) if !streamed && !t.is_empty() => {
                             self.start_text(&mut out);
                             out.events.push(AgentEvent::TextDelta(t));
                         }
@@ -190,9 +245,15 @@ impl SessionState {
                             if name == "Write"
                                 && let Some(content) = plan_file_content(&input)
                             {
+                                // The plan file is internal; the plan card shows it.
                                 self.last_plan = Some(content);
+                                continue;
                             }
                             self.tool_since_text = true;
+                            // Questions and plans get their own cards, not a tool row.
+                            if matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode") {
+                                continue;
+                            }
                             if self.open_tools.insert(id.clone()) {
                                 out.events.push(AgentEvent::ToolStarted {
                                     summary: tool_summary(&name, &input, self.cwd.as_deref()),
@@ -235,6 +296,23 @@ impl SessionState {
                     &format!("Botcito does not support the {subtype} request"),
                 )),
             },
+            Incoming::ControlResponse {
+                request_id,
+                response,
+                error,
+            } => {
+                if self.init_request.as_deref() == Some(request_id.as_str()) && error.is_none() {
+                    // Only commands and models are read; `account` is never touched.
+                    let commands = protocol::parse_commands(&response["commands"]);
+                    let models = protocol::parse_models(&response["models"]);
+                    out.events.push(AgentEvent::Commands(commands));
+                    out.events.push(AgentEvent::Models(models));
+                } else if error.is_none() && request_id.starts_with("botcito-mode-") {
+                    out.events
+                        .push(AgentEvent::PermissionMode(self.mode.clone()));
+                }
+            }
+            Incoming::CommandsChanged(commands) => out.events.push(AgentEvent::Commands(commands)),
             Incoming::ControlCancel { request_id } => {
                 if self.pending.remove(&request_id).is_some() {
                     self.pending_order.retain(|p| p != &request_id);
@@ -256,6 +334,12 @@ impl SessionState {
                         ok: false,
                         output: String::new(),
                     });
+                }
+                if r.result
+                    .as_deref()
+                    .is_some_and(|t| t.contains(TERMINAL_ONLY))
+                {
+                    out.events.push(AgentEvent::TerminalOnly);
                 }
                 out.events.push(if !r.is_error {
                     AgentEvent::TurnDone
@@ -288,6 +372,16 @@ impl SessionState {
     }
 
     fn open_card(&mut self, id: CardId, req: ToolRequest, out: &mut Output) {
+        // Claude writes its plan to a file before ExitPlanMode; the CLI's own
+        // UI never asks about that, so neither do we.
+        if self.is_plan_file_write(&req) {
+            out.replies.push(protocol::permission_response(
+                &id,
+                protocol::allow(&req.input),
+                req.tool_use_id.as_deref(),
+            ));
+            return;
+        }
         let (event, pending) = match req.tool_name.as_str() {
             "AskUserQuestion" => {
                 let questions = parse_questions(&req.input);
@@ -344,6 +438,42 @@ impl SessionState {
         self.pending_order.push(id);
         out.events.push(event);
     }
+}
+
+/// What Claude Code says for commands that only work in its terminal UI.
+const TERMINAL_ONLY: &str = "isn't available in this environment";
+
+impl SessionState {
+    fn is_plan_file_write(&self, req: &ToolRequest) -> bool {
+        let Some(plans) = &self.plans_dir else {
+            return false;
+        };
+        if !matches!(req.tool_name.as_str(), "Write" | "Edit" | "MultiEdit") {
+            return false;
+        }
+        let Some(path) = req.input.get("file_path").and_then(Value::as_str) else {
+            return false;
+        };
+        let path = std::path::Path::new(path);
+        let parent = path
+            .parent()
+            .map(|p| p.to_string_lossy().replace('/', "\\"));
+        let plans = plans.to_string_lossy().replace('/', "\\");
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            && parent.is_some_and(|p| {
+                p.trim_end_matches('\\')
+                    .eq_ignore_ascii_case(plans.trim_end_matches('\\'))
+            })
+    }
+}
+
+/// Claude Code's plan folder: `<CLAUDE_CONFIG_DIR or ~\.claude>\plans`.
+pub fn default_plans_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude")))
+        .map(|d| d.join("plans"))
 }
 
 fn denial(what: &str, feedback: Option<String>) -> String {
@@ -429,7 +559,7 @@ mod tests {
     use crate::claude::protocol::tests::{claude_lines, fixtures};
 
     fn replay(fixture: &str) -> (SessionState, Vec<AgentEvent>, Vec<String>) {
-        let mut s = SessionState::new(Some("C:\\Users\\user\\work".into()));
+        let mut s = SessionState::new(Some("C:\\Users\\user\\work".into()), None);
         let mut events = Vec::new();
         let mut replies = Vec::new();
         for line in claude_lines(fixture) {
@@ -535,7 +665,7 @@ mod tests {
                 },
             ),
         ] {
-            let mut s = SessionState::new(Some("C:\\Users\\user\\work".into()));
+            let mut s = SessionState::new(Some("C:\\Users\\user\\work".into()), None);
             let mut card = None;
             for line in claude_lines(fixture) {
                 for e in s.feed(parse_line(line).unwrap()).events {
@@ -555,7 +685,7 @@ mod tests {
                         }
                     );
                     let ours: Value =
-                        serde_json::from_str(&s.answer(&c.id, answer.clone()).unwrap()).unwrap();
+                        serde_json::from_str(&s.answer(&c.id, answer.clone())[0]).unwrap();
                     let ours = &ours["response"]["response"];
                     let rec = recorded_answer(fixture, 0);
                     assert_eq!(ours["behavior"], rec["behavior"]);
@@ -590,7 +720,7 @@ mod tests {
                 vec![vec!["Apple".to_string(), "Banana".to_string()]],
             ),
         ] {
-            let mut s = SessionState::new(None);
+            let mut s = SessionState::new(None, None);
             for line in claude_lines(fixture) {
                 let out = s.feed(parse_line(line).unwrap());
                 if let Some(AgentEvent::Question(q)) = out.events.first() {
@@ -598,7 +728,7 @@ mod tests {
                     assert_eq!(q.questions[0].options.len(), 3);
                     assert_eq!(q.questions[0].multi, picks[0].len() > 1);
                     let ours: Value = serde_json::from_str(
-                        &s.answer(&q.id, CardAnswer::Answers(picks.clone())).unwrap(),
+                        &s.answer(&q.id, CardAnswer::Answers(picks.clone()))[0],
                     )
                     .unwrap();
                     assert_eq!(ours["response"]["response"], recorded_answer(fixture, 0));
@@ -636,8 +766,74 @@ mod tests {
     }
 
     #[test]
+    fn local_command_output_is_shown() {
+        let (_, events, _) = replay(include_str!("fixtures/slash-context.ndjson"));
+        assert!(text(&events).contains("Context Usage"));
+        assert!(!events.contains(&AgentEvent::TerminalOnly));
+        assert_eq!(last(&events), &AgentEvent::TurnDone);
+    }
+
+    #[test]
+    fn interactive_only_command_is_flagged() {
+        let (_, events, _) = replay(include_str!("fixtures/slash-help.ndjson"));
+        assert!(text(&events).contains("isn't available"));
+        assert!(events.contains(&AgentEvent::TerminalOnly));
+    }
+
+    #[test]
+    fn initialize_answer_gives_commands_and_models() {
+        let mut s = SessionState::new(None, None);
+        let line: Value = serde_json::from_str(&s.initialize()).unwrap();
+        assert_eq!(line["request"]["subtype"], "initialize");
+        // The recording used the id "botcito-init-1", which is what we send first.
+        assert_eq!(line["request_id"], "botcito-init-1");
+        let resp = claude_lines(include_str!("fixtures/initialize.ndjson"))
+            .next()
+            .unwrap();
+        let out = s.feed(parse_line(resp).unwrap());
+        assert!(
+            matches!(&out.events[0], AgentEvent::Commands(c) if c.iter().any(|c| c.name == "context"))
+        );
+        assert!(matches!(&out.events[1], AgentEvent::Models(m) if !m.is_empty()));
+    }
+
+    #[test]
+    fn plan_mode_writes_plan_files_and_approval_leaves_plan_mode() {
+        let fixture = include_str!("fixtures/plan-approve.ndjson");
+        let mut s = SessionState::new(
+            Some(r"C:\Users\user\work".into()),
+            Some(r"C:\Users\user\.claude\plans".into()),
+        );
+        let mut auto = Vec::new();
+        let mut plan = None;
+        for line in claude_lines(fixture) {
+            let out = s.feed(parse_line(line).unwrap());
+            auto.extend(out.replies);
+            for e in out.events {
+                if let AgentEvent::Plan(p) = e {
+                    plan = Some(p);
+                }
+            }
+            if plan.is_some() {
+                break;
+            }
+        }
+        // The plan file Write was allowed without a card.
+        assert!(auto.iter().any(|r| r.contains(r#""behavior":"allow""#)));
+        assert_eq!(s.mode(), "plan");
+        let plan = plan.unwrap();
+        assert!(plan.plan.contains("plan.txt"));
+        let lines = s.answer(&plan.id, CardAnswer::ApprovePlan);
+        assert_eq!(lines.len(), 2);
+        let back: Value = serde_json::from_str(&lines[1]).unwrap();
+        assert_eq!(back["request"]["subtype"], "set_permission_mode");
+        assert_eq!(back["request"]["mode"], "default");
+        assert_eq!(s.mode(), "default");
+    }
+
+    #[test]
     fn unknown_control_request_gets_an_error_reply() {
-        let mut s = SessionState::new(None);
+        let mut s = SessionState::new(None, None);
         let out = s.feed(
             parse_line(r#"{"type":"control_request","request_id":"x9","request":{"subtype":"mcp_message"}}"#)
                 .unwrap(),
@@ -651,7 +847,7 @@ mod tests {
 
     #[test]
     fn cancel_removes_the_card() {
-        let mut s = SessionState::new(None);
+        let mut s = SessionState::new(None, None);
         let line = claude_lines(include_str!("fixtures/perm-allow.ndjson"))
             .find(|l| l.contains("control_request"))
             .unwrap();
@@ -663,6 +859,6 @@ mod tests {
             request_id: c.id.clone(),
         });
         assert_eq!(out.events, vec![AgentEvent::CardCancelled(c.id.clone())]);
-        assert!(s.answer(&c.id, CardAnswer::AllowOnce).is_none());
+        assert!(s.answer(&c.id, CardAnswer::AllowOnce).is_empty());
     }
 }

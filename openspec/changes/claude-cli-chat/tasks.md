@@ -37,17 +37,25 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
   - Done: `cargo test` (35 tests) and `cargo clippy --all-targets` clean; chat, tools, stop, crash resume, close/quit ending `claude`, and es/en checked with screenshots. Not done: the full flow from a clean config including signing in through the terminal button, which needs a person at the keyboard.
 - [x] 4.10 Esc interrupts a running reply like the stop button and never closes the chat (design Decision 12). Verify manually: Esc during a long reply stops it; Esc when idle leaves the window open
 - [ ] 4.11 Selectable message text with Ctrl+C copy, a copy button per finished message and per code block (design Decision 12). Verify manually by selecting part of a reply and pasting it, and by copying a code block
+  - Built: selection across runs and messages (drag, Shift+click), Ctrl+C, copy button per message and per code block; unit tests for the selection logic. Not verified by hand yet: dragging needs real mouse input, which the background test driver cannot send. Needs one manual check (select a few words in the middle of a reply, Ctrl+C, paste).
 
 ## 5. Slice 2: permission, question and plan cards; pickers
 
-- [ ] 5.1 Remove the slice-1 tool restriction and send permission requests to the UI. Render permission cards (Allow once, Allow for this session, Deny with optional feedback), and remove cards on cancel. Verify with fixture replay tests for the reply JSON, and manually by asking the pet to create a file
-- [ ] 5.2 Render `AskUserQuestion` cards (single, multi, Other text, Submit) and send the `answers` reply. Verify with a fixture replay test of the reply JSON and manually by asking the pet to ask a multiple-choice question
-- [ ] 5.3 Render `ExitPlanMode` plan cards (Markdown plan, Approve, Keep planning with feedback), and restore the previous permission mode on approve. Verify manually in plan mode
+- [x] 5.1 Remove the slice-1 tool restriction and send permission requests to the UI. Render permission cards (Allow once, Allow for this session, Deny with optional feedback), and remove cards on cancel. Verify with fixture replay tests for the reply JSON, and manually by asking the pet to create a file
+  - Verified live: the card shows for Write (screenshot `card-permission-es.png`), "Allow once" was clicked live and the file was written; allow-for-session and deny-with-feedback replies are checked against the recordings in unit tests.
+- [x] 5.2 Render `AskUserQuestion` cards (single, multi, Other text, Submit) and send the `answers` reply. Verify with a fixture replay test of the reply JSON and manually by asking the pet to ask a multiple-choice question
+  - Verified live: single and multi-select cards with descriptions and "Other" (screenshot `card-question-es.png`); the answers reply is checked against the recordings in unit tests.
+- [x] 5.3 Render `ExitPlanMode` plan cards (Markdown plan, Approve, Keep planning with feedback), and restore the previous permission mode on approve. Verify manually in plan mode
+  - Verified live: plan card (screenshot `card-plan-es.png`), Approve clicked live, then Claude ran in "ask before edits" again (`plan-approved-then-allowed-es.png`). The plan-file Write is allowed without a card and hidden, as the CLI itself does.
 - [ ] 5.4 Add the model picker and permission mode picker (`set_model`, `set_permission_mode`, persisted defaults, confirmation for "allow everything"). Verify manually that the next turn reports the new model in `system/init` or the result
+  - Built: model and permission mode chips under the input, popovers, models from `initialize`, "allow everything" confirmation, defaults saved (plan is never saved as a default). The chips show the live model and mode in the screenshots; opening the menus needs a real click, so the menus themselves still need one manual check.
 - [ ] 5.5 Map open cards to the waiting animation, and verify that the pet waits while a card is open and returns to running after the answer
-- [ ] 5.6 Add en/es strings for all cards and pickers, and verify the i18n key test passes and the Spanish UI shows no English labels
-- [ ] 5.7 Slash command output: take assistant text when no deltas arrived (synthetic messages), add the localized "terminal only" note for "isn't available in this environment", record scrubbed fixtures for `/context`, `/help` and `initialize`. Verify with fixture replay tests and manually with `/context` and `/help`
-- [ ] 5.8 Start `claude` when the chat opens, send `initialize`, keep the command and model lists (never the `account` field), update on `commands_changed`, and show the filterable slash list with descriptions (arrows, Enter/Tab/click to pick, Esc to close). Verify with a unit test of the filter and a screenshot of the list after typing "/con"
+  - Built: an open card switches the pet to the waiting row, an answer switches back to running when no card is left. Needs one manual look at the pet while a card is open.
+- [x] 5.6 Add en/es strings for all cards and pickers, and verify the i18n key test passes and the Spanish UI shows no English labels
+- [x] 5.7 Slash command output: take assistant text when no deltas arrived (synthetic messages), add the localized "terminal only" note for "isn't available in this environment", record scrubbed fixtures for `/context`, `/help` and `initialize`. Verify with fixture replay tests and manually with `/context` and `/help`
+  - Verified live: `/model` output (`slash-model-output-es.png`) and `/help` with the terminal-only note (`slash-help-terminal-only-es.png`); fixtures `slash-context`, `slash-help`, `initialize` (scrubbed: no account, MCP or personal data) with replay tests.
+- [x] 5.8 Start `claude` when the chat opens, send `initialize`, keep the command and model lists (never the `account` field), update on `commands_changed`, and show the filterable slash list with descriptions (arrows, Enter/Tab/click to pick, Esc to close). Verify with a unit test of the filter and a screenshot of the list after typing "/con"
+  - Verified live: list after "/con" with descriptions and argument hints (`slash-list-es.png`); filter unit test. `claude` now starts when the chat opens.
 
 ## 6. Slice 3: session history, temporary sessions, Continue in terminal
 

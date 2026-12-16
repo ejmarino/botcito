@@ -180,7 +180,9 @@ impl Runs<'_> {
                 if ev.pressed_button != Some(MouseButton::Left) {
                     return;
                 }
-                let ix = layout2.index_for_position(ev.position).unwrap_or_else(|i| i);
+                let ix = layout2
+                    .index_for_position(ev.position)
+                    .unwrap_or_else(|i| i);
                 view2.update(cx, |this, cx| {
                     if let Some(s) = this.selection.as_mut()
                         && s.head != (key, ix)

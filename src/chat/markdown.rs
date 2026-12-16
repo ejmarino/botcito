@@ -356,7 +356,7 @@ fn list(items: Vec<String>, marker: impl Fn(usize) -> String, s: &mut dyn Select
                         .text_color(theme::muted())
                         .child(marker(i)),
                 )
-                .child(div().flex_1().child(rich(item, s))),
+                .child(div().flex_1().min_w_0().child(rich(item, s))),
         );
     }
     col.into_any_element()

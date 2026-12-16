@@ -3,6 +3,7 @@
 //! matter and anything new or unknown becomes `Other` instead of an error.
 //! Shapes were checked against the recordings in `fixtures/`.
 
+use crate::chat::agent::{CommandInfo, ModelInfo};
 use serde_json::{Value, json};
 
 /// A content block of an assistant or user message.
@@ -82,10 +83,14 @@ pub enum Incoming {
     Stream {
         /// Set when the event belongs to a sub-agent's conversation.
         parent_tool_use_id: Option<String>,
+        message_id: Option<String>,
         event: StreamEvent,
     },
     Assistant {
         parent_tool_use_id: Option<String>,
+        message_id: Option<String>,
+        /// `"<synthetic>"` for the output of local slash commands.
+        model: Option<String>,
         blocks: Vec<Block>,
     },
     User {
@@ -100,7 +105,11 @@ pub enum Incoming {
     ControlResponse {
         request_id: String,
         error: Option<String>,
+        /// The answer's payload (for `initialize`: commands, models...).
+        response: Value,
     },
+    /// `system/commands_changed`: the command list was replaced.
+    CommandsChanged(Vec<CommandInfo>),
     ControlCancel {
         request_id: String,
     },
@@ -234,12 +243,18 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
                 api_key_source: s(&v, "apiKeySource"),
             })
         }
+        Some("system") if v.get("subtype").and_then(Value::as_str) == Some("commands_changed") => {
+            Incoming::CommandsChanged(parse_commands(v.get("commands").unwrap_or(&Value::Null)))
+        }
         Some("stream_event") => Incoming::Stream {
             parent_tool_use_id: parent(&v),
+            message_id: s(&v, "api_message_id"),
             event: stream_event(v.get("event").unwrap_or(&Value::Null)),
         },
         Some("assistant") => Incoming::Assistant {
             parent_tool_use_id: parent(&v),
+            message_id: v.get("message").and_then(|m| s(m, "id")),
+            model: v.get("message").and_then(|m| s(m, "model")),
             blocks: blocks(v.get("message").unwrap_or(&Value::Null)),
         },
         Some("user") => Incoming::User {
@@ -275,6 +290,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
                 } else {
                     None
                 },
+                response: r.get("response").cloned().unwrap_or(Value::Null),
             }
         }
         Some("control_cancel_request") => Incoming::ControlCancel {
@@ -283,6 +299,42 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         _ => Incoming::Other,
     };
     Some(msg)
+}
+
+/// `[{name, description, argumentHint}]` from `initialize` or `commands_changed`.
+pub fn parse_commands(v: &Value) -> Vec<CommandInfo> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    Some(CommandInfo {
+                        name: s(c, "name")?,
+                        description: s(c, "description").unwrap_or_default(),
+                        argument_hint: s(c, "argumentHint").unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `[{value, displayName, description, resolvedModel}]` from `initialize`.
+pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| {
+                    let value = s(m, "value")?;
+                    Some(ModelInfo {
+                        display_name: s(m, "displayName").unwrap_or_else(|| value.clone()),
+                        description: s(m, "description").unwrap_or_default(),
+                        resolved: s(m, "resolvedModel"),
+                        value,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // ---- Lines we write ----
@@ -355,6 +407,11 @@ pub(crate) mod tests {
             ("bash-deny", include_str!("fixtures/bash-deny.ndjson")),
             ("bash-session", include_str!("fixtures/bash-session.ndjson")),
             ("error", include_str!("fixtures/error.ndjson")),
+            (
+                "slash-context",
+                include_str!("fixtures/slash-context.ndjson"),
+            ),
+            ("slash-help", include_str!("fixtures/slash-help.ndjson")),
             ("interrupt", include_str!("fixtures/interrupt.ndjson")),
             ("nopersist", include_str!("fixtures/nopersist.ndjson")),
             ("perm-allow", include_str!("fixtures/perm-allow.ndjson")),
@@ -383,6 +440,31 @@ pub(crate) mod tests {
             }
             assert_eq!(results, 1, "{name}: expected one result line");
         }
+    }
+
+    #[test]
+    fn initialize_response_has_commands_and_models() {
+        let line = claude_lines(include_str!("fixtures/initialize.ndjson"))
+            .next()
+            .unwrap();
+        let Some(Incoming::ControlResponse {
+            response,
+            request_id,
+            ..
+        }) = parse_line(line)
+        else {
+            panic!("not a control response");
+        };
+        assert_eq!(request_id, "botcito-init-1");
+        let cmds = parse_commands(&response["commands"]);
+        assert!(
+            cmds.iter()
+                .any(|c| c.name == "context" && !c.description.is_empty())
+        );
+        let models = parse_models(&response["models"]);
+        assert!(models.iter().any(|m| m.value == "default"));
+        // Botcito never keeps account details; the fixture has none either.
+        assert!(response.get("account").is_none());
     }
 
     #[test]
