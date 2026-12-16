@@ -161,5 +161,6 @@
   "options.claude.choose_cli": "Choose claude.exe",
   "chat.setup.invalid_api_key.title": "The API key was rejected",
   "chat.setup.invalid_api_key.body": "Anthropic did not accept the saved API key (it may be wrong, revoked or out of credit). Replace it in Options, or switch back to your Claude plan, then press **Check again**.",
-  "chat.setup.open_options": "Open Options"
+  "chat.setup.open_options": "Open Options",
+  "options.claude.choose_cli_button": "Choose…"
 }

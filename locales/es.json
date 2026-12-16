@@ -161,5 +161,6 @@
   "options.claude.choose_cli": "Elegir claude.exe",
   "chat.setup.invalid_api_key.title": "La clave de API fue rechazada",
   "chat.setup.invalid_api_key.body": "Anthropic no aceptó la clave guardada (puede estar mal, revocada o sin crédito). Reemplazala en Opciones o volvé a tu plan de Claude, y después tocá **Comprobar de nuevo**.",
-  "chat.setup.open_options": "Abrir Opciones"
+  "chat.setup.open_options": "Abrir Opciones",
+  "options.claude.choose_cli_button": "Elegir…"
 }

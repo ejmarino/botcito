@@ -75,8 +75,11 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 ## 7. Slice 4: API key mode and Options
 
 - [x] 7.1 Credential Manager helpers (write, read, delete generic credential `Botcito/AnthropicApiKey`) and verify with a manual round-trip and by checking that `config.json` has no key
+  - Unit round trip (write, replace, read, delete) on a throwaway target, never the real entry. Live: a fake key stored with `cmdkey` under `Botcito/AnthropicApiKey` was read and shown masked; `config.json`, `sessions.json` and the app logs never contained it.
 - [ ] 7.2 Add a Claude section in Options: mode (Claude plan / API key), masked key field with replace and remove, CLI path override, the plan-mode terms notice with a link to Anthropic's terms, and en/es strings. Verify manually
+  - Built and shown (`options-plan-notice-es.png`, `options-api-key-none-es.png`, `options-api-key-masked-es.png`): the Claude section sits right under the pet, with the payment mode, the plan-mode notice and terms link, the key shown masked (`sk-ant-api03-…0000`), "Paste key from clipboard" / "Replace" / "Remove", and the Claude Code program path. The key is never typed into a visible field: it is taken from the clipboard. Still to check by hand (needs clicks): paste, replace and remove, choosing a `claude.exe`, the terms link.
 - [ ] 7.3 Pass the key to the child process env in API key mode, and show the NoApiKey setup card when it is missing. Verify manually that a turn succeeds with a key and that Claude Code shows API billing (`/status` in a terminal session, or the result's cost field)
+  - Verified with a fake key: API key mode with no key shows the NoApiKey card (`setup-no-api-key-es.png`); with the fake key, Anthropic's 401 ends in the "API key was rejected" card with Open Options (`setup-invalid-api-key-es.png`); back in plan mode with the fake key still stored, the reply works (`plan-mode-after-key-es.png`), so plan mode does not pass it (an environment key wins over the plan sign-in, see the spike). A mode change in Options starts a new `claude` before the next message (resuming the conversation). Left to the owner: a real key, checking the reply and the API billing, and switching modes inside one open chat.
 
 ## 8. Release readiness
 

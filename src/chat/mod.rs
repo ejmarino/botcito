@@ -863,6 +863,17 @@ impl ChatView {
                     self.messages.pop();
                 }
                 self.turn_active = false;
+                // Nothing reached Claude yet: do not keep this conversation in
+                // the list, and start it fresh (new id) once fixed.
+                let had_reply = self
+                    .messages
+                    .iter()
+                    .skip(1)
+                    .any(|m| m.role == Role::Pet && m.status == Status::Done && !m.is_setup());
+                if !had_reply && self.current.started && !self.current.temporary {
+                    self.store.remove(&self.current.id);
+                    self.current = sessions_ui::Current::new(false);
+                }
                 self.messages.retain(|m| !m.is_setup());
                 self.messages.push(Message::setup(problem));
                 self.set_anim(Anim::Failed);

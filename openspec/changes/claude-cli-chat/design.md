@@ -175,3 +175,11 @@ No user data to migrate. Old `config.json` files load with the new `claude` sect
 - Transcripts are found by file name (`<id>.jsonl`) in any folder under `<claude config dir>\projects`, so Botcito does not depend on how Claude Code encodes folder names.
 - Continue in terminal ends Botcito's process right away (it is only offered between replies), instead of the interrupt-then-wait sequence first planned: with no reply running there is nothing to interrupt, and the Job Object ends the process tree.
 - Debug builds read `BOTCITO_CHAT_ACTIONS` (`new`, `temporary`, `history`, `terminal`) to run these actions at start for scripted screenshots; release builds ignore it.
+
+## Notes from section 7
+
+- The key is stored as UTF-16 in the credential blob (the convention `cmdkey` uses), under `Botcito/AnthropicApiKey`, persisted per machine for the current user.
+- Options takes the key from the clipboard instead of a text field, so it is never shown in full or left in an editable field; Options shows only `prefix…last4`.
+- A result with HTTP 401 (or "Invalid API key") becomes a setup card (`InvalidApiKey`) with Open Options, instead of a plain failed reply.
+- The chat remembers the payment mode its process started with; if Options changes it, the next message starts a new process, so plan mode never runs with a key in its environment.
+- A message that fails setup before any reply no longer leaves a history entry, and the conversation gets a new id once the problem is fixed.

@@ -389,7 +389,7 @@ impl OptionsView {
                     )
                     .child(button(
                         "cli-choose",
-                        t("options.choose_folder"),
+                        t("options.claude.choose_cli_button"),
                         false,
                         cx.listener(|this, _: &ClickEvent, _, cx| this.choose_cli(cx)),
                     ))
@@ -478,6 +478,11 @@ impl Render for OptionsView {
                 }))
                 .into_any_element(),
         );
+
+        // Claude (payment mode, key, program)
+        let claude = self.claude_section(&cfg, cx);
+        children.extend(claude);
+        children.push(div().pt_3().into_any_element());
 
         // Size
         children.push(
@@ -815,9 +820,6 @@ impl Render for OptionsView {
             ));
         }
         children.push(row(t("options.language"), langs).into_any_element());
-
-        let claude = self.claude_section(&cfg, cx);
-        children.extend(claude);
 
         children.push(
             div()
