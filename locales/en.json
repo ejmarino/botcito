@@ -46,5 +46,22 @@
   "options.stalked_speed": "Escape speed",
   "options.stalked_effect": "Propulsion",
   "options.effect_fire": "Fire",
-  "options.effect_bubbles": "Bubbles"
+  "options.effect_bubbles": "Bubbles",
+  "chat.placeholder": "Message {pet}…",
+  "chat.greeting": "Hi! I'm {pet}. How can I help?",
+  "chat.suggest.plan": "Help me plan my day",
+  "chat.suggest.joke": "Tell me a joke",
+  "chat.suggest.what": "What can you do?",
+  "chat.thinking": "Thinking…",
+  "chat.copy": "Copy",
+  "chat.copied": "Copied",
+  "chat.retry": "Retry",
+  "chat.error": "I couldn't answer: {error}",
+  "chat.error.dropped": "the connection dropped",
+  "chat.stub.notice": "Test mode: I'm not connected to an AI yet, so these replies are examples.",
+  "chat.stub.echo": "You said: **{text}**. Once I'm connected to an AI I'll answer for real. Meanwhile, try one of these.",
+  "chat.stub.plan": "## Three steps for today\n\nBudget → Design → Friday delivery\n\n| Task | Who | When |\n|---|---|---|\n| Close the budget | Ana | Today, 11:00 |\n| Review the design | Leo | Today, 15:00 |\n| Task with **no owner** | — | To decide |\n\nShould I remind you of something?",
+  "chat.stub.option_remind": "Remind me at 3 pm",
+  "chat.stub.option_tomorrow": "Tomorrow",
+  "chat.stub.option_no": "No, thanks"
 }

@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod assets;
+mod chat;
 mod config;
 mod i18n;
 mod overlay;
@@ -20,7 +22,7 @@ fn main() {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    application().run(move |cx| {
+    application().with_assets(assets::Assets).run(move |cx| {
         cx.set_quit_mode(QuitMode::Explicit);
         app::run(cx);
         // Optional flags, handy for testing and screenshots.
@@ -29,6 +31,9 @@ fn main() {
         }
         if args.iter().any(|a| a == "--about") {
             app::open_about(cx);
+        }
+        if args.iter().any(|a| a == "--chat") {
+            app::open_chat_soon(cx);
         }
     });
 }

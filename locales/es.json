@@ -46,5 +46,22 @@
   "options.stalked_speed": "Velocidad de escape",
   "options.stalked_effect": "Propulsión",
   "options.effect_fire": "Fuego",
-  "options.effect_bubbles": "Burbujas"
+  "options.effect_bubbles": "Burbujas",
+  "chat.placeholder": "Escribile a {pet}…",
+  "chat.greeting": "¡Hola! Soy {pet}. ¿En qué te ayudo?",
+  "chat.suggest.plan": "Ayudame a organizar el día",
+  "chat.suggest.joke": "Contame un chiste",
+  "chat.suggest.what": "¿Qué sabés hacer?",
+  "chat.thinking": "Pensando…",
+  "chat.copy": "Copiar",
+  "chat.copied": "Copiado",
+  "chat.retry": "Reintentar",
+  "chat.error": "No pude responder: {error}",
+  "chat.error.dropped": "se cortó la conexión",
+  "chat.stub.notice": "Modo de prueba: todavía no estoy conectado a una IA, así que mis respuestas son de ejemplo.",
+  "chat.stub.echo": "Me dijiste: **{text}**. Cuando me conecten a una IA voy a poder responderte de verdad. Mientras tanto, probá alguna de estas opciones.",
+  "chat.stub.plan": "## Tres pasos para hoy\n\nPresupuesto → Diseño → Entrega del viernes\n\n| Tarea | Quién | Cuándo |\n|---|---|---|\n| Cerrar el presupuesto | Ana | Hoy, 11:00 |\n| Revisar el diseño | Leo | Hoy, 15:00 |\n| Tarea **sin dueño** | — | A definir |\n\n¿Querés que te recuerde algo?",
+  "chat.stub.option_remind": "Recordame a las 15",
+  "chat.stub.option_tomorrow": "Mañana",
+  "chat.stub.option_no": "No, gracias"
 }

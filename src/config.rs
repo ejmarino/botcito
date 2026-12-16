@@ -88,6 +88,8 @@ pub struct Config {
     pub language: String,
     /// Last window position (physical screen pixels, top-left).
     pub position: Option<[i32; 2]>,
+    /// Size of the chat panel (logical pixels), remembered after a resize.
+    pub chat_size: Option<[f32; 2]>,
 }
 
 impl Default for Config {
@@ -114,6 +116,7 @@ impl Default for Config {
             start_with_windows: false,
             language: crate::i18n::AUTO.to_string(),
             position: None,
+            chat_size: None,
         }
     }
 }

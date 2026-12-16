@@ -307,6 +307,102 @@ mod imp {
         unsafe { SetWindowRgn(hwnd(h), None, true) };
     }
 
+    /// Clips the window (drawing and hit-testing) to the union of the given
+    /// rectangles, in window pixels.
+    pub fn set_window_region_rects(h: Handle, rects: &[Rect]) {
+        unsafe {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            for r in rects {
+                let part = CreateRectRgn(r.x, r.y, r.x + r.w, r.y + r.h);
+                CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(HGDIOBJ(part.0));
+            }
+            SetWindowRgn(hwnd(h), Some(region), true);
+        }
+    }
+
+    /// Prepares the chat window: a plain `WS_POPUP` (no frame, no caption) that
+    /// can take keyboard focus, with DWM's open/close animations turned off so it
+    /// appears in place instead of flying in.
+    pub fn prepare_chat_window(h: Handle) {
+        use windows::Win32::Graphics::Dwm::{
+            DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
+        };
+        use windows::core::BOOL;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd(h), GWL_STYLE);
+            let style =
+                (style & !((WS_CAPTION.0 | WS_THICKFRAME.0) as isize)) | WS_POPUP.0 as isize;
+            SetWindowLongPtrW(hwnd(h), GWL_STYLE, style);
+            let disable = BOOL(1);
+            let _ = DwmSetWindowAttribute(
+                hwnd(h),
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &disable as *const _ as *const _,
+                std::mem::size_of::<BOOL>() as u32,
+            );
+            SetWindowPos(
+                hwnd(h),
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+            .ok();
+        }
+    }
+
+    /// Shows a window and gives it keyboard focus. The user just clicked the pet,
+    /// so Windows normally lets us take the foreground; if it refuses (focus
+    /// stealing protection), briefly attach to the foreground thread's input.
+    pub fn show_and_activate(h: Handle) {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SW_SHOW,
+            SetForegroundWindow, ShowWindow,
+        };
+        unsafe {
+            let _ = ShowWindow(hwnd(h), SW_SHOW);
+            if SetForegroundWindow(hwnd(h)).as_bool() {
+                return;
+            }
+            let fg = GetForegroundWindow();
+            let fg_thread = GetWindowThreadProcessId(fg, None);
+            let me = GetCurrentThreadId();
+            if fg_thread != 0 && fg_thread != me {
+                let _ = AttachThreadInput(me, fg_thread, true);
+                let _ = BringWindowToTop(hwnd(h));
+                let _ = SetForegroundWindow(hwnd(h));
+                let _ = AttachThreadInput(me, fg_thread, false);
+            }
+        }
+    }
+
+    /// The system double-click interval.
+    pub fn double_click_time() -> std::time::Duration {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+        std::time::Duration::from_millis(unsafe { GetDoubleClickTime() } as u64)
+    }
+
+    /// Whether "Animation effects" is on in Windows settings (reduced motion off).
+    pub fn animations_enabled() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        };
+        let mut on = windows::core::BOOL(1);
+        unsafe {
+            let _ = SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some(&mut on as *mut _ as *mut _),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            );
+        }
+        on.as_bool()
+    }
+
     /// Windows display language, e.g. `"es-AR"`.
     pub fn system_ui_language() -> Option<String> {
         unsafe {
@@ -407,6 +503,15 @@ mod imp {
     }
     pub fn set_window_region(_h: Handle, _runs: &[Run], _sx: f32, _sy: f32) {}
     pub fn clear_window_region(_h: Handle) {}
+    pub fn set_window_region_rects(_h: Handle, _rects: &[Rect]) {}
+    pub fn prepare_chat_window(_h: Handle) {}
+    pub fn show_and_activate(_h: Handle) {}
+    pub fn animations_enabled() -> bool {
+        true
+    }
+    pub fn double_click_time() -> std::time::Duration {
+        std::time::Duration::from_millis(400)
+    }
     pub fn system_ui_language() -> Option<String> {
         std::env::var("LANG").ok()
     }

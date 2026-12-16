@@ -66,6 +66,7 @@ pub fn run(cx: &mut App) {
         tray: None,
     });
 
+    crate::chat::init(cx);
     open_pet_window(cx);
     create_tray(cx);
 }
@@ -200,6 +201,7 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
     }
     let only_position = Config {
         position: before.position,
+        chat_size: before.chat_size,
         ..after.clone()
     } == before;
     if !only_position {
@@ -322,6 +324,21 @@ pub fn open_about(cx: &mut App) {
         if let Ok(handle) = task.await {
             cx.update(|cx| cx.global_mut::<AppState>().about_window = Some(handle));
         }
+    })
+    .detach();
+}
+
+/// Opens the chat as if the pet had been clicked once (`--chat`, for testing).
+pub fn open_chat_soon(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(1200))
+            .await;
+        cx.update(|cx| {
+            if let Some(h) = cx.global::<AppState>().pet_window {
+                let _ = h.update(cx, |v, window, cx| v.open_chat(window, cx));
+            }
+        });
     })
     .detach();
 }

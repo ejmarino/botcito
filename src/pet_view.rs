@@ -39,15 +39,21 @@ pub enum Anim {
     Sleep,
     DragRight,
     DragLeft,
+    /// Busy working on a reply (codex "running" row).
+    Working,
+    /// A reply just arrived (codex "review" row, once).
+    Review,
+    /// Something went wrong (failed row, first frames, held).
+    Failed,
 }
 
-struct Seq {
+pub(crate) struct Seq {
     row: usize,
     frames: &'static [(usize, u64)],
     looping: bool,
 }
 
-fn seq(anim: Anim) -> Seq {
+pub(crate) fn seq(anim: Anim) -> Seq {
     // Frame timings follow the codex-pet guide (see docs/codex-pet-format.md).
     match anim {
         Anim::Rest => Seq {
@@ -107,7 +113,87 @@ fn seq(anim: Anim) -> Seq {
             row: row::RUNNING_LEFT,
             ..seq(Anim::DragRight)
         },
+        Anim::Working => Seq {
+            row: row::RUNNING,
+            frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 120)],
+            looping: true,
+        },
+        Anim::Review => Seq {
+            row: row::REVIEW,
+            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 400)],
+            looping: false,
+        },
+        Anim::Failed => Seq {
+            row: row::FAILED,
+            frames: &[(0, 200), (1, 200), (2, 1600)],
+            looping: false,
+        },
     }
+}
+
+/// Frame `(row, col)` of `anim` started at `start`, and whether a non-looping
+/// animation has finished.
+pub(crate) fn frame_at(anim: Anim, start: Instant, now: Instant) -> ((usize, usize), bool) {
+    let s = seq(anim);
+    let total: u64 = s.frames.iter().map(|f| f.1).sum();
+    let mut t = now.duration_since(start).as_millis() as u64;
+    if s.looping {
+        t %= total.max(1);
+    } else if t >= total {
+        return ((s.row, s.frames.last().unwrap().0), true);
+    }
+    for (col, ms) in s.frames {
+        if t < *ms {
+            return ((s.row, *col), false);
+        }
+        t -= ms;
+    }
+    ((s.row, s.frames.last().unwrap().0), !s.looping)
+}
+
+/// Height (cell pixels) the sprite floats at in the "Floating" idle mode,
+/// measured from `born`. Always >= 0; 0 in "Still" mode.
+pub(crate) fn float_lift(born: Instant, now: Instant, cx: &App) -> f32 {
+    if cx.global::<AppState>().config.idle_mode != IdleMode::Floating {
+        return 0.0;
+    }
+    let t = now.duration_since(born).as_secs_f32();
+    let phase = t / FLOAT_PERIOD_SECS * std::f32::consts::TAU;
+    FLOAT_AMPLITUDE * 0.5 * (1.0 - phase.cos())
+}
+
+/// The pet drawn in a `size` box: optional soft shadow on the ground and the
+/// sprite lifted by `lift` cell pixels. Shared by the pet window and the chat
+/// window so the pet looks pixel-identical in both.
+pub(crate) fn sprite(
+    pet: &Pet,
+    (r, c): (usize, usize),
+    sz: Size<Pixels>,
+    lift: f32,
+    shadow: bool,
+) -> gpui::Div {
+    let frame = pet.frame(r, c);
+    let scale = f32::from(sz.width) / CELL_W as f32;
+    let mut root = div().relative().w(sz.width).h(sz.height);
+    if shadow {
+        // Shadow fades a little as the pet rises.
+        let opacity = 1.0 - 0.35 * lift / FLOAT_AMPLITUDE;
+        root = root.child(
+            img(frame.shadow.clone())
+                .absolute()
+                .opacity(opacity)
+                .top_0()
+                .left_0()
+                .size_full(),
+        );
+    }
+    root.child(
+        img(frame.image.clone())
+            .absolute()
+            .top(px(-lift * scale))
+            .left_0()
+            .size_full(),
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,11 +235,21 @@ pub struct PetView {
     last_click: Instant,
     /// The slingshot overlay owns the pet right now.
     in_overlay: bool,
+    /// The chat window owns the pet right now (this window is hidden).
+    in_chat: bool,
+    /// A lone click waiting to see whether a second one follows (double click).
+    pending_click: Option<Instant>,
     /// Walking back to this window position (screen px) after a slingshot.
     walk_to: Option<(f32, f32)>,
     /// Exact window position while walking (sub-pixel).
     walk_pos: (f32, f32),
     _ticker: Task<()>,
+}
+
+/// How long a click waits for a possible second click before it counts as a
+/// single click: the system double-click time, capped so the chat opens quickly.
+pub(crate) fn double_click_window() -> Duration {
+    platform::double_click_time().clamp(Duration::from_millis(200), Duration::from_millis(400))
 }
 
 /// Random delay around the configured average (0.5x to 1.5x).
@@ -196,6 +292,8 @@ impl PetView {
             born: now,
             region_float: 0,
             in_overlay: false,
+            in_chat: false,
+            pending_click: None,
             click_streak: 0,
             last_click: now,
             walk_to: None,
@@ -291,32 +389,13 @@ impl PetView {
         if let (Some(drag), Anim::DragLeft | Anim::DragRight) = (self.drag, self.anim) {
             return ((s.row, s.frames[drag.frame % s.frames.len()].0), false);
         }
-        let total: u64 = s.frames.iter().map(|f| f.1).sum();
-        let mut t = now.duration_since(self.anim_start).as_millis() as u64;
-        if s.looping {
-            t %= total.max(1);
-        } else if t >= total {
-            let last = s.frames.last().unwrap().0;
-            return ((s.row, last), true);
-        }
-        for (col, ms) in s.frames {
-            if t < *ms {
-                return ((s.row, *col), false);
-            }
-            t -= ms;
-        }
-        ((s.row, s.frames.last().unwrap().0), !s.looping)
+        frame_at(self.anim, self.anim_start, now)
     }
 
     /// How far up (in cell pixels) the sprite is lifted right now. Always >= 0 so
     /// the feet never go below the window; 0 in "still" mode.
     fn float_offset(&self, now: Instant, cx: &App) -> f32 {
-        if cx.global::<AppState>().config.idle_mode != IdleMode::Floating {
-            return 0.0;
-        }
-        let t = now.duration_since(self.born).as_secs_f32();
-        let phase = t / FLOAT_PERIOD_SECS * std::f32::consts::TAU;
-        FLOAT_AMPLITUDE * 0.5 * (1.0 - phase.cos())
+        float_lift(self.born, now, cx)
     }
 
     fn is_asleep(&self) -> bool {
@@ -325,7 +404,7 @@ impl PetView {
 
     fn on_press(&mut self, _: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
-        if self.in_overlay {
+        if self.in_overlay || self.in_chat {
             return;
         }
         let cursor = platform::cursor_pos();
@@ -478,6 +557,7 @@ impl PetView {
         self.click_streak += 1;
         if needed > 0 && self.click_streak >= needed {
             self.click_streak = 0;
+            self.pending_click = None;
             if let Some(h) = self.handle {
                 self.in_overlay = true;
                 self.walk_to = None;
@@ -492,6 +572,11 @@ impl PetView {
                 return;
             }
         }
+        if self.pending_click.take().is_none() && self.click_streak == 1 {
+            // Maybe the first half of a double click: `tick` decides.
+            self.pending_click = Some(now);
+            return;
+        }
         if self.is_asleep() {
             self.set_anim(Anim::Wake);
         } else {
@@ -499,12 +584,66 @@ impl PetView {
         }
     }
 
+    /// A single click (no second click followed): open the chat around the pet.
+    pub fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        if self.is_asleep() {
+            self.set_anim(Anim::Wake);
+        }
+        self.in_chat = true;
+        self.walk_to = None;
+        crate::chat::open(
+            crate::chat::OpenRequest {
+                pet: self.pet.clone(),
+                pet_handle: h,
+                pet_rect: platform::window_rect(h),
+                scale_factor: window.scale_factor(),
+                anim: self.anim,
+                anim_start: self.anim_start,
+                born: self.born,
+            },
+            cx,
+        );
+    }
+
+    /// Called by the chat window when it closes: the pet is on its own again at
+    /// `(x, y)`, showing `anim` (started at `anim_start`) exactly as the chat drew it.
+    pub fn end_chat(
+        &mut self,
+        (x, y): (i32, i32),
+        anim: Anim,
+        anim_start: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        self.in_chat = false;
+        let now = Instant::now();
+        self.last_interaction = now;
+        self.next_blink = now + random_blink_delay(cx);
+        self.anim = match anim {
+            Anim::Rest | Anim::Blink | Anim::Wave | Anim::Wake | Anim::Review => anim,
+            _ => Anim::Rest,
+        };
+        self.anim_start = if self.anim == anim { anim_start } else { now };
+        if let Some(h) = self.handle {
+            platform::move_window(h, x, y);
+            crate::app::update_config(cx, |c| c.position = Some([x, y]));
+        }
+        self.force_redraw(cx);
+    }
+
     /// Advances the state machine. Returns the delay until the next tick.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.1);
         self.last_tick = now;
-        if self.in_overlay {
+        if self.in_overlay || self.in_chat {
+            return Duration::from_millis(50);
+        }
+        if let Some(t) = self.pending_click
+            && now.duration_since(t) >= double_click_window()
+        {
+            self.pending_click = None;
+            self.open_chat(window, cx);
             return Duration::from_millis(50);
         }
         self.stride_scale = cx.global::<AppState>().config.scale * window.scale_factor();
@@ -654,37 +793,23 @@ impl PetView {
 impl Render for PetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let ((r, c), _) = self.current_frame(now);
-        let frame = self.pet.frame(r, c);
+        let (frame, _) = self.current_frame(now);
         let cfg = &cx.global::<AppState>().config;
         let sz = window_size(cfg.scale);
         let lift = self.float_offset(now, cx);
-        // Shadow fades a little as the pet rises.
-        let shadow_opacity = 1.0 - 0.35 * lift / FLOAT_AMPLITUDE;
 
         let mut root = div()
             .id("pet")
             .relative()
             .w(sz.width)
             .h(sz.height)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press));
-        if cfg.shadow {
-            root = root.child(
-                img(frame.shadow.clone())
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
+            .child(
+                sprite(&self.pet, frame, sz, lift, cfg.shadow)
                     .absolute()
-                    .opacity(shadow_opacity)
                     .top_0()
-                    .left_0()
-                    .size_full(),
+                    .left_0(),
             );
-        }
-        root = root.child(
-            img(frame.image.clone())
-                .absolute()
-                .top(px(-lift * cfg.scale))
-                .left_0()
-                .size_full(),
-        );
 
         if self.anim == Anim::Sleep {
             let t = now.duration_since(self.anim_start).as_secs_f32();

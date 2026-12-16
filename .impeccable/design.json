@@ -1,0 +1,463 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-16T00:00:00Z",
+  "title": "Design System: Botcito",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Kiln Terracotta",
+        "canonical": "oklch(61.7% 0.138 39.0)",
+        "tonalRamp": [
+          "#1d0100",
+          "#461403",
+          "#722c13",
+          "#a24627",
+          "#c66d4f",
+          "#e49880",
+          "#fdc1ad",
+          "#ffe2d2"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Fired Terracotta",
+        "canonical": "oklch(56.9% 0.129 38.4)",
+        "tonalRamp": [
+          "#1c0200",
+          "#441506",
+          "#702e19",
+          "#9f492d",
+          "#c36f54",
+          "#e19a83",
+          "#fbc2b0",
+          "#ffe3d5"
+        ]
+      },
+      "selection": {
+        "role": "primary",
+        "displayName": "Terracotta Selection",
+        "canonical": "rgba(201, 100, 66, 0.24)"
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Warm Paper",
+        "canonical": "oklch(98.2% 0.005 95.1)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#272625",
+          "#464543",
+          "#676663",
+          "#8a8986",
+          "#aeaeab",
+          "#d1d1cf",
+          "#efeeed"
+        ]
+      },
+      "bubble": {
+        "role": "neutral",
+        "displayName": "Linen",
+        "canonical": "oklch(94.8% 0.011 95.2)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#272623",
+          "#464540",
+          "#686660",
+          "#8b8983",
+          "#afaea9",
+          "#d2d1cd",
+          "#efeeeb"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Soft Ink",
+        "canonical": "oklch(23.6% 0.002 67.7)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#272626",
+          "#464544",
+          "#676665",
+          "#8a8988",
+          "#afaead",
+          "#d1d1d0",
+          "#efeeee"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Stone",
+        "canonical": "oklch(51.5% 0.015 86.9)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#282622",
+          "#48453e",
+          "#69665d",
+          "#8c8980",
+          "#b1aea7",
+          "#d3d1cb",
+          "#f0eeea"
+        ]
+      },
+      "placeholder": {
+        "role": "neutral",
+        "displayName": "Pebble",
+        "canonical": "oklch(55.6% 0.014 86.9)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#282622",
+          "#48453e",
+          "#69665d",
+          "#8c8981",
+          "#b1aea7",
+          "#d3d1cb",
+          "#f0eeea"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "oklch(91.6% 0.013 91.5)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#282622",
+          "#47453f",
+          "#68665f",
+          "#8b8982",
+          "#b0aea8",
+          "#d2d1cc",
+          "#f0eeeb"
+        ]
+      },
+      "control-border": {
+        "role": "neutral",
+        "displayName": "Sand Edge",
+        "canonical": "oklch(86.4% 0.017 91.6)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#282621",
+          "#47453d",
+          "#69665c",
+          "#8c897f",
+          "#b1aea6",
+          "#d3d1ca",
+          "#f0eee9"
+        ]
+      },
+      "control-border-strong": {
+        "role": "neutral",
+        "displayName": "Dune Edge",
+        "canonical": "oklch(74.9% 0.021 87.5)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#292620",
+          "#49453b",
+          "#6b665a",
+          "#8e897d",
+          "#b2aea4",
+          "#d4d1c9",
+          "#f1eee8"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "oklch(100% 0 0)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Parchment Hover",
+        "canonical": "oklch(95.8% 0.010 93.6)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#272623",
+          "#464541",
+          "#686660",
+          "#8b8983",
+          "#afaea9",
+          "#d2d1cd",
+          "#efeeeb"
+        ]
+      },
+      "code-bg": {
+        "role": "neutral",
+        "displayName": "Parchment Code",
+        "canonical": "oklch(94.3% 0.012 91.5)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#282622",
+          "#47453f",
+          "#68665f",
+          "#8b8982",
+          "#b0aea8",
+          "#d2d1cc",
+          "#f0eeeb"
+        ]
+      },
+      "scrollbar": {
+        "role": "neutral",
+        "displayName": "Ink Haze",
+        "canonical": "rgba(31, 30, 29, 0.2)"
+      },
+      "error": {
+        "role": "error",
+        "displayName": "Brick",
+        "canonical": "oklch(50.1% 0.178 28.7)",
+        "tonalRamp": [
+          "#220000",
+          "#4e0303",
+          "#7e1913",
+          "#b23027",
+          "#d85d4f",
+          "#f38d7f",
+          "#ffb9ac",
+          "#ffdcd2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Reply headings (all levels), Display optical cut, 6px extra space above."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Pet name in the top bar; semibold weight for inline bold and table headers."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Messages, replies and the composer."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Option buttons, retry, flow steps, table cells."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Copy / Copied action under a reply."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Fenced code blocks only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "panel-float",
+        "value": "0 6px 14px -4px rgba(42, 34, 24, 0.227)",
+        "purpose": "The panel only; lifts it off the desktop. 14px blur equals the shadow band kept around the panel."
+      },
+      {
+        "name": "composer-lift",
+        "value": "0 1px 3px 0 hsla(29, 30%, 20%, 0.06)",
+        "purpose": "The composer only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "panel-beam-in",
+        "value": "820ms: sparks + streaks on sin(pi t) envelope; panel opacity smoothstep 0.30..0.85",
+        "purpose": "Panel only, on open. The pet never fades."
+      },
+      {
+        "name": "panel-beam-out",
+        "value": "680ms: sparks + streaks on sin(pi t) envelope; panel opacity 1 - smoothstep 0.05..0.55",
+        "purpose": "Panel only, on close, before the pet returns to its own window."
+      },
+      {
+        "name": "panel-fade-in-reduced",
+        "value": "opacity 0 to 1, 120ms, cubic ease-out",
+        "purpose": "When Windows animation effects are off."
+      },
+      {
+        "name": "panel-fade-out-reduced",
+        "value": "opacity 1 to 0, 110ms, cubic ease-out",
+        "purpose": "When Windows animation effects are off."
+      }
+    ],
+    "layout": [
+      {
+        "name": "panel-default",
+        "value": "420x560",
+        "purpose": "Default logical panel size; resizable, persisted."
+      },
+      {
+        "name": "panel-min-width",
+        "value": "320px"
+      },
+      {
+        "name": "panel-min-height",
+        "value": "pet height + 200px"
+      },
+      {
+        "name": "top-bar",
+        "value": "36px"
+      },
+      {
+        "name": "shadow-band",
+        "value": "14px",
+        "purpose": "Window margin around the panel on left, top and bottom."
+      },
+      {
+        "name": "pet-overhang",
+        "value": "36% of the pet cell width",
+        "purpose": "How far the pet protrudes past the panel's right edge; the pet is anchored to the window's bottom-right corner."
+      },
+      {
+        "name": "resize-grab",
+        "value": "6px each side of the panel border"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Send Button",
+      "kind": "button",
+      "refersTo": "button-send",
+      "description": "The one terracotta action, inside the composer at bottom-right; 35% opacity when disabled.",
+      "html": "<button class=\"ds-send\" aria-label=\"Send\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25\"/></svg></button> <button class=\"ds-send\" disabled aria-label=\"Send\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25\"/></svg></button>",
+      "css": ".ds-send { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; background: #c96442; color: #fff; border: 1px solid transparent; border-radius: 8px; cursor: pointer; } .ds-send:hover:not(:disabled) { background: #b5583a; } .ds-send:focus-visible { outline: none; border-color: #1f1e1d; } .ds-send:disabled { opacity: 0.35; cursor: default; }"
+    },
+    {
+      "name": "Option Button",
+      "kind": "button",
+      "refersTo": "button-option",
+      "description": "Suggestions and reply options under the last finished reply.",
+      "html": "<div class=\"ds-options\"><button class=\"ds-option\">Plan my day</button><button class=\"ds-option\">Tell me a joke</button><button class=\"ds-option\">What can you do?</button></div>",
+      "css": ".ds-options { display: flex; flex-wrap: wrap; gap: 8px; } .ds-option { padding: 6px 12px; background: #fff; color: #1f1e1d; border: 1px solid #d6d2c6; border-radius: 8px; font: 400 13px/19px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; cursor: pointer; } .ds-option:hover { background: #f3f1ea; border-color: #b3ad9f; } .ds-option:focus-visible { outline: none; border-color: #c96442; }"
+    },
+    {
+      "name": "Ghost Action",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Copy action under a reply; muted, borderless until hover or keyboard focus.",
+      "html": "<button class=\"ds-ghost\"><svg viewBox=\"0 0 16 16\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linejoin=\"round\"><rect x=\"5.5\" y=\"5.5\" width=\"8\" height=\"8\" rx=\"1.5\"/><path d=\"M10.5 3.5v-.25A1.25 1.25 0 0 0 9.25 2h-6A1.25 1.25 0 0 0 2 3.25v6a1.25 1.25 0 0 0 1.25 1.25h.25\"/></svg>Copy</button>",
+      "css": ".ds-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; background: transparent; color: #6b675e; border: 1px solid transparent; border-radius: 6px; font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; cursor: pointer; } .ds-ghost:hover { background: #f3f1ea; } .ds-ghost:focus-visible { outline: none; border-color: #c96442; }"
+    },
+    {
+      "name": "Composer",
+      "kind": "input",
+      "refersTo": "input-composer",
+      "description": "White field with Send inside; focus shifts the border to Dune Edge, never terracotta; terracotta caret.",
+      "html": "<div class=\"ds-composer\"><textarea class=\"ds-composer-field\" placeholder=\"Write to Otto...\"></textarea><div class=\"ds-composer-actions\"><button class=\"ds-composer-send\" aria-label=\"Send\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25\"/></svg></button></div></div>",
+      "css": ".ds-composer { width: 300px; min-height: 84px; max-height: 176px; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 8px; background: #fff; border: 1px solid #d6d2c6; border-radius: 16px; box-shadow: 0 1px 3px 0 hsla(29, 30%, 20%, 0.06); } .ds-composer:focus-within { border-color: #b3ad9f; } .ds-composer-field { flex: 1; border: none; outline: none; resize: none; background: transparent; color: #1f1e1d; caret-color: #c96442; font: 400 14px/21px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; } .ds-composer-field::placeholder { color: #77736a; } .ds-composer-field::selection { background: rgba(201, 100, 66, 0.24); } .ds-composer-actions { display: flex; justify-content: flex-end; } .ds-composer-send { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; background: #c96442; color: #fff; border: 1px solid transparent; border-radius: 8px; cursor: pointer; } .ds-composer-send:hover { background: #b5583a; } .ds-composer-send:focus-visible { outline: none; border-color: #1f1e1d; }"
+    },
+    {
+      "name": "Top Bar",
+      "kind": "nav",
+      "refersTo": "top-bar",
+      "description": "36px bar with the pet's name and close; doubles as the window drag handle.",
+      "html": "<div class=\"ds-topbar\"><span class=\"ds-topbar-name\">Gesia</span><button class=\"ds-topbar-close\" aria-label=\"Close\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\"><path d=\"M4 4l8 8M12 4l-8 8\"/></svg></button></div>",
+      "css": ".ds-topbar { width: 420px; height: 36px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; background: #faf9f5; border-bottom: 1px solid #e6e3da; box-sizing: border-box; } .ds-topbar-name { font: 600 14px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; color: #1f1e1d; } .ds-topbar-close { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: #6b675e; border: 1px solid transparent; border-radius: 6px; cursor: pointer; } .ds-topbar-close:hover { background: #f3f1ea; } .ds-topbar-close:focus-visible { outline: none; border-color: #c96442; }"
+    },
+    {
+      "name": "Conversation",
+      "kind": "card",
+      "refersTo": "bubble-user",
+      "description": "User message in a Linen bubble on the right; the pet's reply full-width and unboxed on Warm Paper.",
+      "html": "<div class=\"ds-convo\"><div class=\"ds-user-row\"><div class=\"ds-bubble\">Help me plan the day</div></div><div class=\"ds-reply\"><div class=\"ds-reply-h\">Three steps for today</div><p>Start with the budget, then the design review.</p><div class=\"ds-li\"><span>&#8226;</span><span>Close the budget</span></div><div class=\"ds-li\"><span>&#8226;</span><span>Review the design</span></div></div></div>",
+      "css": ".ds-convo { width: 388px; padding: 14px 16px; display: flex; flex-direction: column; gap: 18px; background: #faf9f5; color: #1f1e1d; font: 400 14px/21px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; } .ds-user-row { display: flex; justify-content: flex-end; } .ds-bubble { max-width: 85%; padding: 8px 13px; background: #f0eee6; border-radius: 14px; } .ds-reply { display: flex; flex-direction: column; gap: 10px; } .ds-reply p { margin: 0; } .ds-reply-h { padding-top: 6px; font: 600 17px/23px 'Segoe UI Variable Display', 'Segoe UI', sans-serif; } .ds-li { display: flex; gap: 8px; } .ds-li > span:first-child { width: 16px; flex: none; color: #6b675e; }"
+    },
+    {
+      "name": "Flow Diagram",
+      "kind": "custom",
+      "refersTo": "flow-step",
+      "description": "A reply line of steps joined by arrows renders as white steps linked by muted arrow icons; wraps when narrow.",
+      "html": "<div class=\"ds-flow\"><span class=\"ds-flow-step\">Budget</span><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"#6b675e\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 8h9.5M8.75 3.75L13 8l-4.25 4.25\"/></svg><span class=\"ds-flow-step\">Design</span><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"#6b675e\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 8h9.5M8.75 3.75L13 8l-4.25 4.25\"/></svg><span class=\"ds-flow-step\">Friday delivery</span></div>",
+      "css": ".ds-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .ds-flow-step { padding: 5px 10px; background: #fff; color: #1f1e1d; border: 1px solid #d6d2c6; border-radius: 8px; font: 400 13px/18px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; }"
+    },
+    {
+      "name": "Reply Table",
+      "kind": "custom",
+      "refersTo": "table-header",
+      "description": "Bordered, rounded table with a Parchment Code header row and hairline row rules.",
+      "html": "<table class=\"ds-table\"><thead><tr><th>Task</th><th>Who</th><th>When</th></tr></thead><tbody><tr><td>Close the budget</td><td>Ana</td><td>Today, 11:00</td></tr><tr><td>Review the design</td><td>Leo</td><td>Today, 15:00</td></tr></tbody></table>",
+      "css": ".ds-table { width: 360px; border-collapse: separate; border-spacing: 0; border: 1px solid #d6d2c6; border-radius: 8px; overflow: hidden; color: #1f1e1d; font: 400 13px/19px 'Segoe UI Variable Text', 'Segoe UI', sans-serif; } .ds-table th { text-align: left; font-weight: 600; background: #efece3; padding: 6px 10px; } .ds-table td { padding: 6px 10px; border-top: 1px solid #e6e3da; }"
+    },
+    {
+      "name": "Code Block",
+      "kind": "custom",
+      "refersTo": "code-block",
+      "description": "Fenced code in a reply.",
+      "html": "<pre class=\"ds-code\">cargo run --release</pre>",
+      "css": ".ds-code { margin: 0; padding: 10px 12px; background: #efece3; color: #1f1e1d; border-radius: 8px; font: 400 13px/19px 'Cascadia Mono', Consolas, monospace; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Window Around the Pet",
+    "overview": "Botcito's chat is the AI-assistant category standard, chosen on purpose, and executed at the craft of the Claude desktop app and Raycast AI. The pet is the assistant, so the panel materialises around the pet where it already stands instead of launching as a separate chat client. The pet keeps its exact pixels; the panel alone fades in around it and the pet holds the window's bottom-right corner, leaning out past the panel's right edge.\n\nThe surface is quiet, warm and paper-like: a warm off-white ground, warm-grey neutrals with a slight yellow cast, near-black ink, and one terracotta action colour held back for Send, the caret, text selection and the keyboard focus ring. The user's words sit in a soft bubble on the right; the pet's reply is a full-width, unboxed document that can carry headings, lists, flow diagrams, tables, code and option buttons. Density is comfortable, not compact: 14px body on a 21px line, 16px panel padding, 18px between messages.\n\nDepth is minimal and functional: one soft ambient shadow lifts the panel off the desktop, a whisper of shadow sits under the composer, and everything else separates by hairlines and tonal steps. The system ships light only.",
+    "keyCharacteristics": [
+      "Category-standard chat layout: user bubble right, full-width document reply, composer at the bottom.",
+      "The pet is the protagonist and keeps its exact pixels through every open, close and move.",
+      "Warm paper neutrals with a single terracotta action colour.",
+      "Native Windows type (Segoe UI Variable, optical Text/Display cuts) and Cascadia Mono for code.",
+      "Hairlines and tonal steps over shadows; 1.6-stroke line icons.",
+      "Motion is one authored moment: the panel materialises from sparks on open and dissolves into them on close. The pet never takes part in it."
+    ],
+    "rules": [
+      {
+        "name": "The One Action Colour Rule",
+        "body": "Terracotta marks only Send, the caret, the selection and the keyboard focus ring. It is never a hover fill, a text colour, a border at rest, or a decorative tint.",
+        "section": "colors"
+      },
+      {
+        "name": "The Neutral Focus Rule",
+        "body": "Pointer focus on the composer shifts its border from Sand Edge to Dune Edge, never to terracotta. The terracotta ring appears only on keyboard focus-visible.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Weights Rule",
+        "body": "The chat uses 400 and 600 only. Emphasis is 600 or muted italic, never a third weight or a colour.",
+        "section": "typography"
+      },
+      {
+        "name": "The Corner Anchor Rule",
+        "body": "The pet is anchored to the window's bottom-right corner, and its cell protrudes past the panel's right edge by 36% of the cell width. The panel's soft shadow occupies 14px on the left, top and bottom; the pet's cell bottom aligns with the window's bottom, so it sits within that shadow band below the panel. Moving or resizing the window carries the pet with it; it never leaves the corner.",
+        "section": "layout"
+      },
+      {
+        "name": "The Click-Through Rule",
+        "body": "The window is clipped to the panel with its shadow plus the pet's cell. The transparent strip above the protruding pet lets clicks through to the desktop.",
+        "section": "layout"
+      },
+      {
+        "name": "The Panel Alone Materialises Rule",
+        "body": "On open, the panel beams in over 820ms. About 110 twinkling sparks (white, warm gold #ffe7b0, cool blue #d2e7ff; 1.5–4px dots with a soft glow) and seven faint vertical light streaks swell and fade across the panel on a sin(πt) envelope. The panel's opacity solidifies with a smoothstep between 30% and 85% of the transition. On close, the same shimmer runs over 680ms while the panel dissolves between 5% and 55%. When Windows animation effects are off, the effect is skipped and the panel uses plain fades instead: 120ms cubic ease-out in, 110ms out. The pet is never faded, scaled or moved, and the sparks never cover it. No OS open, minimise or slide animation plays.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Pet Keeps Its Pixels Rule",
+        "body": "The chat window is created hidden at the rectangle whose bottom-right corner holds the pet at exactly the pixels its own window uses, and draws the same sprite, frame, animation clock and float bob. It is shown 40ms after creation, and the pet's own window is hidden only 90ms after that, once the chat window has painted the pet. Closing reverses the handoff: the pet returns to its own window at the exact pixels it occupied in the chat window, wherever that window now is.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep the pet at its exact pixels through open, close, move and resize; anchor it to the window's bottom-right corner with 36% of its cell width past the panel's right edge.",
+      "Do beam the panel alone (sparks plus opacity, 820ms in, 680ms out). Fall back to plain 120/110ms fades when Windows animation effects are off.",
+      "Do put the user's message in a Linen bubble and the pet's reply full-width on the ground.",
+      "Do keep terracotta to Send, the caret, the selection tint and the keyboard focus ring.",
+      "Do separate with 1px Hairline and Sand Edge borders and tonal steps before reaching for a shadow.",
+      "Do draw icons as 1.6-stroke line icons on a 16-unit grid, tinted by text colour.",
+      "Do write every string in English and Spanish, and size every control to fit both."
+    ],
+    "donts": [
+      "Don't move, fade, scale or re-render the pet at different pixels when the chat opens or closes.",
+      "Don't play an OS open, minimise or slide-in animation for the chat window.",
+      "Don't use terracotta for hover fills, resting borders, text or decoration.",
+      "Don't box the pet's reply in a bubble or card.",
+      "Don't add shadows beyond the panel float and the composer lift.",
+      "Don't assume a specific pet: layout reads the pet's cell and body box, so any codex-pet fits.",
+      "Don't carry the Options/About windows' orange (#f07a1a) or their cool grey neutrals into the chat; that older surface is outside this system."
+    ]
+  }
+}
