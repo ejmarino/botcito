@@ -32,7 +32,7 @@ const SPARK_SPEED: f32 = 1300.0;
 /// Speed (logical px/s) above which the pet leaves a smoke trail.
 const SMOKE_SPEED: f32 = 260.0;
 /// Solid-pixel area of Otto's idle frame: Otto at 100% has mass 1.
-const REFERENCE_AREA: f32 = 10422.0;
+const REFERENCE_AREA: f32 = 14658.0;
 /// Pulls shorter than this (logical px) cancel the shot.
 const MIN_PULL: f32 = 12.0;
 /// Safety net: never keep the overlay longer than this.
@@ -107,6 +107,8 @@ pub struct SlingshotView {
     vel: (f32, f32),
     mass: f32,
     phase: Phase,
+    /// When aiming started (the waving loop is timed from here).
+    aim_started: Instant,
     launched_at: Instant,
     /// Window top-left (overlay px) at the moment of release.
     release_pos: (f32, f32),
@@ -176,6 +178,7 @@ impl SlingshotView {
             vel: (0., 0.),
             mass,
             phase: Phase::Aim,
+            aim_started: now,
             launched_at: now,
             release_pos: start,
             keys_released_at: None,
@@ -507,11 +510,11 @@ impl SlingshotView {
         crate::overlay::finish(outcome, window, cx);
     }
 
-    /// Pet frame for the current phase (no dedicated "scared" row exists).
+    /// Pet frame for the current phase.
     fn face(&self) -> (usize, usize) {
         match self.phase {
-            // Worried eyes while being pulled back.
-            Phase::Aim => (row::FAILED, 2),
+            // Waving while being pulled back (eyes open, unlike the "failed" row).
+            Phase::Aim => (row::WAVING, self.pet.waving_col(self.aim_started.elapsed())),
             // Flying: face the direction of travel, flailing arms and legs
             // (the running rows), faster the faster it goes.
             Phase::Flight if self.settling_since.is_none() => {

@@ -9,7 +9,7 @@
   "options.pet_folder": "Folder",
   "options.bundled": "(bundled)",
   "options.choose_folder": "Choose folder...",
-  "options.use_default": "Use Otto",
+  "options.use_bundled": "Use {pet}",
   "options.pet_error": "Could not load the pet: {error}",
   "options.size": "Size",
   "options.sleep_after": "Fall asleep after",

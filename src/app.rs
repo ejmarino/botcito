@@ -44,9 +44,9 @@ pub fn run(cx: &mut App) {
     let (pet, pet_error) = match &config.pet_dir {
         Some(dir) => match Pet::load_dir(dir) {
             Ok(p) => (p, None),
-            Err(e) => (Pet::bundled(), Some(format!("{e:#}"))),
+            Err(e) => (Pet::bundled(&config.bundled_pet), Some(format!("{e:#}"))),
         },
-        None => (Pet::bundled(), None),
+        None => (Pet::bundled(&config.bundled_pet), None),
     };
     if pet_error.is_some() {
         config.pet_dir = None;
@@ -214,26 +214,37 @@ fn apply_to_pet_window(cx: &mut App, pet: Option<Rc<Pet>>) {
     }
 }
 
-/// Loads a pet folder (or the bundled pet for `None`) and switches to it.
-pub fn set_pet_dir(cx: &mut App, dir: Option<PathBuf>) {
-    let loaded = match &dir {
-        Some(d) => Pet::load_dir(d),
-        None => Ok(Pet::bundled()),
-    };
-    match loaded {
-        Ok(pet) => {
-            let pet = Rc::new(pet);
-            {
-                let state = cx.global_mut::<AppState>();
-                state.pet = pet.clone();
-                state.pet_error = None;
-            }
-            update_config(cx, |c| c.pet_dir = dir);
-            apply_to_pet_window(cx, Some(pet));
-            refresh_tray(cx);
+/// Loads a pet folder and switches to it.
+pub fn set_pet_dir(cx: &mut App, dir: PathBuf) {
+    match Pet::load_dir(&dir) {
+        Ok(pet) => switch_pet(cx, pet, |c| c.pet_dir = Some(dir)),
+        Err(e) => {
+            cx.global_mut::<AppState>().pet_error = Some(format!("{e:#}"));
+            cx.refresh_windows();
         }
-        Err(e) => cx.global_mut::<AppState>().pet_error = Some(format!("{e:#}")),
     }
+}
+
+/// Switches to one of the pets embedded in the binary.
+pub fn set_bundled_pet(cx: &mut App, id: &str) {
+    let pet = Pet::bundled(id);
+    let id = pet.id.clone();
+    switch_pet(cx, pet, move |c| {
+        c.pet_dir = None;
+        c.bundled_pet = id;
+    });
+}
+
+fn switch_pet(cx: &mut App, pet: Pet, update: impl FnOnce(&mut Config)) {
+    let pet = Rc::new(pet);
+    {
+        let state = cx.global_mut::<AppState>();
+        state.pet = pet.clone();
+        state.pet_error = None;
+    }
+    update_config(cx, update);
+    apply_to_pet_window(cx, Some(pet));
+    refresh_tray(cx);
     cx.refresh_windows();
 }
 
@@ -248,7 +259,7 @@ pub fn choose_pet_folder(cx: &mut App) {
         if let Ok(Ok(Some(paths))) = rx.await
             && let Some(dir) = paths.into_iter().next()
         {
-            cx.update(|cx| set_pet_dir(cx, Some(dir)));
+            cx.update(|cx| set_pet_dir(cx, dir));
         }
     })
     .detach();

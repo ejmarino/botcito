@@ -27,8 +27,27 @@ pub mod row {
     pub const REVIEW: usize = 8;
 }
 
-const BUNDLED_JSON: &str = include_str!("../assets/pets/otto/pet.json");
-const BUNDLED_SHEET: &[u8] = include_bytes!("../assets/pets/otto/spritesheet.webp");
+/// Pets embedded in the binary: `(id, pet.json, spritesheet)`. The first one is the default.
+const BUNDLED: &[(&str, &str, &[u8])] = &[
+    (
+        "otto",
+        include_str!("../assets/pets/otto/pet.json"),
+        include_bytes!("../assets/pets/otto/spritesheet.webp"),
+    ),
+    (
+        "gesia",
+        include_str!("../assets/pets/gesia/pet.json"),
+        include_bytes!("../assets/pets/gesia/spritesheet.webp"),
+    ),
+];
+
+/// Ids of the bundled pets, default first.
+pub fn bundled_ids() -> impl Iterator<Item = &'static str> {
+    BUNDLED.iter().map(|(id, _, _)| *id)
+}
+
+/// Id of the default bundled pet.
+pub const DEFAULT_BUNDLED: &str = "otto";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,8 +86,23 @@ pub struct Pet {
 }
 
 impl Pet {
-    pub fn bundled() -> Pet {
-        Self::from_parts(BUNDLED_JSON, BUNDLED_SHEET).expect("bundled pet is valid")
+    /// A bundled pet by id; unknown ids fall back to the default pet.
+    pub fn bundled(id: &str) -> Pet {
+        let (_, json, sheet) = BUNDLED
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .unwrap_or(&BUNDLED[0]);
+        Self::from_parts(json, sheet).expect("bundled pet is valid")
+    }
+
+    /// Display name of a bundled pet, read from its `pet.json`.
+    pub fn bundled_display_name(id: &str) -> String {
+        BUNDLED
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .and_then(|(_, json, _)| serde_json::from_str::<Manifest>(json).ok())
+            .and_then(|m| m.display_name)
+            .unwrap_or_else(|| id.to_string())
     }
 
     pub fn load_dir(dir: &Path) -> Result<Pet> {
@@ -143,6 +177,15 @@ impl Pet {
     #[cfg(test)]
     pub fn frame_count(&self, row: usize) -> usize {
         self.rows.get(row).map_or(0, |r| r.len())
+    }
+
+    /// Column of the waving row (row 3) to show after `elapsed` of looping it,
+    /// with the codex timings: 140 ms per frame, 280 ms on the last one.
+    pub fn waving_col(&self, elapsed: std::time::Duration) -> usize {
+        let count = self.rows.get(row::WAVING).map_or(1, |f| f.len()).max(1);
+        let cycle = 140 * (count as u128 - 1) + 280;
+        let t = elapsed.as_millis() % cycle;
+        ((t / 140) as usize).min(count - 1)
     }
 
     /// Returns the requested frame, clamping the column and falling back to idle.
@@ -283,10 +326,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_pet_matches_the_codex_layout() {
-        let pet = Pet::bundled();
-        assert_eq!(pet.id, "otto");
-        let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
-        assert_eq!(counts, vec![6, 8, 8, 4, 5, 8, 6, 6, 6]);
+    fn bundled_pets_match_the_codex_layout() {
+        for id in bundled_ids() {
+            let pet = Pet::bundled(id);
+            assert_eq!(pet.id, id);
+            let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
+            assert_eq!(counts, vec![6, 8, 8, 4, 5, 8, 6, 6, 6], "{id}");
+        }
+    }
+
+    #[test]
+    fn unknown_bundled_id_falls_back_to_default() {
+        assert_eq!(Pet::bundled("nope").id, DEFAULT_BUNDLED);
     }
 }

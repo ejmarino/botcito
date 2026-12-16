@@ -2,7 +2,7 @@
 
 A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
 (Zed's UI framework). Botcito floats above your windows and loads pets in the
-**codex-pet** format (the pets made for OpenAI Codex). It ships with **Otto**.
+**codex-pet** format (the pets made for OpenAI Codex). It ships with **Otto** and **Gesia**.
 
 ![Otto waving](docs/screenshots/waving.png) ![Otto being dragged left](docs/screenshots/dragging-left.png) ![Otto sleeping](docs/screenshots/sleeping.png)
 
@@ -35,7 +35,7 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   is in the air: press on it and it stops falling and follows the mouse like a
   normal drag.
 - **Stalked mode**: click the pet 10 times in a row (configurable) and it gets
-  annoyed: it frowns, an exclamation mark pops up, and then it runs from the
+  annoyed: it waves at you, an exclamation mark pops up, and then it runs from the
   mouse. It tries to stay 10% of the screen width away from the cursor. The
   closer the cursor gets, the harder it thrusts away, with speed growing
   exponentially towards its centre. Screen edges repel it, so it curves along
@@ -94,14 +94,14 @@ automatically the first time. gpui 0.3.0 does not compile on 1.99. All direct
 dependencies use exact versions, and `Cargo.lock` is committed, so builds are
 reproducible.
 
-The release binary is self-contained, with Otto embedded. Release builds do not
+The release binary is self-contained, with Otto and Gesia embedded. Release builds do not
 open a console window; debug builds (`cargo run`) do, which is handy for logs.
 
 Only one Botcito runs at a time; launching it again does nothing. Optional flags:
 `--options` and `--about` open those windows at startup.
 
 Run the tests with `cargo test`. They check the locale files and the codex-pet
-layout of the bundled pet.
+layout of the bundled pets.
 
 ## Installer
 
@@ -136,8 +136,8 @@ upgrades and uninstall rely on it.
 Right-click the tray icon (Otto's face) to open the menu:
 
 - **Options**
-  - **Pet**: *Choose folder...* loads any codex-pet folder; *Use Otto* goes back
-    to the bundled pet.
+  - **Pet**: *Choose folder...* loads any codex-pet folder; *Use Otto* and *Use Gesia* switch
+    to one of the bundled pets.
   - **Size**: 30% to 200% of the native 192x208 frame.
   - **Fall asleep after**: 1 to 120 minutes.
   - **Blink every (average)**: 1 to 60 seconds. Each interval is random, between
@@ -235,7 +235,7 @@ src/windows_ui.rs   Options and About windows
 src/platform.rs     Win32 helpers (no-op fallbacks on other OSes)
 src/config.rs       settings file
 src/i18n.rs         string tables from locales/*.json
-assets/pets/otto/   bundled pet
+assets/pets/         bundled pets (otto, gesia)
 docs/               codex-pet format notes and screenshots
 ```
 

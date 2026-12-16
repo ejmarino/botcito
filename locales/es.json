@@ -9,7 +9,7 @@
   "options.pet_folder": "Carpeta",
   "options.bundled": "(incluida)",
   "options.choose_folder": "Elegir carpeta...",
-  "options.use_default": "Usar Otto",
+  "options.use_bundled": "Usar a {pet}",
   "options.pet_error": "No se pudo cargar la mascota: {error}",
   "options.size": "Tamaño",
   "options.sleep_after": "Dormir después de",

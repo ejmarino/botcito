@@ -77,7 +77,7 @@ Counting the non-empty cells of each row (any pixel with alpha > 0) gives:
 | Non-empty cells | 6 | 8 | 8 | 4 | 5 | 8 | 6 | 6 | 6 |
 
 which matches the table above exactly (this is also checked by a unit test,
-`pet::tests::bundled_pet_matches_the_codex_layout`). Visually:
+`pet::tests::bundled_pets_match_the_codex_layout`). Visually:
 
 - Row 0 (idle): eyes open → half closed → closed → half → open → glance. A blink.
 - Rows 1/2: Otto leans and runs to the right / left.
@@ -97,10 +97,10 @@ of each row at load time and clamps to what the pet provides.
 | Falling asleep                  | Row 5 frames 0-4, slowed down                                  |
 | Sleeping                        | Row 5 frames 4-5 (eyes closed) looped slowly, plus floating "z"s |
 | Clicked while asleep (wake up)  | Row 4 (jumping) once, then back to resting                     |
-| Slingshot: being pulled back    | Row 5 frame 2 (worried eyes); there is no "scared" row          |
+| Slingshot: being pulled back    | Row 3 (waving) looped                                           |
 | Slingshot: flying               | Row 1 / row 2 by horizontal direction, cycling faster with speed (capped by the max fps setting) |
 | Slingshot: landed               | Row 5 frame 5 (knocked out), then row 4 to get up              |
-| Stalked: annoyed / slow         | Row 5 frame 2 (frowning eyes) plus a red "!"                  |
+| Stalked: annoyed / slow         | Row 3 (waving) looped, plus a red "!" while annoyed            |
 | Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
 | Walking back home               | Row 1 / row 2 looped at 120 ms per frame                       |
 

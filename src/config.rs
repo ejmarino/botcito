@@ -57,8 +57,10 @@ pub enum IdleMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
-    /// Folder containing a codex-pet (`pet.json` + spritesheet). `None` = bundled Otto.
+    /// Folder containing a codex-pet (`pet.json` + spritesheet). `None` = use `bundled_pet`.
     pub pet_dir: Option<PathBuf>,
+    /// Id of the bundled pet used when `pet_dir` is `None` (e.g. `"otto"`, `"gesia"`).
+    pub bundled_pet: String,
     /// Pet size relative to the native 192x208 cell.
     pub scale: f32,
     /// Seconds without interaction before the pet falls asleep.
@@ -92,6 +94,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             pet_dir: None,
+            bundled_pet: crate::pet::DEFAULT_BUNDLED.to_string(),
             scale: 0.7,
             sleep_after_secs: 120,
             blink_every_secs: 5,
