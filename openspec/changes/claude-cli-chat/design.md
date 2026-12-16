@@ -122,6 +122,20 @@ A new `Anim::Waiting` uses row 6. The chat's mapping: `Thinking`/`ToolStarted` p
 ### 11. Model and permission mode pickers
 The model list comes from the `initialize` control response when the CLI provides one. Otherwise it is a static list (`default`, `opus`, `sonnet`, `haiku` aliases), shown with the model name reported in `system/init`. Changes between turns go out as `set_model` / `set_permission_mode` control requests. If the CLI rejects one, the change applies at the next process start instead. Permission modes shown: `default` (ask before edits), `acceptEdits`, `plan`, `bypassPermissions` (with a confirmation).
 
+### 12. Esc, selection and copy (added after the slice-1 test)
+- Esc is no longer bound to closing the window. The chat's Esc action calls `stop()` when a turn runs and does nothing otherwise; the slash list, when open, takes Esc first to close itself.
+- Message text is drawn with a small selectable-text element of our own on top of gpui's text layout (gpui 0.3 has no ready-made selectable text): mouse down/drag/up track a byte range per text run, the selection is painted behind the glyphs, and Ctrl+C copies it. Only one selection exists in the window at a time. Each finished message keeps the existing copy button; code blocks get a small copy button in their corner.
+
+### 13. Slash commands (added after the slice-1 test)
+Spike on CLI 2.1.337, `-p` stream-json:
+- Local commands (`/context`, `/cost`, `/model`, `/compact`...) answer with an `assistant` message whose `model` is `"<synthetic>"` and with no `stream_event` deltas, then a normal `result`. Slice 1 dropped that text because it only took text from deltas; the session now takes assistant text whenever no deltas were seen for that message id, which covers synthetic messages.
+- Interactive-only commands answer the same way with the text "/<name> isn't available in this environment." The chat recognises that sentence and adds a localized note. Unknown commands go to the model as plain text, which answers in its own words.
+- The command list comes from the `initialize` control request: its response has `commands: [{name, description, argumentHint}]` (183 on the dev machine, built-ins, user commands and skills included) and `models: [{value, displayName, description}]`, which also feeds the model picker (Decision 11). The response also carries `account` (with the email): Botcito never reads, stores or logs that field. A later `system/commands_changed` event replaces the list.
+- To have the list before the first message, `claude` now starts when the chat opens (after the setup checks), not on the first message, and sends `initialize` at once. Startup costs no tokens; the process ends when the chat closes as before.
+
+### 14. Debug override for testing setup cards
+Debug builds read `BOTCITO_CLAUDE_PATH` (path to the program to use instead of the real `claude`, e.g. a path that does not exist for the "not installed" card) and `BOTCITO_FAKE_CLAUDE_VERSION` (pretend `claude --version` printed this, e.g. `2.1.100` for the "too old" card). Release builds ignore both. This tests the cards without renaming the real `claude.exe`, which every other Claude Code session on the machine uses. Documented in the README developer section.
+
 ## Risks / Trade-offs
 
 - [Anthropic may block or restrict third-party driving of plan logins; see proposal.md] → API key mode is always offered; plan mode is described honestly with a terms link; owner asks Anthropic before release.

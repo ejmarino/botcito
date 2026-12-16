@@ -83,6 +83,50 @@ While a turn is running, the system SHALL show a stop button in place of send. P
 - **WHEN** the user presses stop while Claude is running a command
 - **THEN** the turn ends as stopped, open cards close, and the user can send a new message in the same session
 
+### Requirement: Escape interrupts, never closes
+While a turn is running, pressing Esc in the chat window SHALL do the same as the stop button. When no turn is running, Esc SHALL do nothing; in particular it MUST NOT close the chat window. Closing stays on the close button (and the taskbar's Close).
+
+#### Scenario: Esc during a reply
+- **WHEN** Claude is replying and the user presses Esc
+- **THEN** the turn ends as stopped, exactly as with the stop button, and the chat stays open
+
+#### Scenario: Esc when idle
+- **WHEN** no reply is running and the user presses Esc
+- **THEN** nothing happens and the chat window stays open
+
+### Requirement: Selectable and copyable text
+The text of every message (user and pet) SHALL be selectable with the mouse, and Ctrl+C SHALL copy the selection. Every finished message SHALL have a copy button that copies its whole text, and every code block SHALL have its own copy button that copies the code only.
+
+#### Scenario: Copy part of a reply
+- **WHEN** the user drags over part of a reply and presses Ctrl+C
+- **THEN** exactly the selected text is on the clipboard
+
+#### Scenario: Copy a code block
+- **WHEN** the user presses the copy button of a code block
+- **THEN** the clipboard holds the code without the fences or the language name
+
+### Requirement: Slash commands
+Messages that start with "/" SHALL be sent to Claude Code as commands. When a command prints output (for example `/context`, `/cost`, `/model`, `/compact`), the chat SHALL show that output as the reply, rendered as Markdown. When Claude Code reports that a command is not available outside its terminal UI, the chat SHALL show Claude's message plus a localized note that the command only works in Claude Code's terminal.
+
+#### Scenario: Command with output
+- **WHEN** the user sends `/context`
+- **THEN** the reply shows Claude Code's context usage table
+
+#### Scenario: Interactive-only command
+- **WHEN** the user sends `/help` and Claude Code answers that it is not available in this environment
+- **THEN** the reply shows that answer and a note that the command only works in Claude Code's terminal
+
+### Requirement: Slash command suggestions
+When the message being typed starts with "/" and has no space yet, the chat SHALL show a list of the commands Claude Code reports for the session (built-in commands, the user's and the project's custom commands, and skills), filtered by the typed text, each with its description when available. The list SHALL be navigable with the arrow keys; Enter or Tab or a click SHALL put the chosen command in the input; Esc SHALL close the list without interrupting anything.
+
+#### Scenario: Filter commands
+- **WHEN** the user types `/con`
+- **THEN** the list shows the commands whose names contain "con" (such as `context` and `config`, but not `compact`), each with its description
+
+#### Scenario: Pick a command
+- **WHEN** the list is open and the user presses Enter on `context`
+- **THEN** the input becomes `/context ` and the list closes, and nothing is sent yet
+
 ### Requirement: Model and permission mode pickers
 The system SHALL offer a model picker and a permission mode picker in the chat window. The permission modes are: ask before edits (default), accept edits automatically, plan first, and allow everything. The pickers apply to the next turn and are remembered as defaults for new sessions. Choosing "allow everything" MUST require a confirmation that explains the risk.
 

@@ -17,7 +17,9 @@ The chat window around the pet only has a stub backend that returns canned repli
   - permission cards: allow once, allow for this session, deny with optional feedback;
   - question cards for Claude's `AskUserQuestion` (single choice, multiple choice, free text);
   - plan approval cards for Claude's `ExitPlanMode`;
-  - a stop button;
+  - a stop button, and the Esc key, which interrupts a running reply and never closes the chat;
+  - selectable and copyable message text, with a copy button per message and per code block;
+  - slash commands: the output of commands that print something is shown, interactive-only commands get a clear notice, and typing "/" opens a filterable list of the available commands with descriptions;
   - pickers for model and permission mode.
 - Sessions: a history list to resume past conversations, and a temporary session option that lasts only while the chat window is open and never shows in the list.
 - A "Continue in terminal" button that opens `claude --resume <id>` in Windows Terminal, as the fail-safe for anything the chat cannot show.
