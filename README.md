@@ -35,7 +35,7 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   is in the air: press on it and it stops falling and follows the mouse like a
   normal drag.
 - **Stalked mode**: click the pet 10 times in a row (configurable) and it gets
-  annoyed: it frowns, an exclamation mark pops up, and then it runs from the
+  annoyed: it waves at you, an exclamation mark pops up, and then it runs from the
   mouse. It tries to stay 10% of the screen width away from the cursor. The
   closer the cursor gets, the harder it thrusts away, with speed growing
   exponentially towards its centre. Screen edges repel it, so it curves along
