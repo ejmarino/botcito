@@ -20,9 +20,16 @@ pub struct Output {
 
 #[derive(Debug)]
 enum Pending {
-    Permission { req: ToolRequest },
-    Question { req: ToolRequest, questions: Vec<Question> },
-    Plan { req: ToolRequest },
+    Permission {
+        req: ToolRequest,
+    },
+    Question {
+        req: ToolRequest,
+        questions: Vec<Question>,
+    },
+    Plan {
+        req: ToolRequest,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -79,6 +86,7 @@ impl SessionState {
         format!("botcito-{what}-{}", self.next_request)
     }
 
+    #[cfg(test)]
     pub fn has_open_cards(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -96,7 +104,9 @@ impl SessionState {
                         &req.input,
                         req.suggestions.iter().map(session_scoped).collect(),
                     ),
-                    CardAnswer::Deny { feedback } => protocol::deny(&denial("denied this action", feedback)),
+                    CardAnswer::Deny { feedback } => {
+                        protocol::deny(&denial("denied this action", feedback))
+                    }
                     _ => protocol::deny("User denied this action."),
                 };
                 (req, d)
@@ -135,7 +145,11 @@ impl SessionState {
                 (req, d)
             }
         };
-        Some(protocol::permission_response(id, decision, req.tool_use_id.as_deref()))
+        Some(protocol::permission_response(
+            id,
+            decision,
+            req.tool_use_id.as_deref(),
+        ))
     }
 
     /// Feeds one parsed stdout line.
@@ -215,7 +229,7 @@ impl SessionState {
                 request_id,
                 request,
             } => match request {
-                ControlRequest::CanUseTool(req) => self.open_card(request_id, req, &mut out),
+                ControlRequest::CanUseTool(req) => self.open_card(request_id, *req, &mut out),
                 ControlRequest::Other { subtype } => out.replies.push(protocol::error_response(
                     &request_id,
                     &format!("Botcito does not support the {subtype} request"),
@@ -233,7 +247,9 @@ impl SessionState {
                     out.events.push(AgentEvent::CardCancelled(id));
                 }
                 let stopped = self.interrupting
-                    || r.terminal_reason.as_deref().is_some_and(|t| t.starts_with("aborted"));
+                    || r.terminal_reason
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("aborted"));
                 for id in std::mem::take(&mut self.open_tools) {
                     out.events.push(AgentEvent::ToolFinished {
                         id,
@@ -381,7 +397,10 @@ fn parse_questions(input: &Value) -> Vec<Question> {
                                     .collect()
                             })
                             .unwrap_or_default(),
-                        multi: q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
+                        multi: q
+                            .get("multiSelect")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     })
                 })
                 .collect()
@@ -391,7 +410,11 @@ fn parse_questions(input: &Value) -> Vec<Question> {
 
 /// The content of a Write to Claude's plan folder (`...\plans\*.md`).
 fn plan_file_content(input: &Value) -> Option<String> {
-    let path = input.get("file_path")?.as_str()?.replace('/', "\\").to_ascii_lowercase();
+    let path = input
+        .get("file_path")?
+        .as_str()?
+        .replace('/', "\\")
+        .to_ascii_lowercase();
     if path.contains("\\plans\\") && path.ends_with(".md") {
         input.get("content")?.as_str().map(str::to_owned)
     } else {
@@ -476,7 +499,11 @@ mod tests {
     #[test]
     fn plain_reply_has_no_tools() {
         let (_, events, _) = replay(include_str!("fixtures/nopersist.ndjson"));
-        assert!(!events.iter().any(|e| matches!(e, AgentEvent::ToolStarted { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ToolStarted { .. }))
+        );
         assert!(text(&events).to_lowercase().contains("ok"));
     }
 
@@ -497,7 +524,10 @@ mod tests {
     #[test]
     fn bash_permission_answers_match_the_recording() {
         for (fixture, answer) in [
-            (include_str!("fixtures/bash-session.ndjson"), CardAnswer::AllowForSession),
+            (
+                include_str!("fixtures/bash-session.ndjson"),
+                CardAnswer::AllowForSession,
+            ),
             (
                 include_str!("fixtures/bash-deny.ndjson"),
                 CardAnswer::Deny {
@@ -516,12 +546,16 @@ mod tests {
                 if let Some(c) = &card
                     && s.has_open_cards()
                 {
-                    assert_eq!(c.summary, if fixture.contains("spike2") {
-                        "echo spike2 > out2.txt"
-                    } else {
-                        "echo spike > out.txt"
-                    });
-                    let ours: Value = serde_json::from_str(&s.answer(&c.id, answer.clone()).unwrap()).unwrap();
+                    assert_eq!(
+                        c.summary,
+                        if fixture.contains("spike2") {
+                            "echo spike2 > out2.txt"
+                        } else {
+                            "echo spike > out.txt"
+                        }
+                    );
+                    let ours: Value =
+                        serde_json::from_str(&s.answer(&c.id, answer.clone()).unwrap()).unwrap();
                     let ours = &ours["response"]["response"];
                     let rec = recorded_answer(fixture, 0);
                     assert_eq!(ours["behavior"], rec["behavior"]);
@@ -530,7 +564,12 @@ mod tests {
                         assert_eq!(ours["updatedPermissions"], rec["updatedPermissions"]);
                         assert_eq!(ours["updatedInput"], rec["updatedInput"]);
                     } else {
-                        assert!(ours["message"].as_str().unwrap().contains("do not touch files."));
+                        assert!(
+                            ours["message"]
+                                .as_str()
+                                .unwrap()
+                                .contains("do not touch files.")
+                        );
                     }
                     break;
                 }
@@ -542,7 +581,10 @@ mod tests {
     #[test]
     fn question_answers_match_the_recording() {
         for (fixture, picks) in [
-            (include_str!("fixtures/ask-single.ndjson"), vec![vec!["Red".to_string()]]),
+            (
+                include_str!("fixtures/ask-single.ndjson"),
+                vec![vec!["Red".to_string()]],
+            ),
             (
                 include_str!("fixtures/ask-multi.ndjson"),
                 vec![vec!["Apple".to_string(), "Banana".to_string()]],
@@ -555,8 +597,10 @@ mod tests {
                     assert_eq!(q.questions.len(), 1);
                     assert_eq!(q.questions[0].options.len(), 3);
                     assert_eq!(q.questions[0].multi, picks[0].len() > 1);
-                    let ours: Value =
-                        serde_json::from_str(&s.answer(&q.id, CardAnswer::Answers(picks.clone())).unwrap()).unwrap();
+                    let ours: Value = serde_json::from_str(
+                        &s.answer(&q.id, CardAnswer::Answers(picks.clone())).unwrap(),
+                    )
+                    .unwrap();
                     assert_eq!(ours["response"]["response"], recorded_answer(fixture, 0));
                     break;
                 }
@@ -586,7 +630,9 @@ mod tests {
     #[test]
     fn api_error_fails_the_turn() {
         let (_, events, _) = replay(include_str!("fixtures/error.ndjson"));
-        assert!(matches!(last(&events), AgentEvent::TurnFailed(m) if m.contains("not-a-real-model-xyz")));
+        assert!(
+            matches!(last(&events), AgentEvent::TurnFailed(m) if m.contains("not-a-real-model-xyz"))
+        );
     }
 
     #[test]

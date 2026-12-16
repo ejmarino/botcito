@@ -72,27 +72,26 @@ The "allow everything" permission mode maps to `bypassPermissions`. Even in that
 
 ```rust
 pub trait ChatBackend {
-    fn open(&self, cfg: SessionConfig, cx: &mut App) -> Result<SessionHandle, SetupProblem>;
+    /// Returns at once; setup checks and the process run in the background.
+    fn open(&self, cfg: SessionConfig, cx: &mut App) -> (Session, UnboundedReceiver<AgentEvent>);
 }
-pub struct SessionHandle { /* send side + event receiver */ }
-impl SessionHandle {
-    fn send(&self, text: String);
-    fn answer(&self, card: CardId, answer: CardAnswer);
-    fn interrupt(&self);
-    fn set_model(&self, m: String);
-    fn set_permission_mode(&self, m: PermissionMode);
-    fn events(&mut self) -> &mut UnboundedReceiver<AgentEvent>;
-}
+pub struct Session { /* command sender; dropping it ends the session and its process */ }
+impl Session { fn command(&self, c: Command) -> bool; }
+enum Command { Send(String), Answer(CardId, CardAnswer), Interrupt, SetModel(String), SetPermissionMode(String) }
 enum AgentEvent {
+    Setup(SetupProblem),                       // the session ended before starting
     Ready { session_id, model, permission_mode },
     Thinking, TextDelta(String),
     ToolStarted { id, name, summary }, ToolFinished { id, ok, output },
     Permission(PermissionCard), Question(QuestionCard), Plan(PlanCard),
     CardCancelled(CardId),
-    TurnDone { usage }, TurnFailed(String), TurnStopped,
+    Options(Vec<String>),                      // stub only
+    TurnDone, TurnFailed(String), TurnStopped,
     Exited { error: Option<String> },
 }
 ```
+
+As built in slice 1 (tasks section 4), this differs from the first sketch: `open` never fails synchronously; setup problems arrive as `AgentEvent::Setup`, so the slow checks never block the UI thread. The chat opens a session when the window opens (so setup cards show before the first message), but `claude` itself starts only on the first message, with `--session-id <new uuid>`; later restarts use `--resume <id>`. Usage is not reported in `TurnDone` yet.
 
 Only the new user text is sent each turn, because the CLI keeps the history. `Message` in the UI gains a list of "blocks" (text, tool card, permission/question/plan card), and the current `options` buttons become one kind of block. `SetupProblem` drives the setup cards (`NotInstalled`, `TooOld { found, min }`, `NotSignedIn`, `NoApiKey`, `FolderMissing`).
 
@@ -143,3 +142,9 @@ No user data to migrate. Old `config.json` files load with the new `claude` sect
 - Settled by the spike (task 1.1): the host permission flag is `--permission-prompt-tool stdio`, the control message shapes are as recorded in the fixtures, and an environment API key beats the plan sign-in.
 - Product defaults listed in proposal.md (minimum version, setup wording, animation mapping, which session opens by default, Anthropic approval) are proposed defaults pending owner confirmation; changing them only adjusts constants and text.
 - **Future, not for this change: pinned private Claude Code CLI.** Should Botcito install and use its own copy of the native claude binary at a fixed, tested version (in its own folder), so a broken new CLI release does not break the app? To research later: whether the native installer supports a custom install path, whether Claude Code license terms allow bundling it in our installer or only downloading it on first run, and whether it still counts as the unmodified binary signed in by the user under the Anthropic terms carve-out (it would share the login in ~/.claude). Not planned now.
+
+## Notes from slice 1 (tasks sections 1 to 4)
+
+- The CLI loads the user's own settings and hooks (`settingSources` default). On the dev machine, user-level SessionStart hooks changed the reply style; that is the user's Claude Code configuration and Botcito does not override it.
+- The plan text for `ExitPlanMode` comes from the plan file Write (see Decision 3), not from `input.plan`.
+- Slice 1 answers every permission, question and plan request itself with a denial that tells Claude only read-only tools are available; Claude then explains this to the user. Section 5 replaces this with cards.

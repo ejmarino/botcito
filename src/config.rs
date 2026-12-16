@@ -102,6 +102,33 @@ pub struct Config {
     /// Size of the chat panel (logical pixels), remembered after a resize.
     pub chat_size: Option<[f32; 2]>,
     pub theme: ThemePref,
+    pub claude: ClaudeSettings,
+}
+
+/// How the chat pays for Claude.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeMode {
+    /// The user's own Claude Code sign-in (their Claude plan).
+    #[default]
+    Plan,
+    /// An Anthropic Console key kept in Windows Credential Manager.
+    ApiKey,
+}
+
+/// Settings of the Claude chat. Never holds a key or any credential.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct ClaudeSettings {
+    pub mode: ClaudeMode,
+    /// Path to `claude.exe` chosen by the user; `None` = find it on PATH.
+    pub path: Option<PathBuf>,
+    /// Model alias or id for new sessions; `None` = Claude Code's default.
+    pub default_model: Option<String>,
+    /// Permission mode for new sessions; `None` = ask before edits.
+    pub default_permission_mode: Option<String>,
+    /// Working folder of the latest session.
+    pub last_folder: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -130,6 +157,7 @@ impl Default for Config {
             position: None,
             chat_size: None,
             theme: ThemePref::System,
+            claude: ClaudeSettings::default(),
         }
     }
 }
@@ -178,5 +206,30 @@ impl Config {
         if let Err(e) = result {
             eprintln!("botcito: failed to save config: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_config_without_claude_section_loads_with_defaults() {
+        let old = r#"{"bundled_pet":"otto","scale":0.7,"language":"auto","theme":"dark"}"#;
+        let cfg: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.claude, ClaudeSettings::default());
+        assert_eq!(cfg.claude.mode, ClaudeMode::Plan);
+        assert_eq!(cfg.theme, ThemePref::Dark);
+    }
+
+    #[test]
+    fn claude_section_round_trips() {
+        let mut cfg = Config::default();
+        cfg.claude.mode = ClaudeMode::ApiKey;
+        cfg.claude.last_folder = Some(PathBuf::from("C:\\work"));
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains(r#""mode":"api_key""#));
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.claude, cfg.claude);
     }
 }

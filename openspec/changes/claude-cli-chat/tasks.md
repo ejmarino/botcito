@@ -10,27 +10,30 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 ## 2. Protocol and process layer (`src/claude/`)
 
 - [x] 2.1 Add `protocol.rs` serde types for outgoing and incoming lines with `Unknown` catch-alls, and verify with unit tests that every fixture line parses and that an unknown `type` parses as `Unknown`
-- [ ] 2.2 Add `process.rs`: spawn with `CREATE_NO_WINDOW`, Job Object kill-on-close, a stdout line reader to an mpsc channel, a stdin writer, a stderr ring buffer, and an env builder (`CLAUDE_CODE_ENTRYPOINT=botcito`, plan mode strips `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`). Verify: unit test of the env builder; manual check in Task Manager that killing Botcito kills `claude.exe`
+- [x] 2.2 Add `process.rs`: spawn with `CREATE_NO_WINDOW`, Job Object kill-on-close, a stdout line reader to an mpsc channel, a stdin writer, a stderr ring buffer, and an env builder (`CLAUDE_CODE_ENTRYPOINT=botcito`, plan mode strips `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`). Verify: unit test of the env builder; manual check in Task Manager that killing Botcito kills `claude.exe`
 - [x] 2.3 Add `session.rs`, the state machine from protocol lines to `AgentEvent`s (text deltas, thinking, tool started/finished, permission/question/plan requests, cancel, turn done/failed/stopped, exit). Verify with fixture replay unit tests for each fixture from 1.1
 - [x] 2.4 Add a safe default for unhandled control requests (deny or cancel) and verify with a unit test that an unknown control subtype produces a response line
 
 ## 3. Setup checks and settings
 
-- [ ] 3.1 Add the `claude` section to `Config` (mode, path, default_model, default_permission_mode, last_folder) and verify that an old config.json without it loads with defaults (unit test)
-- [ ] 3.2 Add `setup.rs`: binary resolution, `--version` parse and compare with `MIN_CLI_VERSION`, `claude auth status --json` reading only the needed fields, all with a timeout and a per-run cache. Verify with unit tests for version parsing/comparison and auth JSON parsing on sample strings
+- [x] 3.1 Add the `claude` section to `Config` (mode, path, default_model, default_permission_mode, last_folder) and verify that an old config.json without it loads with defaults (unit test)
+- [x] 3.2 Add `setup.rs`: binary resolution, `--version` parse and compare with `MIN_CLI_VERSION`, `claude auth status --json` reading only the needed fields, all with a timeout and a per-run cache. Verify with unit tests for version parsing/comparison and auth JSON parsing on sample strings
 - [ ] 3.3 Add setup cards in the chat for NotInstalled, TooOld, NotSignedIn and FolderMissing, with "Check again", the install link, and "Open terminal to sign in" (`wt.exe claude auth login`, fallback `cmd /k`). Add en/es strings. Verify manually by renaming `claude.exe` temporarily (card shows; "Check again" clears it after restoring), and verify the i18n key test passes
+  - Built and shown with screenshots (`docs/screenshots/claude-chat/setup-*.png`): NotInstalled (custom path that does not exist), TooOld (fake `claude.cmd` printing 2.1.100) and NotSignedIn (empty `CLAUDE_CONFIG_DIR`); the i18n key test passes. Not verified yet: pressing "Check again" and the sign-in/update terminal buttons, because the background GUI driver cannot click inside the gpui window. Needs one manual pass.
 
 ## 4. Slice 1: streaming chat with the real backend
 
-- [ ] 4.1 Replace the `ChatBackend` trait with the session API (`open`, `SessionHandle::send/answer/interrupt/set_model/set_permission_mode`, `AgentEvent`) and port `StubBackend` to it. Verify `cargo build` and that the stub chat still works in a debug build with `BOTCITO_CHAT_STUB=1`
-- [ ] 4.2 Implement `ClaudeBackend` on `process.rs` + `session.rs`. The first slice runs with `--permission-mode default` and `--allowedTools` limited to read-only tools (Read, Glob, Grep, WebSearch, WebFetch), and anything else is denied automatically with a message. Verify manually: ask the pet to summarize a file in the working folder, and the reply streams
-- [ ] 4.3 Change the chat `Message` model to blocks (text, tool card, options) and render tool cards (name, one-line summary, status, collapsed output truncated to 200 lines). Verify manually with a Read and a Grep tool use
+- [x] 4.1 Replace the `ChatBackend` trait with the session API (`open`, `SessionHandle::send/answer/interrupt/set_model/set_permission_mode`, `AgentEvent`) and port `StubBackend` to it. Verify `cargo build` and that the stub chat still works in a debug build with `BOTCITO_CHAT_STUB=1`
+- [x] 4.2 Implement `ClaudeBackend` on `process.rs` + `session.rs`. The first slice runs with `--permission-mode default` and `--allowedTools` limited to read-only tools (Read, Glob, Grep, WebSearch, WebFetch), and anything else is denied automatically with a message. Verify manually: ask the pet to summarize a file in the working folder, and the reply streams
+- [x] 4.3 Change the chat `Message` model to blocks (text, tool card, options) and render tool cards (name, one-line summary, status, collapsed output truncated to 200 lines). Verify manually with a Read and a Grep tool use
 - [ ] 4.4 Add the working folder control (folder picker; a change starts a new session; folder name in the top bar) and persist `last_folder`. Verify manually and by restarting Botcito
-- [ ] 4.5 Add the stop button (replaces send while a turn runs, sends `interrupt`, turn marked stopped, session reusable). Verify manually during a long reply
-- [ ] 4.6 Add the pet persona via `--append-system-prompt` from locale text, and verify the pet answers with its name in Spanish when the UI is Spanish
-- [ ] 4.7 Add `Anim::Waiting` (row 6) and the state-to-animation mapping from design.md Decision 10. Verify manually that thinking plays running and done plays review
-- [ ] 4.8 Handle process exit: turn failed with stderr summary, the next message resumes with `--resume`, and quitting Botcito ends the process. Verify by killing `claude.exe` mid-turn in Task Manager
+  - Built: folder chip in the top bar, gpui folder picker, new session on change, `last_folder` saved and used at the next start (verified by restart: the chat opened in `demo`). Not verified yet: picking a folder with the dialog (needs a real click).
+- [x] 4.5 Add the stop button (replaces send while a turn runs, sends `interrupt`, turn marked stopped, session reusable). Verify manually during a long reply
+- [x] 4.6 Add the pet persona via `--append-system-prompt` from locale text, and verify the pet answers with its name in Spanish when the UI is Spanish
+- [x] 4.7 Add `Anim::Waiting` (row 6) and the state-to-animation mapping from design.md Decision 10. Verify manually that thinking plays running and done plays review
+- [x] 4.8 Handle process exit: turn failed with stderr summary, the next message resumes with `--resume`, and quitting Botcito ends the process. Verify by killing `claude.exe` mid-turn in Task Manager
 - [ ] 4.9 Slice 1 check: full flow on a clean config (setup card, sign in in terminal, chat, tools, stop), en and es, `cargo test` and `cargo clippy` clean
+  - Done: `cargo test` (35 tests) and `cargo clippy --all-targets` clean; chat, tools, stop, crash resume, close/quit ending `claude`, and es/en checked with screenshots. Not done: the full flow from a clean config including signing in through the terminal button, which needs a person at the keyboard.
 
 ## 5. Slice 2: permission, question and plan cards; pickers
 

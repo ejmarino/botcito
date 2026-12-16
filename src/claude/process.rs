@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 pub enum Auth {
     /// The user's own Claude Code sign-in. No credential is added.
     Plan,
-    /// An Anthropic Console key, passed only to this process.
+    /// An Anthropic Console key, passed only to this process (tasks section 7).
+    #[allow(dead_code)]
     ApiKey(String),
 }
 
@@ -27,7 +28,10 @@ pub const ENTRYPOINT: &str = "botcito";
 /// The child's environment: the inherited one, minus key variables, plus the
 /// entrypoint and (in API key mode) the key. Names compare case-insensitively,
 /// as Windows does.
-pub fn child_env(inherited: impl IntoIterator<Item = (String, String)>, auth: &Auth) -> Vec<(String, String)> {
+pub fn child_env(
+    inherited: impl IntoIterator<Item = (String, String)>,
+    auth: &Auth,
+) -> Vec<(String, String)> {
     let drop = |k: &str| {
         KEY_VARS.iter().any(|v| v.eq_ignore_ascii_case(k)) || k.eq_ignore_ascii_case(ENTRYPOINT_VAR)
     };
@@ -44,7 +48,10 @@ pub fn child_env(inherited: impl IntoIterator<Item = (String, String)>, auth: &A
 pub enum ProcessEvent {
     Line(String),
     /// stdout closed and the process ended. `stderr` is the last part of it.
-    Exited { code: Option<i32>, stderr: String },
+    Exited {
+        code: Option<i32>,
+        stderr: String,
+    },
 }
 
 const STDERR_KEEP: usize = 64 * 1024;
@@ -81,7 +88,9 @@ impl ClaudeProcess {
         }
         let mut child = cmd.spawn()?;
         #[cfg(windows)]
-        let job = job::Job::kill_on_close().and_then(|j| j.assign(&child).map(|_| j)).ok();
+        let job = job::Job::kill_on_close()
+            .and_then(|j| j.assign(&child).map(|_| j))
+            .ok();
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let mut stdin = child.stdin.take().expect("piped stdin");
@@ -139,10 +148,6 @@ impl ClaudeProcess {
     /// Queues one line for stdin. Returns false once the process is gone.
     pub fn send(&self, line: String) -> bool {
         self.stdin.as_ref().is_some_and(|s| s.send(line).is_ok())
-    }
-
-    pub fn pid(&self) -> u32 {
-        self.child.lock().unwrap().id()
     }
 }
 
@@ -331,7 +336,10 @@ mod tests {
     use super::*;
 
     fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -346,7 +354,10 @@ mod tests {
             &Auth::Plan,
         );
         assert!(out.iter().any(|(k, v)| k == "PATH" && v == "C:\\bin"));
-        assert!(!out.iter().any(|(k, _)| k.eq_ignore_ascii_case("ANTHROPIC_API_KEY")));
+        assert!(
+            !out.iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("ANTHROPIC_API_KEY"))
+        );
         assert!(!out.iter().any(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN"));
         let entry: Vec<_> = out.iter().filter(|(k, _)| k == ENTRYPOINT_VAR).collect();
         assert_eq!(entry.len(), 1);

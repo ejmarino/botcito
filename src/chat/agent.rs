@@ -40,19 +40,27 @@ pub struct PlanCard {
 }
 
 /// The user's answer to a card.
+// Built by the cards UI (tasks section 5); slice 1 only refuses.
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CardAnswer {
     AllowOnce,
     AllowForSession,
-    Deny { feedback: Option<String> },
+    Deny {
+        feedback: Option<String>,
+    },
     /// One entry per question, in order: the chosen labels plus any "Other" text.
     Answers(Vec<Vec<String>>),
     ApprovePlan,
-    KeepPlanning { feedback: Option<String> },
+    KeepPlanning {
+        feedback: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {
+    /// Claude Code cannot be used yet; the session has ended.
+    Setup(crate::claude::setup::SetupProblem),
     /// The process is up; reported again at each turn.
     Ready {
         session_id: String,
@@ -84,19 +92,30 @@ pub enum AgentEvent {
     TurnFailed(String),
     TurnStopped,
     /// The process ended. `error` is set when it was not asked to stop.
-    Exited { error: Option<String> },
+    Exited {
+        error: Option<String>,
+    },
 }
 
 /// One-line summary of a tool's input, for tool and permission cards.
 pub fn tool_summary(name: &str, input: &Value, cwd: Option<&std::path::Path>) -> String {
-    let get = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let get = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     let path = |p: String| -> String {
         if let Some(cwd) = cwd {
-            let base = cwd.to_string_lossy();
-            let base = base.trim_end_matches(['\\', '/']);
-            if p.len() > base.len()
-                && p[..base.len()].eq_ignore_ascii_case(base)
-                && matches!(p.as_bytes()[base.len()], b'\\' | b'/')
+            // Compare with one separator style: the folder may use '/' and Claude '\'.
+            let base = cwd.to_string_lossy().replace('/', "\\");
+            let base = base.trim_end_matches('\\');
+            let norm = p.replace('/', "\\");
+            if norm.len() > base.len()
+                && norm.is_char_boundary(base.len())
+                && norm[..base.len()].eq_ignore_ascii_case(base)
+                && norm.as_bytes()[base.len()] == b'\\'
             {
                 return p[base.len() + 1..].to_string();
             }
@@ -107,7 +126,11 @@ pub fn tool_summary(name: &str, input: &Value, cwd: Option<&std::path::Path>) ->
     let text = match name {
         "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
             let p = get("file_path");
-            path(if p.is_empty() { get("notebook_path") } else { p })
+            path(if p.is_empty() {
+                get("notebook_path")
+            } else {
+                p
+            })
         }
         "Bash" | "PowerShell" => first_line(get("command")),
         "Glob" => get("pattern"),
@@ -145,7 +168,11 @@ mod tests {
     fn summaries() {
         let cwd = std::path::Path::new("C:\\work");
         assert_eq!(
-            tool_summary("Read", &json!({"file_path": "C:\\work\\src\\main.rs"}), Some(cwd)),
+            tool_summary(
+                "Read",
+                &json!({"file_path": "C:\\work\\src\\main.rs"}),
+                Some(cwd)
+            ),
             "src\\main.rs"
         );
         assert_eq!(

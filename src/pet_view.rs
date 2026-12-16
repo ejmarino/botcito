@@ -43,6 +43,8 @@ pub enum Anim {
     Working,
     /// A reply just arrived (codex "review" row, once).
     Review,
+    /// Waiting for the user to answer a card (codex "waiting" row, looping).
+    Waiting,
     /// Something went wrong (failed row, first frames, held).
     Failed,
 }
@@ -116,6 +118,11 @@ pub(crate) fn seq(anim: Anim) -> Seq {
         Anim::Working => Seq {
             row: row::RUNNING,
             frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 120)],
+            looping: true,
+        },
+        Anim::Waiting => Seq {
+            row: row::WAITING,
+            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 260)],
             looping: true,
         },
         Anim::Review => Seq {

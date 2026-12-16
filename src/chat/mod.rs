@@ -12,10 +12,12 @@ mod markdown;
 mod theme;
 
 use crate::app::AppState;
+use crate::claude::setup::{self, SetupProblem};
 use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::pet_view::{Anim, double_click_window, float_lift, frame_at, sprite};
 use crate::platform::{self, Handle, Rect};
-use backend::{ChatBackend, ReplyEvent, Role, StubBackend, Turn};
+use agent::AgentEvent;
+use backend::{ChatBackend, Command, Role, Session, SessionConfig};
 use futures::StreamExt;
 use gpui::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
@@ -25,6 +27,7 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, actions, div, point, prelude::*, px, size, svg,
 };
 use input::{InputEvent, TextInput};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -213,11 +216,42 @@ enum Status {
     Streaming,
     Done,
     Failed(String),
+    /// The user pressed stop.
+    Stopped,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ToolState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// Lines of tool output kept for the card.
+const TOOL_OUTPUT_LINES: usize = 200;
+
+#[derive(Debug, Clone)]
+struct ToolPiece {
+    id: String,
+    name: String,
+    summary: String,
+    state: ToolState,
+    output: String,
+    expanded: bool,
+}
+
+/// A piece of a pet message, in order.
+#[derive(Debug, Clone)]
+enum Piece {
+    Text(String),
+    Tool(ToolPiece),
+    Setup(SetupProblem),
+}
+
+#[derive(Clone)]
 struct Message {
     role: Role,
-    text: String,
+    pieces: Vec<Piece>,
     options: Vec<String>,
     status: Status,
     copied: Option<Instant>,
@@ -227,7 +261,7 @@ impl Message {
     fn user(text: String) -> Self {
         Self {
             role: Role::User,
-            text,
+            pieces: vec![Piece::Text(text)],
             options: Vec::new(),
             status: Status::Done,
             copied: None,
@@ -236,11 +270,54 @@ impl Message {
     fn pet(text: String, options: Vec<String>, status: Status) -> Self {
         Self {
             role: Role::Pet,
-            text,
+            pieces: if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![Piece::Text(text)]
+            },
             options,
             status,
             copied: None,
         }
+    }
+    fn setup(problem: SetupProblem) -> Self {
+        Self {
+            role: Role::Pet,
+            pieces: vec![Piece::Setup(problem)],
+            options: Vec::new(),
+            status: Status::Done,
+            copied: None,
+        }
+    }
+    /// All text pieces, for copying and the user bubble.
+    fn text(&self) -> String {
+        self.pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+    fn is_setup(&self) -> bool {
+        matches!(self.pieces.first(), Some(Piece::Setup(_)))
+    }
+    fn append_text(&mut self, t: &str) {
+        if let Some(Piece::Text(last)) = self.pieces.last_mut() {
+            last.push_str(t);
+        } else {
+            let t = t.trim_start_matches('\n');
+            if !t.is_empty() {
+                self.pieces.push(Piece::Text(t.to_string()));
+            }
+        }
+    }
+    fn tool_mut(&mut self, id: &str) -> Option<&mut ToolPiece> {
+        self.pieces.iter_mut().find_map(|p| match p {
+            Piece::Tool(t) if t.id == id => Some(t),
+            _ => None,
+        })
     }
 }
 
@@ -276,13 +353,42 @@ pub struct ChatView {
     scroll: ScrollHandle,
     focus: FocusHandle,
     backend: Rc<dyn ChatBackend>,
+    /// The open Claude session; `None` before the first open or after a setup problem.
+    session: Option<Session>,
+    events_task: Option<Task<()>>,
+    /// A reply is being produced (send is disabled, stop is shown).
+    turn_active: bool,
+    /// Working folder of the session.
+    cwd: PathBuf,
+    /// Model reported by Claude, shown in the top bar.
+    model: Option<String>,
+    /// The last message the user sent, for Retry.
+    last_user: Option<String>,
     /// Windows animations are on: use the sparkle transition.
     effects: bool,
     /// Seed of this window's spark layout.
     seed: u64,
-    reply_task: Option<Task<()>>,
     _ticker: Task<()>,
     _input_sub: Subscription,
+}
+
+/// The working folder for a new chat: the last one used, else the home folder.
+fn default_folder(cx: &App) -> PathBuf {
+    cx.global::<AppState>()
+        .config
+        .claude
+        .last_folder
+        .clone()
+        .filter(|p| p.is_dir())
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Last path component, for the folder chip.
+fn folder_label(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.to_string_lossy().to_string())
 }
 
 fn blink_delay() -> Duration {
@@ -386,14 +492,21 @@ impl ChatView {
             input,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
-            backend: Rc::new(StubBackend),
+            backend: backend::default_backend(),
+            session: None,
+            events_task: None,
+            turn_active: false,
+            cwd: default_folder(cx),
+            model: None,
+            last_user: None,
             effects: platform::animations_enabled(),
             seed: fastrand::u64(..),
-            reply_task: None,
             _ticker: ticker,
             _input_sub: input_sub,
         };
         view.update_region();
+        let mut view = view;
+        view.open_session(window, cx);
         view
     }
 
@@ -435,7 +548,45 @@ impl ChatView {
     }
 
     fn is_replying(&self) -> bool {
-        self.reply_task.is_some()
+        self.turn_active
+    }
+
+    /// A setup card is showing: nothing can be sent until it is fixed.
+    fn blocked(&self) -> bool {
+        self.messages.last().is_some_and(Message::is_setup)
+    }
+
+    /// Opens a session in `self.cwd`, replacing any previous one (which ends
+    /// its process). The setup checks run first; a problem arrives as an event.
+    fn open_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session = None;
+        self.events_task = None;
+        self.turn_active = false;
+        let cfg = {
+            let c = &cx.global::<AppState>().config.claude;
+            SessionConfig {
+                pet_name: self.pet.display_name.clone(),
+                cwd: self.cwd.clone(),
+                resume: None,
+                model: c.default_model.clone(),
+                permission_mode: c.default_permission_mode.clone(),
+            }
+        };
+        let (session, mut rx) = self.backend.open(cfg, cx);
+        self.session = Some(session);
+        self.events_task = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Some(ev) = rx.next().await {
+                if this.update(cx, |this, cx| this.on_event(ev, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn command(&mut self, c: Command) {
+        if let Some(s) = &self.session {
+            s.command(c);
+        }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -501,71 +652,139 @@ impl ChatView {
     }
 
     fn send(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if text.trim().is_empty() || self.is_replying() {
+        if text.trim().is_empty() || self.is_replying() || self.blocked() {
             return;
         }
         for m in &mut self.messages {
             m.options.clear();
         }
-        self.messages.push(Message::user(text));
+        self.messages.push(Message::user(text.clone()));
+        self.last_user = Some(text);
         self.start_reply(window, cx);
     }
 
     fn start_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let history: Vec<Turn> = self
-            .messages
-            .iter()
-            .filter(|m| m.status == Status::Done)
-            .map(|m| Turn {
-                role: m.role,
-                text: m.text.clone(),
-            })
-            .collect();
+        let Some(text) = self.last_user.clone() else {
+            return;
+        };
+        if self.session.is_none() {
+            self.open_session(window, cx);
+        }
         self.messages
             .push(Message::pet(String::new(), Vec::new(), Status::Streaming));
+        self.turn_active = true;
         self.set_anim(Anim::Working);
-        let mut rx = self.backend.reply(&self.pet.display_name, &history, cx);
-        self.reply_task = Some(cx.spawn_in(window, async move |this, cx| {
-            while let Some(ev) = rx.next().await {
-                let finished = matches!(ev, ReplyEvent::Done | ReplyEvent::Error(_));
-                if this.update(cx, |this, cx| this.on_reply(ev, cx)).is_err() || finished {
-                    break;
-                }
-            }
-            let _ = this.update(cx, |this, cx| {
-                // The stream ended without Done (backend dropped): treat as an error.
-                if let Some(m) = this.messages.last_mut()
-                    && m.status == Status::Streaming
-                {
-                    m.status = Status::Failed(crate::i18n::t("chat.error.dropped"));
-                    this.set_anim(Anim::Failed);
-                }
-                this.reply_task = None;
-                cx.notify();
-            });
-        }));
+        self.command(Command::Send(text));
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
 
-    fn on_reply(&mut self, ev: ReplyEvent, cx: &mut Context<Self>) {
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if self.turn_active {
+            self.command(Command::Interrupt);
+            cx.notify();
+        }
+    }
+
+    /// The reply being produced, if any.
+    fn streaming(&mut self) -> Option<&mut Message> {
+        self.messages
+            .last_mut()
+            .filter(|m| m.role == Role::Pet && m.status == Status::Streaming)
+    }
+
+    fn end_turn(&mut self, status: Status) {
+        let anim = match &status {
+            Status::Done => Anim::Review,
+            Status::Failed(_) => Anim::Failed,
+            _ => Anim::Rest,
+        };
+        if let Some(m) = self.streaming() {
+            for p in &mut m.pieces {
+                if let Piece::Tool(t) = p
+                    && t.state == ToolState::Running
+                {
+                    t.state = ToolState::Failed;
+                }
+            }
+            m.status = status;
+            self.set_anim(anim);
+        }
+        self.turn_active = false;
+    }
+
+    fn on_event(&mut self, ev: AgentEvent, cx: &mut Context<Self>) {
         let near_bottom = {
             let max = self.scroll.max_offset().y;
             max - (-self.scroll.offset().y) < px(48.)
         };
-        let Some(m) = self.messages.last_mut() else {
-            return;
-        };
         match ev {
-            ReplyEvent::Delta(t) => m.text.push_str(&t),
-            ReplyEvent::Options(o) => m.options = o,
-            ReplyEvent::Done => {
-                m.status = Status::Done;
-                self.set_anim(Anim::Review);
-            }
-            ReplyEvent::Error(e) => {
-                m.status = Status::Failed(e);
+            AgentEvent::Setup(problem) => {
+                self.session = None;
+                // A message sent before the check finished is dropped with it.
+                if self.streaming().is_some() {
+                    self.messages.pop();
+                }
+                self.turn_active = false;
+                self.messages.retain(|m| !m.is_setup());
+                self.messages.push(Message::setup(problem));
                 self.set_anim(Anim::Failed);
+            }
+            AgentEvent::Ready { model, .. } => self.model = Some(model),
+            AgentEvent::Thinking => self.set_anim(Anim::Working),
+            AgentEvent::TextDelta(t) => {
+                if let Some(m) = self.streaming() {
+                    m.append_text(&t);
+                }
+                self.set_anim(Anim::Working);
+            }
+            AgentEvent::ToolStarted { id, name, summary } => {
+                if let Some(m) = self.streaming() {
+                    m.pieces.push(Piece::Tool(ToolPiece {
+                        id,
+                        name,
+                        summary,
+                        state: ToolState::Running,
+                        output: String::new(),
+                        expanded: false,
+                    }));
+                }
+                self.set_anim(Anim::Working);
+            }
+            AgentEvent::ToolFinished { id, ok, output } => {
+                if let Some(t) = self.streaming().and_then(|m| m.tool_mut(&id)) {
+                    t.state = if ok {
+                        ToolState::Done
+                    } else {
+                        ToolState::Failed
+                    };
+                    t.output = output
+                        .lines()
+                        .take(TOOL_OUTPUT_LINES)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
+            }
+            // Cards arrive with tasks section 5; slice 1 refuses them in the backend.
+            AgentEvent::Permission(_) | AgentEvent::Question(_) | AgentEvent::Plan(_) => {
+                self.set_anim(Anim::Waiting)
+            }
+            AgentEvent::CardCancelled(_) => {}
+            AgentEvent::Options(o) => {
+                if let Some(m) = self.streaming() {
+                    m.options = o;
+                }
+            }
+            AgentEvent::TurnDone => self.end_turn(Status::Done),
+            AgentEvent::TurnStopped => self.end_turn(Status::Stopped),
+            AgentEvent::TurnFailed(e) => self.end_turn(Status::Failed(e)),
+            AgentEvent::Exited { error } => {
+                if let Some(e) = error
+                    && self.turn_active
+                {
+                    let e = crate::i18n::tf("chat.error.exited", &[("error", &e)]);
+                    self.end_turn(Status::Failed(e));
+                }
             }
         }
         if near_bottom {
@@ -574,8 +793,51 @@ impl ChatView {
         cx.notify();
     }
 
+    /// "Check again" on a setup card.
+    fn check_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        setup::clear_cache();
+        self.messages.retain(|m| !m.is_setup());
+        self.set_anim(Anim::Rest);
+        self.open_session(window, cx);
+        cx.notify();
+    }
+
+    /// Lets the user pick the working folder; a new folder starts a new session.
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.turn_active {
+            return;
+        }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(crate::i18n::t("chat.folder.choose").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.set_folder(dir, window, cx));
+        })
+        .detach();
+    }
+
+    fn set_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        crate::app::update_config(cx, |c| c.claude.last_folder = Some(dir.clone()));
+        self.cwd = dir;
+        self.model = None;
+        // A new folder is a new conversation.
+        self.messages.truncate(1);
+        self.set_anim(Anim::Rest);
+        self.open_session(window, cx);
+        cx.notify();
+    }
+
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_replying() {
+        if self.is_replying() || self.blocked() {
             return;
         }
         if matches!(self.messages.last(), Some(m) if matches!(m.status, Status::Failed(_))) {
@@ -672,7 +934,7 @@ impl ChatView {
         } else {
             let (_, finished) = frame_at(self.anim, self.anim_start, now);
             match self.anim {
-                Anim::Working => {}
+                Anim::Working | Anim::Waiting => {}
                 _ if finished => {
                     self.set_anim(Anim::Rest);
                     self.next_blink = now + blink_delay();
@@ -997,9 +1259,50 @@ impl ChatView {
             )
             .child(
                 div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.pet.display_name.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.pet.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("folder")
+                            .tab_index(98)
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .min_w_0()
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|s| s.border_color(theme::accent()))
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .when(!self.turn_active, |s| {
+                                s.cursor(CursorStyle::PointingHand)
+                                    .hover(|s| s.bg(theme::hover()))
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_folder(window, cx)
+                            }))
+                            .child(icon("icons/folder.svg", 13., theme::muted()))
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(folder_label(&self.cwd)),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -1035,19 +1338,33 @@ impl ChatView {
                         .py(px(8.))
                         .rounded(px(14.))
                         .bg(theme::bubble())
-                        .child(m.text.clone()),
+                        .child(m.text()),
                 )
                 .into_any_element(),
             Role::Pet => {
                 let mut col = div().w_full().flex().flex_col().gap(px(10.));
-                if m.text.is_empty() && m.status == Status::Streaming {
+                for (pi, piece) in m.pieces.iter().enumerate() {
+                    col = col.child(match piece {
+                        Piece::Text(t) => markdown::render(t).into_any_element(),
+                        Piece::Tool(t) => self.tool_card(ix, pi, t, cx),
+                        Piece::Setup(p) => self.setup_card(ix, p, cx),
+                    });
+                }
+                let has_text = m.pieces.iter().any(|p| matches!(p, Piece::Text(_)));
+                if m.status == Status::Streaming && !has_text {
                     col = col.child(
                         div()
                             .text_color(theme::muted())
                             .child(crate::i18n::t("chat.thinking")),
                     );
-                } else {
-                    col = col.child(markdown::render(&m.text));
+                }
+                if m.status == Status::Stopped {
+                    col = col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .child(crate::i18n::t("chat.stopped")),
+                    );
                 }
                 if let Status::Failed(e) = &m.status {
                     col = col.child(
@@ -1060,16 +1377,18 @@ impl ChatView {
                                     .text_color(theme::error())
                                     .child(crate::i18n::tf("chat.error", &[("error", e)])),
                             )
-                            .child(
-                                text_button(
-                                    SharedString::from(format!("retry-{ix}")),
-                                    crate::i18n::t("chat.retry"),
+                            .when(last && !self.blocked(), |row| {
+                                row.child(
+                                    text_button(
+                                        SharedString::from(format!("retry-{ix}")),
+                                        crate::i18n::t("chat.retry"),
+                                    )
+                                    .tab_index(5)
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, window, cx| this.retry(window, cx),
+                                    )),
                                 )
-                                .tab_index(5)
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, window, cx| this.retry(window, cx),
-                                )),
-                            ),
+                            }),
                     );
                 }
                 if last && m.status == Status::Done && !m.options.is_empty() && !self.is_replying()
@@ -1102,7 +1421,7 @@ impl ChatView {
                     }
                     col = col.child(row);
                 }
-                if m.status == Status::Done && !m.text.is_empty() && ix > 0 {
+                if m.status == Status::Done && has_text && ix > 0 {
                     let copied = m
                         .copied
                         .is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
@@ -1132,7 +1451,7 @@ impl ChatView {
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     if let Some(m) = this.messages.get_mut(ix) {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                            m.text.clone(),
+                                            m.text(),
                                         ));
                                         m.copied = Some(Instant::now());
                                         cx.notify();
@@ -1148,6 +1467,181 @@ impl ChatView {
         }
     }
 
+    /// A compact card for one tool use: status, tool, what it works on.
+    /// Clicking it shows or hides the output.
+    fn tool_card(&self, ix: usize, pi: usize, t: &ToolPiece, cx: &mut Context<Self>) -> AnyElement {
+        let (mark, color) = match t.state {
+            ToolState::Running => ("…", theme::muted()),
+            ToolState::Done => ("✓", theme::muted()),
+            ToolState::Failed => ("✕", theme::error()),
+        };
+        let can_expand = !t.output.trim().is_empty();
+        let mut card = div()
+            .id(SharedString::from(format!("tool-{ix}-{pi}")))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .text_size(px(12.5))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .child(div().w(px(12.)).flex_none().text_color(color).child(mark))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_color(theme::muted())
+                            .child(t.summary.clone()),
+                    )
+                    .when(can_expand, |row| {
+                        row.child(div().flex_none().child(icon(
+                            "icons/chevron.svg",
+                            12.,
+                            theme::muted(),
+                        )))
+                    }),
+            );
+        if can_expand {
+            card = card
+                .cursor(CursorStyle::PointingHand)
+                .hover(|s| s.bg(theme::hover()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(Piece::Tool(t)) =
+                        this.messages.get_mut(ix).and_then(|m| m.pieces.get_mut(pi))
+                    {
+                        t.expanded = !t.expanded;
+                        cx.notify();
+                    }
+                }));
+        }
+        if t.expanded && can_expand {
+            card = card.child(
+                div()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .bg(theme::ground())
+                    .font_family("Cascadia Mono")
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .child(t.output.clone()),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// Explains why Claude Code cannot be used yet and offers the next step.
+    fn setup_card(&self, ix: usize, p: &SetupProblem, cx: &mut Context<Self>) -> AnyElement {
+        use crate::i18n::{t, tf};
+        let (title, body) = match p {
+            SetupProblem::NotInstalled => (
+                t("chat.setup.not_installed.title"),
+                t("chat.setup.not_installed.body"),
+            ),
+            SetupProblem::TooOld { found, min } => (
+                t("chat.setup.too_old.title"),
+                tf("chat.setup.too_old.body", &[("found", found), ("min", min)]),
+            ),
+            SetupProblem::NotSignedIn => (
+                t("chat.setup.not_signed_in.title"),
+                t("chat.setup.not_signed_in.body"),
+            ),
+            SetupProblem::NoApiKey => (
+                t("chat.setup.no_api_key.title"),
+                t("chat.setup.no_api_key.body"),
+            ),
+            SetupProblem::FolderMissing(f) => (
+                t("chat.setup.folder_missing.title"),
+                tf(
+                    "chat.setup.folder_missing.body",
+                    &[("folder", &f.to_string_lossy())],
+                ),
+            ),
+        };
+        let mut buttons = div().flex().flex_wrap().gap(px(8.));
+        let button = |id: &str, label: String| {
+            text_button(SharedString::from(format!("setup-{id}-{ix}")), label).tab_index(5)
+        };
+        match p {
+            SetupProblem::NotInstalled => {
+                buttons = buttons.child(
+                    button("install", t("chat.setup.install"))
+                        .on_click(|_, _, cx: &mut App| cx.open_url(setup::INSTALL_URL)),
+                );
+            }
+            SetupProblem::TooOld { .. } => {
+                buttons = buttons.child(button("update", t("chat.setup.update")).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.run_in_terminal(&["update"], cx)
+                    }),
+                ));
+            }
+            SetupProblem::NotSignedIn => {
+                buttons = buttons.child(button("signin", t("chat.setup.sign_in")).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.run_in_terminal(&["auth", "login"], cx)
+                    }),
+                ));
+            }
+            SetupProblem::FolderMissing(_) => {
+                buttons = buttons.child(button("folder", t("chat.folder.choose")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.choose_folder(window, cx)),
+                ));
+            }
+            SetupProblem::NoApiKey => {}
+        }
+        buttons = buttons.child(button("again", t("chat.setup.check_again")).on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| this.check_again(window, cx)),
+        ));
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme::control_border())
+            .bg(theme::surface())
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(markdown::render(&body))
+            .child(buttons)
+            .into_any_element()
+    }
+
+    /// Opens a terminal running `claude <args>` in the home folder, so the
+    /// user can sign in or update with Claude Code's own screens.
+    fn run_in_terminal(&self, args: &[&str], cx: &App) {
+        let home = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.cwd.clone());
+        let program = setup::resolve_binary(cx.global::<AppState>().config.claude.path.as_deref())
+            .unwrap_or_else(|| PathBuf::from("claude"));
+        if let Err(e) = crate::claude::process::open_terminal(&program, args, &home) {
+            eprintln!("botcito: could not open a terminal: {e}");
+        }
+    }
+
     fn composer(
         &self,
         width: Pixels,
@@ -1155,7 +1649,8 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).is_focused(window);
-        let can_send = !self.input.read(cx).is_empty() && !self.is_replying();
+        let replying = self.is_replying();
+        let can_send = !self.input.read(cx).is_empty() && !replying && !self.blocked();
         let input = self.input.clone();
         div()
             .id("composer")
@@ -1193,31 +1688,48 @@ impl ChatView {
                     .overflow_y_scroll()
                     .child(self.input.clone()),
             )
-            .child(
-                div().flex().justify_end().child(
-                    div()
-                        .id("send")
-                        .tab_index(2)
-                        .size(px(30.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .focus_visible(|s| s.border_color(theme::ink()))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::accent())
-                        .when(!can_send, |s| s.opacity(0.35))
-                        .when(can_send, |s| {
-                            s.cursor(CursorStyle::PointingHand)
-                                .hover(|s| s.bg(theme::accent_hover()))
-                        })
-                        .on_click(move |_, window, cx| {
-                            input.update(cx, |i, cx| i.take_and_submit(window, cx))
-                        })
-                        .child(icon("icons/arrow-up.svg", 16., theme::on_accent())),
-                ),
-            )
+            .child(div().flex().justify_end().child(if replying {
+                div()
+                    .id("stop")
+                    .tab_index(2)
+                    .size(px(30.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(|s| s.border_color(theme::ink()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme::accent())
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(|s| s.bg(theme::accent_hover()))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
+                    .child(icon("icons/stop.svg", 14., theme::on_accent()))
+                    .into_any_element()
+            } else {
+                div()
+                    .id("send")
+                    .tab_index(2)
+                    .size(px(30.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(|s| s.border_color(theme::ink()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme::accent())
+                    .when(!can_send, |s| s.opacity(0.35))
+                    .when(can_send, |s| {
+                        s.cursor(CursorStyle::PointingHand)
+                            .hover(|s| s.bg(theme::accent_hover()))
+                    })
+                    .on_click(move |_, window, cx| {
+                        input.update(cx, |i, cx| i.take_and_submit(window, cx))
+                    })
+                    .child(icon("icons/arrow-up.svg", 16., theme::on_accent()))
+                    .into_any_element()
+            }))
     }
 
     fn edges(
@@ -1433,13 +1945,7 @@ impl Render for ChatView {
             let el = {
                 let m = &self.messages[ix];
                 // Borrow-friendly: render from a snapshot of the message.
-                let snap = Message {
-                    role: m.role,
-                    text: m.text.clone(),
-                    options: m.options.clone(),
-                    status: m.status.clone(),
-                    copied: m.copied,
-                };
+                let snap = m.clone();
                 self.message(ix, &snap, ix + 1 == count, cx)
             };
             log = log.child(el);

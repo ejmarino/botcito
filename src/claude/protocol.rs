@@ -39,7 +39,7 @@ pub enum StreamEvent {
 /// A request the CLI makes to its host (us).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlRequest {
-    CanUseTool(ToolRequest),
+    CanUseTool(Box<ToolRequest>),
     Other { subtype: String },
 }
 
@@ -172,7 +172,9 @@ fn stream_event(e: &Value) -> StreamEvent {
                 .and_then(Value::as_str)
             {
                 Some("text") => StreamEvent::TextStart { index },
-                Some("thinking") | Some("redacted_thinking") => StreamEvent::ThinkingStart { index },
+                Some("thinking") | Some("redacted_thinking") => {
+                    StreamEvent::ThinkingStart { index }
+                }
                 Some("tool_use") | Some("server_tool_use") => StreamEvent::ToolUseStart { index },
                 _ => StreamEvent::Other,
             }
@@ -196,7 +198,7 @@ fn control_request(r: &Value) -> ControlRequest {
     if subtype != "can_use_tool" {
         return ControlRequest::Other { subtype };
     }
-    ControlRequest::CanUseTool(ToolRequest {
+    ControlRequest::CanUseTool(Box::new(ToolRequest {
         tool_name: s(r, "tool_name").unwrap_or_default(),
         display_name: s(r, "display_name"),
         input: r.get("input").cloned().unwrap_or(Value::Null),
@@ -213,7 +215,7 @@ fn control_request(r: &Value) -> ControlRequest {
             .get("requires_user_interaction")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-    })
+    }))
 }
 
 /// Parses one stdout line. Lines that are not JSON objects give `None`.
@@ -304,7 +306,11 @@ pub fn control_request_line(request_id: &str, subtype: &str, mut extra: Value) -
 }
 
 /// A successful answer to a `can_use_tool` request.
-pub fn permission_response(request_id: &str, mut decision: Value, tool_use_id: Option<&str>) -> String {
+pub fn permission_response(
+    request_id: &str,
+    mut decision: Value,
+    tool_use_id: Option<&str>,
+) -> String {
     if let (Some(obj), Some(id)) = (decision.as_object_mut(), tool_use_id) {
         obj.insert("toolUseID".into(), Value::String(id.into()));
     }
