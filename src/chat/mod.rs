@@ -9,6 +9,7 @@ pub mod agent;
 pub mod backend;
 mod input;
 mod markdown;
+mod select;
 mod theme;
 
 use crate::app::AppState;
@@ -31,7 +32,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-actions!(chat_window, [CloseChat, FocusNext, FocusPrev]);
+actions!(
+    chat_window,
+    [EscapePressed, CopySelection, FocusNext, FocusPrev]
+);
 
 /// Logical pixels of soft shadow kept around the panel (left, top, bottom).
 const SHADOW: f32 = 14.;
@@ -60,7 +64,9 @@ const DRAG_THRESHOLD: i32 = 4;
 pub fn init(cx: &mut App) {
     input::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("escape", CloseChat, Some("ChatWindow")),
+        // Esc interrupts a running reply; it never closes the chat.
+        KeyBinding::new("escape", EscapePressed, Some("ChatWindow")),
+        KeyBinding::new("ctrl-c", CopySelection, Some("ChatWindow")),
         KeyBinding::new("tab", FocusNext, Some("ChatWindow")),
         KeyBinding::new("shift-tab", FocusPrev, Some("ChatWindow")),
     ]);
@@ -364,6 +370,10 @@ pub struct ChatView {
     model: Option<String>,
     /// The last message the user sent, for Retry.
     last_user: Option<String>,
+    /// Selected message text (one run at a time).
+    selection: Option<select::Selection>,
+    /// Text of the selectable runs drawn in the last frame.
+    run_texts: select::RunTexts,
     /// Windows animations are on: use the sparkle transition.
     effects: bool,
     /// Seed of this window's spark layout.
@@ -499,6 +509,8 @@ impl ChatView {
             cwd: default_folder(cx),
             model: None,
             last_user: None,
+            selection: None,
+            run_texts: Default::default(),
             effects: platform::animations_enabled(),
             seed: fastrand::u64(..),
             _ticker: ticker,
@@ -599,8 +611,19 @@ impl ChatView {
         }
     }
 
-    fn on_close_action(&mut self, _: &CloseChat, _: &mut Window, cx: &mut Context<Self>) {
-        self.close(cx);
+    /// Esc: interrupt the running reply; otherwise nothing (closing is on the X).
+    fn on_escape(&mut self, _: &EscapePressed, _: &mut Window, cx: &mut Context<Self>) {
+        self.stop(cx);
+    }
+
+    /// Ctrl+C with message text selected.
+    fn on_copy(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sel) = &self.selection {
+            let text = sel.text(&self.run_texts.borrow());
+            if !text.is_empty() {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
+        }
     }
 
     /// The OS asked to close the window (taskbar Close, Alt+F4). Always handled
@@ -1338,14 +1361,35 @@ impl ChatView {
                         .py(px(8.))
                         .rounded(px(14.))
                         .bg(theme::bubble())
-                        .child(m.text()),
+                        .child(markdown::Selector::text(
+                            &mut select::Runs {
+                                view: cx.entity(),
+                                msg: ix,
+                                piece: 0,
+                                next: 0,
+                                selection: self.selection.as_ref(),
+                                texts: self.run_texts.clone(),
+                            },
+                            m.text(),
+                            Vec::new(),
+                        )),
                 )
                 .into_any_element(),
             Role::Pet => {
                 let mut col = div().w_full().flex().flex_col().gap(px(10.));
                 for (pi, piece) in m.pieces.iter().enumerate() {
                     col = col.child(match piece {
-                        Piece::Text(t) => markdown::render(t).into_any_element(),
+                        Piece::Text(t) => markdown::render(
+                            t,
+                            &mut select::Runs {
+                                view: cx.entity(),
+                                msg: ix,
+                                piece: pi,
+                                next: 0,
+                                selection: self.selection.as_ref(),
+                                texts: self.run_texts.clone(),
+                            },
+                        ),
                         Piece::Tool(t) => self.tool_card(ix, pi, t, cx),
                         Piece::Setup(p) => self.setup_card(ix, p, cx),
                     });
@@ -1624,7 +1668,7 @@ impl ChatView {
             .border_color(theme::control_border())
             .bg(theme::surface())
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(markdown::render(&body))
+            .child(markdown::render(&body, &mut markdown::Plain))
             .child(buttons)
             .into_any_element()
     }
@@ -1933,6 +1977,7 @@ impl Render for ChatView {
         let (frame, _) = frame_at(self.anim, self.anim_start, now);
 
         let count = self.messages.len();
+        self.run_texts.borrow_mut().clear();
         let mut log = div()
             .flex()
             .flex_col()
@@ -2015,7 +2060,8 @@ impl Render for ChatView {
             .id("chat-root")
             .key_context("ChatWindow")
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::on_close_action))
+            .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .relative()

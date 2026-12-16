@@ -35,7 +35,7 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 - [x] 4.8 Handle process exit: turn failed with stderr summary, the next message resumes with `--resume`, and quitting Botcito ends the process. Verify by killing `claude.exe` mid-turn in Task Manager
 - [ ] 4.9 Slice 1 check: full flow on a clean config (setup card, sign in in terminal, chat, tools, stop), en and es, `cargo test` and `cargo clippy` clean
   - Done: `cargo test` (35 tests) and `cargo clippy --all-targets` clean; chat, tools, stop, crash resume, close/quit ending `claude`, and es/en checked with screenshots. Not done: the full flow from a clean config including signing in through the terminal button, which needs a person at the keyboard.
-- [ ] 4.10 Esc interrupts a running reply like the stop button and never closes the chat (design Decision 12). Verify manually: Esc during a long reply stops it; Esc when idle leaves the window open
+- [x] 4.10 Esc interrupts a running reply like the stop button and never closes the chat (design Decision 12). Verify manually: Esc during a long reply stops it; Esc when idle leaves the window open
 - [ ] 4.11 Selectable message text with Ctrl+C copy, a copy button per finished message and per code block (design Decision 12). Verify manually by selecting part of a reply and pasting it, and by copying a code block
 
 ## 5. Slice 2: permission, question and plan cards; pickers

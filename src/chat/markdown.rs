@@ -188,13 +188,39 @@ fn inline(src: &str) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
     (out, highlights)
 }
 
-fn rich(src: &str) -> StyledText {
+/// Makes the elements for runs of text, so the chat can make them selectable.
+pub trait Selector {
+    fn text(&mut self, text: String, highlights: Vec<(Range<usize>, HighlightStyle)>)
+    -> AnyElement;
+    /// A fenced code block's text.
+    fn code(&mut self, code: String) -> AnyElement;
+}
+
+/// Plain, non-selectable text (setup cards and other fixed text).
+pub struct Plain;
+
+impl Selector for Plain {
+    fn text(
+        &mut self,
+        text: String,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+    ) -> AnyElement {
+        StyledText::new(SharedString::from(text))
+            .with_highlights(highlights)
+            .into_any_element()
+    }
+    fn code(&mut self, code: String) -> AnyElement {
+        code.into_any_element()
+    }
+}
+
+fn rich(src: &str, s: &mut dyn Selector) -> AnyElement {
     let (text, highlights) = inline(src);
-    StyledText::new(SharedString::from(text)).with_highlights(highlights)
+    s.text(text, highlights)
 }
 
 /// Renders a reply as a column of blocks.
-pub fn render(src: &str) -> AnyElement {
+pub fn render(src: &str, s: &mut dyn Selector) -> AnyElement {
     let mut col = div().flex().flex_col().gap(px(10.)).w_full();
     for block in parse(src) {
         col = col.child(match block {
@@ -204,13 +230,13 @@ pub fn render(src: &str) -> AnyElement {
                 .text_size(px(17.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_height(px(23.))
-                .child(rich(&t))
+                .child(rich(&t, s))
                 .into_any_element(),
-            Block::Flow(steps) => flow_diagram(steps),
-            Block::Table(head, rows) => table(head, rows),
-            Block::Paragraph(t) => div().child(rich(&t)).into_any_element(),
-            Block::Bullets(items) => list(items, |_| "•".to_string()),
-            Block::Numbered(items) => list(items, |i| format!("{}.", i + 1)),
+            Block::Flow(steps) => flow_diagram(steps, s),
+            Block::Table(head, rows) => table(head, rows, s),
+            Block::Paragraph(t) => div().child(rich(&t, s)).into_any_element(),
+            Block::Bullets(items) => list(items, |_| "•".to_string(), s),
+            Block::Numbered(items) => list(items, |i| format!("{}.", i + 1), s),
             Block::Code(code) => div()
                 .w_full()
                 .px(px(12.))
@@ -220,7 +246,7 @@ pub fn render(src: &str) -> AnyElement {
                 .font_family("Cascadia Mono")
                 .text_size(px(13.))
                 .line_height(px(19.))
-                .child(code)
+                .child(s.code(code))
                 .into_any_element(),
             Block::Rule => div()
                 .h(px(1.))
@@ -233,7 +259,7 @@ pub fn render(src: &str) -> AnyElement {
 }
 
 /// Boxes joined by arrows; wraps onto more rows when the panel is narrow.
-fn flow_diagram(steps: Vec<String>) -> AnyElement {
+fn flow_diagram(steps: Vec<String>, s: &mut dyn Selector) -> AnyElement {
     let last = steps.len() - 1;
     let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
     for (i, step) in steps.iter().enumerate() {
@@ -247,7 +273,7 @@ fn flow_diagram(steps: Vec<String>) -> AnyElement {
                 .bg(theme::surface())
                 .text_size(px(13.))
                 .line_height(px(18.))
-                .child(rich(step)),
+                .child(rich(step, s)),
         );
         if i < last {
             row = row.child(
@@ -262,7 +288,7 @@ fn flow_diagram(steps: Vec<String>) -> AnyElement {
     row.into_any_element()
 }
 
-fn table(head: Vec<String>, rows: Vec<Vec<String>>) -> AnyElement {
+fn table(head: Vec<String>, rows: Vec<Vec<String>>, s: &mut dyn Selector) -> AnyElement {
     let cols = head.len().max(1);
     // Columns share the width by their longest cell, so short columns stay narrow.
     let weights: Vec<f32> = (0..cols)
@@ -277,7 +303,7 @@ fn table(head: Vec<String>, rows: Vec<Vec<String>>) -> AnyElement {
         })
         .collect();
     let total: f32 = weights.iter().sum();
-    let row_el = |cells: &[String], header: bool| {
+    let row_el = |cells: &[String], header: bool, s: &mut dyn Selector| {
         let mut r = div().flex().w_full();
         for (i, weight) in weights.iter().enumerate() {
             let text = cells.get(i).map(String::as_str).unwrap_or("");
@@ -289,7 +315,7 @@ fn table(head: Vec<String>, rows: Vec<Vec<String>>) -> AnyElement {
                 .py(px(6.))
                 .text_size(px(13.))
                 .line_height(px(19.))
-                .child(rich(text));
+                .child(rich(text, s));
             if header {
                 cell = cell.font_weight(FontWeight::SEMIBOLD);
             }
@@ -305,10 +331,10 @@ fn table(head: Vec<String>, rows: Vec<Vec<String>>) -> AnyElement {
         .border_1()
         .border_color(theme::control_border())
         .overflow_hidden()
-        .child(row_el(&head, true).bg(theme::code_bg()));
+        .child(row_el(&head, true, s).bg(theme::code_bg()));
     for r in &rows {
         t = t.child(
-            row_el(r, false)
+            row_el(r, false, s)
                 .border_t_1()
                 .border_color(theme::hairline()),
         );
@@ -316,7 +342,7 @@ fn table(head: Vec<String>, rows: Vec<Vec<String>>) -> AnyElement {
     t.into_any_element()
 }
 
-fn list(items: Vec<String>, marker: impl Fn(usize) -> String) -> AnyElement {
+fn list(items: Vec<String>, marker: impl Fn(usize) -> String, s: &mut dyn Selector) -> AnyElement {
     let mut col = div().flex().flex_col().gap(px(4.));
     for (i, item) in items.iter().enumerate() {
         col = col.child(
@@ -330,7 +356,7 @@ fn list(items: Vec<String>, marker: impl Fn(usize) -> String) -> AnyElement {
                         .text_color(theme::muted())
                         .child(marker(i)),
                 )
-                .child(div().flex_1().child(rich(item))),
+                .child(div().flex_1().child(rich(item, s))),
         );
     }
     col.into_any_element()
