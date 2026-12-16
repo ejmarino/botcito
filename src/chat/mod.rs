@@ -13,6 +13,7 @@ mod input;
 mod markdown;
 mod pickers;
 mod select;
+mod sessions_ui;
 mod theme;
 
 use crate::app::AppState;
@@ -399,6 +400,14 @@ pub struct ChatView {
     menu: Option<pickers::Menu>,
     /// Selected row of the "/" list.
     slash_ix: usize,
+    /// Saved conversations.
+    store: history::Store,
+    /// The conversation shown now.
+    current: sessions_ui::Current,
+    /// The history panel covers the conversation.
+    history_open: bool,
+    /// Conversation being renamed in the history panel, with its field.
+    rename: Option<(String, Entity<TextInput>, Subscription)>,
     /// Input text for which the user closed the "/" list with Esc.
     slash_dismissed: Option<String>,
     /// The "/" query of the last frame, to reset the selected row when it changes.
@@ -558,10 +567,28 @@ impl ChatView {
             slash_ix: 0,
             slash_dismissed: None,
             slash_last: None,
+            store: history::Store::load(history::Store::default_path()),
+            current: sessions_ui::Current::new(false),
+            history_open: false,
+            rename: None,
         };
         view.update_region();
         let mut view = view;
-        view.open_session(window, cx);
+        view.open_default(window, cx);
+        // Debug builds: run UI actions at start (scripted tests and screenshots).
+        if cfg!(debug_assertions)
+            && let Ok(actions) = std::env::var("BOTCITO_CHAT_ACTIONS")
+        {
+            for a in actions.split(',') {
+                match a.trim() {
+                    "new" => view.new_conversation(false, window, cx),
+                    "temporary" => view.new_conversation(true, window, cx),
+                    "history" => view.history_open = true,
+                    "terminal" => view.continue_in_terminal(cx),
+                    _ => {}
+                }
+            }
+        }
         // Debug builds: send a first message at once (for scripted UI tests).
         if cfg!(debug_assertions)
             && let Ok(text) = std::env::var("BOTCITO_CHAT_SEND")
@@ -634,7 +661,9 @@ impl ChatView {
             SessionConfig {
                 pet_name: self.pet.display_name.clone(),
                 cwd: self.cwd.clone(),
-                resume: None,
+                session_id: self.current.id.clone(),
+                resume: self.current.started,
+                temporary: self.current.temporary,
                 model: c.default_model.clone(),
                 permission_mode: c.default_permission_mode.clone(),
             }
@@ -668,13 +697,22 @@ impl ChatView {
 
     /// Esc: interrupt the running reply; otherwise nothing (closing is on the X).
     fn on_escape(&mut self, _: &EscapePressed, _: &mut Window, cx: &mut Context<Self>) {
-        // Menus first; then a running reply. Never closes the window.
+        // Menus and panels first; then a running reply. Never closes the window.
+        if self.rename.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.slash_query(cx).is_some() {
             self.slash_dismissed = Some(self.input.read(cx).text().to_string());
             cx.notify();
             return;
         }
         if self.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.history_open {
+            self.history_open = false;
             cx.notify();
             return;
         }
@@ -747,6 +785,7 @@ impl ChatView {
             m.options.clear();
         }
         self.messages.push(Message::user(text.clone()));
+        self.note_sent(&text);
         self.last_user = Some(text);
         self.start_reply(window, cx);
     }
@@ -883,7 +922,17 @@ impl ChatView {
             AgentEvent::TurnStopped => self.end_turn(Status::Stopped),
             AgentEvent::TurnFailed(e) => self.end_turn(Status::Failed(e)),
             AgentEvent::Exited { error } => {
-                if let Some(e) = error
+                // A temporary conversation is not on disk: it is gone.
+                if error.is_some() && self.current.temporary && self.current.started {
+                    let mut m = Message::pet(String::new(), Vec::new(), Status::Done);
+                    m.pieces.push(Piece::Note(crate::i18n::t("chat.temp.lost")));
+                    if self.turn_active {
+                        self.end_turn(Status::Failed(String::new()));
+                    }
+                    self.messages.push(m);
+                    self.current = sessions_ui::Current::new(true);
+                    self.session = None;
+                } else if let Some(e) = error
                     && self.turn_active
                 {
                     let e = crate::i18n::tf("chat.error.exited", &[("error", &e)]);
@@ -932,12 +981,8 @@ impl ChatView {
     fn set_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         crate::app::update_config(cx, |c| c.claude.last_folder = Some(dir.clone()));
         self.cwd = dir;
-        self.model = None;
         // A new folder is a new conversation.
-        self.messages.truncate(1);
-        self.set_anim(Anim::Rest);
-        self.open_session(window, cx);
-        cx.notify();
+        self.new_conversation(false, window, cx);
     }
 
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1406,12 +1451,14 @@ impl ChatView {
                                     .whitespace_nowrap()
                                     .child(folder_label(&self.cwd)),
                             ),
-                    ),
+                    )
+                    .children(self.temp_badge()),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(2.))
+                    .children(self.session_buttons(cx))
                     .child(
                         bar_button("minimize", 99, "icons/minimize.svg").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
@@ -1711,6 +1758,10 @@ impl ChatView {
                     &[("folder", &f.to_string_lossy())],
                 ),
             ),
+            SetupProblem::SessionGone => (
+                t("chat.history.missing.title"),
+                t("chat.history.missing.body"),
+            ),
         };
         let mut buttons = div().flex().flex_wrap().gap(px(8.));
         let button = |id: &str, label: String| {
@@ -1743,10 +1794,19 @@ impl ChatView {
                 ));
             }
             SetupProblem::NoApiKey => {}
+            SetupProblem::SessionGone => {
+                buttons = buttons.child(button("newhere", t("chat.history.start_new")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.new_conversation(false, window, cx)
+                    }),
+                ));
+            }
         }
-        buttons = buttons.child(button("again", t("chat.setup.check_again")).on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.check_again(window, cx)),
-        ));
+        if *p != SetupProblem::SessionGone {
+            buttons = buttons.child(button("again", t("chat.setup.check_again")).on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.check_again(window, cx)),
+            ));
+        }
         div()
             .w_full()
             .flex()
@@ -2153,6 +2213,16 @@ impl Render for ChatView {
                     .child(log),
             )
             .children(self.scroll_thumb(panel.size.height - px(TOP_BAR) - log_bottom))
+            .children(self.history_open.then(|| {
+                div()
+                    .absolute()
+                    .top(px(TOP_BAR))
+                    .left_0()
+                    .right_0()
+                    .bottom(log_bottom)
+                    .rounded_b(px(12.))
+                    .child(self.history_view(cx))
+            }))
             .child(self.composer(composer_w, window, cx));
 
         let pet_hit = div()

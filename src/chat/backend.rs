@@ -23,8 +23,12 @@ pub struct SessionConfig {
     pub pet_name: String,
     /// Working folder.
     pub cwd: PathBuf,
-    /// Claude session id to resume; `None` starts a new conversation.
-    pub resume: Option<String>,
+    /// Claude session id (new, or one to continue).
+    pub session_id: String,
+    /// Continue the conversation `session_id` (it has messages already).
+    pub resume: bool,
+    /// Not saved to disk by Claude Code; it cannot be resumed later.
+    pub temporary: bool,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
 }

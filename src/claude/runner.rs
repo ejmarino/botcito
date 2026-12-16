@@ -79,6 +79,9 @@ pub fn launch_args(
         a.push("--session-id".into());
     }
     a.push(session_id.into());
+    if cfg.temporary {
+        a.push("--no-session-persistence".into());
+    }
     if let Some(m) = &cfg.model {
         a.push("--model".into());
         a.push(m.clone());
@@ -144,10 +147,8 @@ async fn run(
         ClaudeMode::ApiKey => return,
     };
     // `has_turn`: a message was sent under this id, so a restart must resume it.
-    let (session_id, mut has_turn) = match &cfg.resume {
-        Some(id) => (id.clone(), true),
-        None => (new_session_id(), false),
-    };
+    let session_id = cfg.session_id.clone();
+    let mut has_turn = cfg.resume;
     // Start now, so the "/" list has the commands before the first message.
     let mut live: Option<Live> = start(&ready, &cfg, &persona, &session_id, has_turn, &auth).ok();
     let mut turn_active = false;
@@ -177,7 +178,8 @@ async fn run(
                     let l = live.as_mut().unwrap();
                     let line = l.state.user_message(&text);
                     turn_active = l.process.send(line);
-                    has_turn = true;
+                    // A temporary session is not on disk: it can never be resumed.
+                    has_turn = !cfg.temporary;
                     if !turn_active {
                         let _ = tx.unbounded_send(AgentEvent::TurnFailed(crate::i18n::t(
                             "chat.error.dropped",
@@ -277,7 +279,9 @@ mod tests {
         SessionConfig {
             pet_name: "Otto".into(),
             cwd: r"C:\work".into(),
-            resume: None,
+            session_id: "abc".into(),
+            resume: false,
+            temporary: false,
             model: Some("haiku".into()),
             permission_mode: None,
         }
@@ -302,6 +306,14 @@ mod tests {
         assert_eq!(a[pos("--model") + 1], "haiku");
         assert!(!a.contains(&"--allowedTools".to_string()));
         assert!(!a.contains(&"--resume".to_string()));
+        assert!(!a.contains(&"--no-session-persistence".to_string()));
+        let temp = SessionConfig {
+            temporary: true,
+            ..cfg()
+        };
+        assert!(
+            launch_args(&temp, "p", "abc", false).contains(&"--no-session-persistence".to_string())
+        );
         let a = launch_args(&cfg(), "persona", "abc", true);
         assert!(a.contains(&"--resume".to_string()));
         assert!(!a.contains(&"--session-id".to_string()));

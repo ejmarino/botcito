@@ -60,11 +60,17 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 ## 6. Slice 3: session history, temporary sessions, Continue in terminal
 
 - [x] 6.1 Add `sessions.json` storage (add on first message, update last_active, rename, remove) and verify with unit tests on a temp directory
+  - Unit tests on a temp folder: add, bump, rename, remove, reload.
 - [ ] 6.2 Add a session list view in the chat window (newest first, open, rename, remove, "New session", "New temporary session"). Verify manually with three sessions
-- [ ] 6.3 Resume from the list with `--resume`, loading past messages best-effort from the transcript file, with the fallback note on failure. Verify manually, and with a unit test on a sample transcript and on a corrupt one
+  - Built: clock button in the top bar opens the list over the conversation (newest first, folder and "x min ago", the open one marked), with New, New temporary, rename (pencil, Enter saves, Esc cancels) and remove. Screenshot `history-list-es.png` with two conversations. Not verified yet: clicking a row, renaming and removing need real clicks; one manual check.
+- [x] 6.3 Resume from the list with `--resume`, loading past messages best-effort from the transcript file, with the fallback note on failure. Verify manually, and with a unit test on a sample transcript and on a corrupt one
+  - Verified live: the latest conversation reopened with its past messages and tool rows read from the transcript, and Claude remembered it (`history-resumed-es.png`); transcripts are found by session id under `<config>\projects\*\`. Unit tests on a sample transcript and a corrupt one. A missing transcript shows a card offering a new conversation in the same folder.
 - [ ] 6.4 Temporary sessions: `--no-session-persistence`, never written to the list, a "temporary" badge, end on window close, survive minimize, and no "Continue in terminal". Verify manually
-- [ ] 6.5 Default session on opening: continue the latest saved session if active in the last 8 hours, otherwise start new. Verify with a unit test of the rule
-- [ ] 6.6 "Continue in terminal": stop Botcito's process, then open `wt.exe -d <folder> claude --resume <id>` (fallback cmd), mark the session, and resume from the chat later. Verify manually in both directions
+  - Verified live: "Temporal" badge, not added to `sessions.json`, no Continue in terminal (`temporary-session-es.png`); runs with `--no-session-persistence`; closing the chat ends it. Not verified yet: minimizing to the taskbar and restoring keeps it (needs the taskbar).
+- [x] 6.5 Default session on opening: continue the latest saved session if active in the last 8 hours, otherwise start new. Verify with a unit test of the rule
+  - Unit test of the 8-hour rule; verified live that reopening the chat continued the latest conversation.
+- [x] 6.6 "Continue in terminal": stop Botcito's process, then open `wt.exe -d <folder> claude --resume <id>` (fallback cmd), mark the session, and resume from the chat later. Verify manually in both directions
+  - Verified live: the terminal button (shown only for saved conversations with messages, never during a reply) ended Botcito's `claude`, opened Windows Terminal in the conversation folder running `claude --resume <id>` (`continue-in-terminal-wt.png`), and left a note in the chat (`continue-in-terminal-chat-es.png`). Claude Code shows its folder-trust question in the terminal for a folder it has not seen interactively. Coming back: the next message in the chat resumes the same id (same path as 6.3).
 
 ## 7. Slice 4: API key mode and Options
 

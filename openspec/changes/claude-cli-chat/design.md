@@ -168,3 +168,10 @@ No user data to migrate. Old `config.json` files load with the new `claude` sect
 - Debug builds also read `BOTCITO_CHAT_SEND` (send a first message when the chat opens) and `BOTCITO_CHAT_DRAFT` (start with text in the input), so cards and the "/" list can be shown and screenshotted without typing into the window. Release builds ignore them; both are in the README developer section.
 - Rows for `AskUserQuestion`, `ExitPlanMode` and the plan-file Write are not shown as tool cards; their cards say it all, and the plan file path is internal.
 - Text selection works per run with gpui's `TextLayout::index_for_position`; a selection can span runs and messages in reading order (keys `(message, piece, run)`), and Ctrl+C joins the selected parts of each run with line breaks. Dragging over gaps between runs keeps the last position.
+
+## Notes from section 6
+
+- The chat now picks the session id itself (`SessionConfig.session_id`, plus `resume` and `temporary`), so a conversation is listed on its first message without waiting for Claude's `init`.
+- Transcripts are found by file name (`<id>.jsonl`) in any folder under `<claude config dir>\projects`, so Botcito does not depend on how Claude Code encodes folder names.
+- Continue in terminal ends Botcito's process right away (it is only offered between replies), instead of the interrupt-then-wait sequence first planned: with no reply running there is nothing to interrupt, and the Job Object ends the process tree.
+- Debug builds read `BOTCITO_CHAT_ACTIONS` (`new`, `temporary`, `history`, `terminal`) to run these actions at start for scripted screenshots; release builds ignore it.

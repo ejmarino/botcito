@@ -65,7 +65,8 @@ impl Store {
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|_| {
-                let json = serde_json::to_string_pretty(&self.sessions).expect("sessions serialize");
+                let json =
+                    serde_json::to_string_pretty(&self.sessions).expect("sessions serialize");
                 std::fs::write(&self.path, json)
             });
         if let Err(e) = result {
@@ -76,7 +77,7 @@ impl Store {
     /// Newest first.
     pub fn list(&self) -> Vec<SavedSession> {
         let mut v = self.sessions.clone();
-        v.sort_by(|a, b| b.last_active.cmp(&a.last_active));
+        v.sort_by_key(|s| std::cmp::Reverse(s.last_active));
         v
     }
 
@@ -198,7 +199,11 @@ pub fn read_transcript(text: &str, cwd: Option<&Path>) -> Option<Vec<PastMessage
                     push(&mut out, user, PastItem::Text(t.to_string()));
                 }
                 Some("tool_use") if !user => {
-                    let name = b.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                    let name = b
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let input = b.get("input").cloned().unwrap_or(Value::Null);
                     if matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode")
                         || is_plan_file(&name, &input)
@@ -215,7 +220,11 @@ pub fn read_transcript(text: &str, cwd: Option<&Path>) -> Option<Vec<PastMessage
                             ok: true,
                         },
                     );
-                    let id = b.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let id = b
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let m = out.len() - 1;
                     tool_index.push((id, m, out[m].items.len() - 1));
                 }
@@ -326,7 +335,10 @@ mod tests {
         let msgs = read_transcript(SAMPLE, Some(Path::new("C:\\w"))).unwrap();
         assert_eq!(msgs.len(), 3);
         assert!(msgs[0].user);
-        assert_eq!(msgs[0].items, vec![PastItem::Text("What is in main.rs?".into())]);
+        assert_eq!(
+            msgs[0].items,
+            vec![PastItem::Text("What is in main.rs?".into())]
+        );
         assert!(!msgs[1].user);
         assert_eq!(
             msgs[1].items,

@@ -16,10 +16,15 @@ pub const INSTALL_URL: &str = "https://code.claude.com/docs/en/setup";
 #[derive(Debug, Clone, PartialEq)]
 pub enum SetupProblem {
     NotInstalled,
-    TooOld { found: String, min: String },
+    TooOld {
+        found: String,
+        min: String,
+    },
     NotSignedIn,
     NoApiKey,
     FolderMissing(PathBuf),
+    /// A saved conversation whose transcript Claude Code no longer has.
+    SessionGone,
 }
 
 /// A Claude Code that passed the checks.
