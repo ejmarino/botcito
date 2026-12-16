@@ -52,13 +52,42 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
 
 ## Build and run
 
-You need the Rust toolchain from [rustup](https://rustup.rs) and the MSVC build
-tools (Visual Studio Build Tools with "Desktop development with C++").
+On a fresh Windows machine, start with:
+
+```powershell
+.\scripts\setup.ps1          # or double-click / run setup.cmd
+```
+
+It checks every build dependency, installs what is missing with
+[winget](https://aka.ms/getwinget), and downloads all crates (`cargo fetch`).
+It is safe to run again: whatever is already there is skipped, and each
+dependency is reported as `ok`, `installed`, `missing` or `failed`. Use
+`.\scripts\setup.ps1 -Check` to only report what is missing, without installing
+anything. It handles:
+
+- **rustup** (`Rustlang.Rustup`) and the toolchain pinned in
+  `rust-toolchain.toml`, with its components and the MSVC target.
+- **MSVC C++ build tools**: Visual Studio Build Tools with the "Desktop
+  development with C++" workload, unless vswhere finds an existing Visual Studio
+  with the C++ tools. Needs admin rights (UAC prompt) and a few GB.
+- **Windows SDK**, including `fxc.exe` (gpui compiles its shaders with it) and
+  `rc.exe`. Normally installed with the C++ workload; installed on its own
+  (`Microsoft.WindowsSDK.10.0.26100`, admin) if missing.
+- **Inno Setup 6** (`JRSoftware.InnoSetup`, per user), for the installer.
+
+New tools are added to `PATH` in the same session; open a new terminal for other
+windows to see them. If winget is missing, install *App Installer* from the
+Microsoft Store or [aka.ms/getwinget](https://aka.ms/getwinget) first.
+
+Then build and run:
 
 ```powershell
 cargo build --release
 .\target\release\botcito.exe
 ```
+
+`.\scripts\build.ps1` does it all in one go: `setup.ps1 -Check`, the release
+build and the installer (`-NoInstaller` to skip it).
 
 `rust-toolchain.toml` pins Rust **1.100.1**, and rustup installs it
 automatically the first time. gpui 0.3.0 does not compile on 1.99. All direct
