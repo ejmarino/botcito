@@ -68,3 +68,7 @@ On 2026-12-16 the owner approved this proposal and accepted all five defaults be
 3. **Pet animations.** Default: thinking and tool use play "running"; waiting for a permission, question or plan answer plays "waiting" (row 6); a finished turn plays "review" once; errors play "failed". Owner to confirm.
 4. **Which session the chat opens with.** Default: continue the most recent saved session if it was active in the last 8 hours, otherwise start a new one. Owner to confirm the rule and the 8 hours.
 5. **Approval from Anthropic.** Ask Anthropic for written approval or clarification for the plan mode before public release? Default: yes, and the release that ships plan mode waits for the answer or ships with API key mode only.
+
+## Future open question (not part of this change)
+
+- **Future, not for this change: pinned private Claude Code CLI.** Should Botcito install and use its own copy of the native claude binary at a fixed, tested version (in its own folder), so a broken new CLI release does not break the app? To research later: whether the native installer supports a custom install path, whether Claude Code license terms allow bundling it in our installer or only downloading it on first run, and whether it still counts as the unmodified binary signed in by the user under the Anthropic terms carve-out (it would share the login in ~/.claude). Not planned now.

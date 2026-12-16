@@ -5,6 +5,7 @@
 //! the chat is open the pet belongs to the window (it moves and resizes with
 //! it); closing reverses the handoff wherever the window is.
 
+pub mod agent;
 pub mod backend;
 mod input;
 mod markdown;

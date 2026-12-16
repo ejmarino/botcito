@@ -5,6 +5,7 @@ mod app;
 mod appearance;
 mod assets;
 mod chat;
+mod claude;
 mod config;
 mod i18n;
 mod overlay;

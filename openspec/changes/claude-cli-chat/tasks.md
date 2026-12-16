@@ -9,10 +9,10 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 
 ## 2. Protocol and process layer (`src/claude/`)
 
-- [ ] 2.1 Add `protocol.rs` serde types for outgoing and incoming lines with `Unknown` catch-alls, and verify with unit tests that every fixture line parses and that an unknown `type` parses as `Unknown`
+- [x] 2.1 Add `protocol.rs` serde types for outgoing and incoming lines with `Unknown` catch-alls, and verify with unit tests that every fixture line parses and that an unknown `type` parses as `Unknown`
 - [ ] 2.2 Add `process.rs`: spawn with `CREATE_NO_WINDOW`, Job Object kill-on-close, a stdout line reader to an mpsc channel, a stdin writer, a stderr ring buffer, and an env builder (`CLAUDE_CODE_ENTRYPOINT=botcito`, plan mode strips `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`). Verify: unit test of the env builder; manual check in Task Manager that killing Botcito kills `claude.exe`
-- [ ] 2.3 Add `session.rs`, the state machine from protocol lines to `AgentEvent`s (text deltas, thinking, tool started/finished, permission/question/plan requests, cancel, turn done/failed/stopped, exit). Verify with fixture replay unit tests for each fixture from 1.1
-- [ ] 2.4 Add a safe default for unhandled control requests (deny or cancel) and verify with a unit test that an unknown control subtype produces a response line
+- [x] 2.3 Add `session.rs`, the state machine from protocol lines to `AgentEvent`s (text deltas, thinking, tool started/finished, permission/question/plan requests, cancel, turn done/failed/stopped, exit). Verify with fixture replay unit tests for each fixture from 1.1
+- [x] 2.4 Add a safe default for unhandled control requests (deny or cancel) and verify with a unit test that an unknown control subtype produces a response line
 
 ## 3. Setup checks and settings
 
