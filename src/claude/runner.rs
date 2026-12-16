@@ -141,10 +141,17 @@ async fn run(
             return;
         }
     };
+    // Plan mode never passes a key (child_env also strips any inherited one);
+    // API key mode reads it from Credential Manager now, only for this process.
     let auth = match settings.mode {
         ClaudeMode::Plan => Auth::Plan,
-        // Unreachable until API key mode lands: setup::check refuses it.
-        ClaudeMode::ApiKey => return,
+        ClaudeMode::ApiKey => match super::credentials::read(super::credentials::TARGET) {
+            Some(key) => Auth::ApiKey(key),
+            None => {
+                let _ = tx.unbounded_send(AgentEvent::Setup(SetupProblem::NoApiKey));
+                return;
+            }
+        },
     };
     // `has_turn`: a message was sent under this id, so a restart must resume it.
     let session_id = cfg.session_id.clone();

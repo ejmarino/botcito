@@ -400,6 +400,9 @@ pub struct ChatView {
     menu: Option<pickers::Menu>,
     /// Selected row of the "/" list.
     slash_ix: usize,
+    /// Payment mode the open session was started with; a change in Options
+    /// starts a new process (resuming the conversation) before the next message.
+    opened_mode: crate::config::ClaudeMode,
     /// Saved conversations.
     store: history::Store,
     /// The conversation shown now.
@@ -567,6 +570,7 @@ impl ChatView {
             slash_ix: 0,
             slash_dismissed: None,
             slash_last: None,
+            opened_mode: cx.global::<AppState>().config.claude.mode,
             store: history::Store::load(history::Store::default_path()),
             current: sessions_ui::Current::new(false),
             history_open: false,
@@ -656,6 +660,7 @@ impl ChatView {
         self.session = None;
         self.events_task = None;
         self.turn_active = false;
+        self.opened_mode = cx.global::<AppState>().config.claude.mode;
         let cfg = {
             let c = &cx.global::<AppState>().config.claude;
             SessionConfig {
@@ -785,16 +790,21 @@ impl ChatView {
             m.options.clear();
         }
         self.messages.push(Message::user(text.clone()));
-        self.note_sent(&text);
-        self.last_user = Some(text);
+        self.last_user = Some(text.clone());
+        // Open (or reopen) the session first: a conversation with no message
+        // yet must start fresh, not with --resume.
         self.start_reply(window, cx);
+        self.note_sent(&text);
     }
 
     fn start_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.last_user.clone() else {
             return;
         };
-        if self.session.is_none() {
+        // A new session after a payment mode change, so the process gets the
+        // right environment (plan mode never carries a key).
+        if self.session.is_none() || cx.global::<AppState>().config.claude.mode != self.opened_mode
+        {
             self.open_session(window, cx);
         }
         self.messages
@@ -1751,6 +1761,10 @@ impl ChatView {
                 t("chat.setup.no_api_key.title"),
                 t("chat.setup.no_api_key.body"),
             ),
+            SetupProblem::InvalidApiKey => (
+                t("chat.setup.invalid_api_key.title"),
+                t("chat.setup.invalid_api_key.body"),
+            ),
             SetupProblem::FolderMissing(f) => (
                 t("chat.setup.folder_missing.title"),
                 tf(
@@ -1793,7 +1807,12 @@ impl ChatView {
                     cx.listener(|this, _: &ClickEvent, window, cx| this.choose_folder(window, cx)),
                 ));
             }
-            SetupProblem::NoApiKey => {}
+            SetupProblem::NoApiKey | SetupProblem::InvalidApiKey => {
+                buttons = buttons.child(
+                    button("options", t("chat.setup.open_options"))
+                        .on_click(|_, _, cx: &mut App| crate::app::open_options(cx)),
+                );
+            }
             SetupProblem::SessionGone => {
                 buttons = buttons.child(button("newhere", t("chat.history.start_new")).on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| {

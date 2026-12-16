@@ -14,8 +14,7 @@ use std::sync::{Arc, Mutex};
 pub enum Auth {
     /// The user's own Claude Code sign-in. No credential is added.
     Plan,
-    /// An Anthropic Console key, passed only to this process (tasks section 7).
-    #[allow(dead_code)]
+    /// An Anthropic Console key, passed only to this process.
     ApiKey(String),
 }
 

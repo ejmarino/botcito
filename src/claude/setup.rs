@@ -25,6 +25,8 @@ pub enum SetupProblem {
     FolderMissing(PathBuf),
     /// A saved conversation whose transcript Claude Code no longer has.
     SessionGone,
+    /// Anthropic rejected the API key (wrong, revoked or out of credit).
+    InvalidApiKey,
 }
 
 /// A Claude Code that passed the checks.
@@ -101,8 +103,12 @@ fn check_uncached(settings: &ClaudeSettings) -> Result<Ready, SetupProblem> {
                 return Err(SetupProblem::NotSignedIn);
             }
         }
-        // Key storage arrives with API key mode (tasks section 7).
-        ClaudeMode::ApiKey => return Err(SetupProblem::NoApiKey),
+        // The key itself is only read when `claude` starts.
+        ClaudeMode::ApiKey => {
+            if super::credentials::read(super::credentials::TARGET).is_none() {
+                return Err(SetupProblem::NoApiKey);
+            }
+        }
     }
     Ok(Ready {
         program,

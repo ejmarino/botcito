@@ -74,7 +74,7 @@ Slices: 1-4 give a usable streaming chat with a fixed safe tool set (slice 1). G
 
 ## 7. Slice 4: API key mode and Options
 
-- [ ] 7.1 Credential Manager helpers (write, read, delete generic credential `Botcito/AnthropicApiKey`) and verify with a manual round-trip and by checking that `config.json` has no key
+- [x] 7.1 Credential Manager helpers (write, read, delete generic credential `Botcito/AnthropicApiKey`) and verify with a manual round-trip and by checking that `config.json` has no key
 - [ ] 7.2 Add a Claude section in Options: mode (Claude plan / API key), masked key field with replace and remove, CLI path override, the plan-mode terms notice with a link to Anthropic's terms, and en/es strings. Verify manually
 - [ ] 7.3 Pass the key to the child process env in API key mode, and show the NoApiKey setup card when it is missing. Verify manually that a turn succeeds with a key and that Claude Code shows API billing (`/status` in a terminal session, or the result's cost field)
 

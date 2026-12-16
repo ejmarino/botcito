@@ -341,6 +341,21 @@ impl SessionState {
                 {
                     out.events.push(AgentEvent::TerminalOnly);
                 }
+                // A rejected API key: the user must fix it in Options.
+                if r.is_error
+                    && (r.api_error_status == Some(401)
+                        || r.result
+                            .as_deref()
+                            .is_some_and(|t| t.contains("Invalid API key")))
+                {
+                    out.events.push(AgentEvent::Setup(
+                        crate::claude::setup::SetupProblem::InvalidApiKey,
+                    ));
+                    self.interrupting = false;
+                    self.text_in_turn = false;
+                    self.tool_since_text = false;
+                    return out;
+                }
                 out.events.push(if !r.is_error {
                     AgentEvent::TurnDone
                 } else if stopped {
@@ -602,7 +617,10 @@ mod tests {
             assert!(
                 matches!(
                     last(&events),
-                    AgentEvent::TurnDone | AgentEvent::TurnFailed(_) | AgentEvent::TurnStopped
+                    AgentEvent::TurnDone
+                        | AgentEvent::TurnFailed(_)
+                        | AgentEvent::TurnStopped
+                        | AgentEvent::Setup(_)
                 ),
                 "{name}: {:?}",
                 last(&events)
@@ -829,6 +847,15 @@ mod tests {
         assert_eq!(back["request"]["subtype"], "set_permission_mode");
         assert_eq!(back["request"]["mode"], "default");
         assert_eq!(s.mode(), "default");
+    }
+
+    #[test]
+    fn rejected_api_key_becomes_a_setup_card() {
+        let (_, events, _) = replay(include_str!("fixtures/apikey-fake.ndjson"));
+        assert_eq!(
+            last(&events),
+            &AgentEvent::Setup(crate::claude::setup::SetupProblem::InvalidApiKey)
+        );
     }
 
     #[test]

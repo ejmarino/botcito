@@ -74,6 +74,8 @@ pub struct TurnResult {
     pub terminal_reason: Option<String>,
     pub errors: Vec<String>,
     pub session_id: Option<String>,
+    /// HTTP status of a failed API call (401 for a bad key).
+    pub api_error_status: Option<u64>,
 }
 
 /// One line the CLI wrote on stdout.
@@ -276,6 +278,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
                 })
                 .unwrap_or_default(),
             session_id: s(&v, "session_id"),
+            api_error_status: v.get("api_error_status").and_then(Value::as_u64),
         }),
         Some("control_request") => Incoming::ControlRequest {
             request_id: s(&v, "request_id").unwrap_or_default(),

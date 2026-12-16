@@ -1,8 +1,9 @@
 //! "Options" and "About" dialog windows.
 
 use crate::app::{self, AppState};
+use crate::claude::credentials;
 use crate::config::{
-    Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
+    ClaudeMode, Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
     MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
     MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
@@ -157,7 +158,258 @@ fn step_fps(current: u32, delta: i32) -> u32 {
     DRAG_FPS_CHOICES[i as usize]
 }
 
-pub struct OptionsView;
+pub struct OptionsView {
+    /// The saved API key, masked; `None` when there is none.
+    masked_key: Option<String>,
+    /// Result of the last key action: (text, is error).
+    notice: Option<(String, bool)>,
+}
+
+/// Anthropic's page on third-party use of plan logins (linked from Options).
+const TERMS_URL: &str = "https://code.claude.com/docs/en/legal-and-compliance";
+
+impl OptionsView {
+    pub fn new() -> Self {
+        let mut v = Self {
+            masked_key: None,
+            notice: None,
+        };
+        v.refresh_key();
+        v
+    }
+
+    /// Reads the saved key once, to show it masked (never in full).
+    fn refresh_key(&mut self) {
+        self.masked_key = credentials::read(credentials::TARGET).map(|k| credentials::masked(&k));
+    }
+
+    fn set_mode(&mut self, mode: ClaudeMode, cx: &mut Context<Self>) {
+        app::update_config(cx, |c| c.claude.mode = mode);
+        crate::claude::setup::clear_cache();
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Saves the key on the clipboard. The key is never shown or typed into
+    /// a visible field.
+    fn paste_key(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        self.notice = Some(if !credentials::plausible(&text) {
+            (t("options.claude.key_not_on_clipboard"), true)
+        } else {
+            match credentials::write(credentials::TARGET, &text) {
+                Ok(()) => {
+                    crate::claude::setup::clear_cache();
+                    self.refresh_key();
+                    (t("options.claude.key_saved"), false)
+                }
+                Err(e) => (
+                    tf("options.claude.key_error", &[("error", &e.message())]),
+                    true,
+                ),
+            }
+        });
+        cx.notify();
+    }
+
+    fn remove_key(&mut self, cx: &mut Context<Self>) {
+        self.notice = Some(match credentials::delete(credentials::TARGET) {
+            Ok(()) => {
+                crate::claude::setup::clear_cache();
+                self.refresh_key();
+                (t("options.claude.key_removed"), false)
+            }
+            Err(e) => (
+                tf("options.claude.key_error", &[("error", &e.message())]),
+                true,
+            ),
+        });
+        cx.notify();
+    }
+
+    fn choose_cli(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("options.claude.choose_cli").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |_, cx| {
+                app::update_config(cx, |c| c.claude.path = Some(path));
+                crate::claude::setup::clear_cache();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The "Claude" part of Options: payment mode, key, CLI path.
+    fn claude_section(&mut self, cfg: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        out.push(
+            div()
+                .pt_4()
+                .pb_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("options.claude.title"))
+                .into_any_element(),
+        );
+        let mode = cfg.claude.mode;
+        out.push(
+            row(
+                t("options.claude.mode"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button(
+                        "mode-plan",
+                        t("options.claude.mode_plan"),
+                        mode == ClaudeMode::Plan,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_mode(ClaudeMode::Plan, cx)
+                        }),
+                    ))
+                    .child(button(
+                        "mode-key",
+                        t("options.claude.mode_api_key"),
+                        mode == ClaudeMode::ApiKey,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_mode(ClaudeMode::ApiKey, cx)
+                        }),
+                    )),
+            )
+            .into_any_element(),
+        );
+        match mode {
+            ClaudeMode::Plan => {
+                out.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(divider())
+                        .text_size(px(12.))
+                        .text_color(muted())
+                        .child(t("options.claude.plan_notice"))
+                        .child(div().flex().child(button(
+                            "terms",
+                            t("options.claude.terms_link"),
+                            false,
+                            |_, _, cx| cx.open_url(TERMS_URL),
+                        )))
+                        .into_any_element(),
+                );
+            }
+            ClaudeMode::ApiKey => {
+                let saved = self.masked_key.clone();
+                let mut controls = div().flex().items_center().gap_2().child(
+                    div()
+                        .font_family("Cascadia Mono")
+                        .text_size(px(12.))
+                        .text_color(if saved.is_some() {
+                            text_color()
+                        } else {
+                            muted()
+                        })
+                        .child(saved.clone().unwrap_or_else(|| t("options.claude.no_key"))),
+                );
+                controls = controls.child(button(
+                    "key-paste",
+                    if saved.is_some() {
+                        t("options.claude.replace_key")
+                    } else {
+                        t("options.claude.paste_key")
+                    },
+                    false,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.paste_key(cx)),
+                ));
+                if saved.is_some() {
+                    controls = controls.child(button(
+                        "key-remove",
+                        t("options.claude.remove_key"),
+                        false,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.remove_key(cx)),
+                    ));
+                }
+                out.push(row(t("options.claude.key"), controls).into_any_element());
+                out.push(
+                    div()
+                        .py_1()
+                        .text_size(px(12.))
+                        .text_color(muted())
+                        .child(t("options.claude.key_help"))
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some((text, error)) = &self.notice {
+            out.push(
+                div()
+                    .py_1()
+                    .text_size(px(12.))
+                    .text_color(if *error { danger() } else { accent() })
+                    .child(text.clone())
+                    .into_any_element(),
+            );
+        }
+        let path = cfg
+            .claude
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| t("options.claude.cli_auto"));
+        out.push(
+            row(
+                t("options.claude.cli"),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .max_w(px(220.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(muted())
+                            .child(path),
+                    )
+                    .child(button(
+                        "cli-choose",
+                        t("options.choose_folder"),
+                        false,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.choose_cli(cx)),
+                    ))
+                    .children(cfg.claude.path.is_some().then(|| {
+                        button(
+                            "cli-auto",
+                            t("options.claude.cli_auto_button"),
+                            false,
+                            |_, _, cx| {
+                                app::update_config(cx, |c| c.claude.path = None);
+                                crate::claude::setup::clear_cache();
+                            },
+                        )
+                    })),
+            )
+            .into_any_element(),
+        );
+        out
+    }
+}
 
 impl Render for OptionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -563,6 +815,9 @@ impl Render for OptionsView {
             ));
         }
         children.push(row(t("options.language"), langs).into_any_element());
+
+        let claude = self.claude_section(&cfg, cx);
+        children.extend(claude);
 
         children.push(
             div()
