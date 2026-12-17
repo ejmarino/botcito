@@ -172,6 +172,7 @@ pub fn tool_summary(name: &str, input: &Value, cwd: Option<&std::path::Path>) ->
         "WebFetch" => get("url"),
         "WebSearch" => get("query"),
         "Task" | "Agent" => get("description"),
+        n if n.starts_with(crate::claude::memory_tool::TOOL_PREFIX) => get("fact"),
         _ => String::new(),
     };
     truncate(&text, 120)

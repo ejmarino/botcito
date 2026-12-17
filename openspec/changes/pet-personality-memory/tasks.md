@@ -25,7 +25,7 @@
 
 ## 5. Chat
 
-- [ ] 5.1 Memory notice piece ("Guardado en la memoria: …" / "Olvidado: …") with Undo and an "undone" state; undo records kept per chat. Verify with tests for undo of a save, undo of a forget, and undo after a later change.
+- [x] 5.1 Memory notice piece ("Guardado en la memoria: …" / "Olvidado: …") with Undo and an "undone" state; undo records kept per chat. Verify with tests for undo of a save, undo of a forget, and undo after a later change.
 - [ ] 5.2 Local `/recordar`, `/olvidar`, `/remember`, `/forget` in the slash list (localized descriptions) and handling without a Claude turn; temporary-conversation note. Verify by running the app: each scenario of "Saving when the user asks", "Forgetting" and "Temporary conversations never write memory".
 
 ## 6. Options
