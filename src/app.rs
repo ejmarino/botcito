@@ -445,6 +445,8 @@ pub fn open_chat_soon(cx: &mut App) {
 /// Debug builds: scripted checks without a mouse.
 /// - `BOTCITO_THROW="x,y"`: after a moment, pulls the pet by that much (logical
 ///   px) and lets go; the time between drawn frames goes to stderr.
+/// - `BOTCITO_CATCH="x,y"`: after a moment, starts "Catch me if you can" with a
+///   pretend mouse that stays at that offset from the pet for 3 s, then leaves.
 /// - `BOTCITO_BRING_BACK=ms`: uses the tray's "Bring the pet back" that long
 ///   after the start.
 #[cfg(debug_assertions)]
@@ -459,6 +461,20 @@ pub fn run_scripted_actions(cx: &mut App) {
             cx.update(|cx| {
                 if let Some(h) = cx.global::<AppState>().pet_window {
                     let _ = h.update(cx, |v, _, cx| v.throw((x, y), cx));
+                }
+            });
+        })
+        .detach();
+    }
+    if let Some((x, y)) = std::env::var("BOTCITO_CATCH").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    }) {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(after(1500)).await;
+            cx.update(|cx| {
+                if let Some(h) = cx.global::<AppState>().pet_window {
+                    let _ = h.update(cx, |v, _, cx| v.catch_me((x, y), cx));
                 }
             });
         })

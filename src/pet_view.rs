@@ -1,7 +1,7 @@
 //! The floating pet window: animation state machine, dragging and click handling.
 
 use crate::app::AppState;
-use crate::config::IdleMode;
+use crate::config::{IdleMode, Modifiers};
 use crate::gaze::{self, Pose};
 use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
@@ -168,7 +168,7 @@ pub struct PetView {
     born: Instant,
     /// Float offset (whole cell pixels) the current hit region was built for.
     region_float: i32,
-    /// Recent consecutive clicks (for stalked mode).
+    /// Recent consecutive clicks: only a lone one can open the chat.
     click_streak: u32,
     last_click: Instant,
     /// The slingshot overlay owns the pet right now.
@@ -519,11 +519,33 @@ impl PetView {
         let cursor = platform::cursor_pos();
         let r = platform::window_rect(h);
         self.interrupt_walk(cx);
-        let keys = cx.global::<AppState>().config.slingshot_keys;
-        if !keys.is_empty() && platform::modifiers_down() == keys {
+        let cfg = &cx.global::<AppState>().config;
+        let what = press_action(
+            platform::modifiers_down(),
+            cfg.slingshot_keys,
+            cfg.catch_keys,
+        );
+        if what != Press::Plain {
             self.in_overlay = true;
             self.drag = None;
+            self.pending_click = None;
+            self.click_streak = 0;
             self.last_interaction = Instant::now();
+        }
+        if what == Press::CatchMe {
+            crate::stalked::start(
+                crate::stalked::Start {
+                    pet: self.pet.clone(),
+                    pet_handle: h,
+                    pet_rect: r,
+                    #[cfg(debug_assertions)]
+                    fake_mouse: None,
+                },
+                cx,
+            );
+            return;
+        }
+        if what == Press::Slingshot {
             crate::slingshot::start(
                 crate::slingshot::Launch {
                     pet: self.pet.clone(),
@@ -548,6 +570,22 @@ impl PetView {
             last_step: Instant::now(),
             moved: false,
         });
+    }
+
+    /// Debug builds: "Catch me if you can" without a mouse (`BOTCITO_CATCH`).
+    #[cfg(debug_assertions)]
+    pub fn catch_me(&mut self, mouse: (f32, f32), cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        self.in_overlay = true;
+        crate::stalked::start(
+            crate::stalked::Start {
+                pet: self.pet.clone(),
+                pet_handle: h,
+                pet_rect: platform::window_rect(h),
+                fake_mouse: Some(mouse),
+            },
+            cx,
+        );
     }
 
     /// Debug builds: a slingshot shot without a mouse (`BOTCITO_THROW`).
@@ -707,32 +745,14 @@ impl PetView {
         true
     }
 
-    fn on_click(&mut self, cx: &mut Context<Self>) {
+    fn on_click(&mut self) {
         let now = Instant::now();
         self.last_interaction = now;
-        // Too many clicks in a row annoy it into stalked mode.
-        let needed = cx.global::<AppState>().config.stalked_clicks;
         if now.duration_since(self.last_click) > Duration::from_millis(600) {
             self.click_streak = 0;
         }
         self.last_click = now;
         self.click_streak += 1;
-        if needed > 0 && self.click_streak >= needed {
-            self.click_streak = 0;
-            self.pending_click = None;
-            if let Some(h) = self.handle {
-                self.in_overlay = true;
-                crate::stalked::start(
-                    crate::stalked::Start {
-                        pet: self.pet.clone(),
-                        pet_handle: h,
-                        pet_rect: platform::window_rect(h),
-                    },
-                    cx,
-                );
-                return;
-            }
-        }
         if self.pending_click.take().is_none() && self.click_streak == 1 {
             // Maybe the first half of a double click: `tick` decides.
             self.pending_click = Some(now);
@@ -871,7 +891,7 @@ impl PetView {
                         self.leave_at((r.x, r.y), window, cx);
                     }
                 } else {
-                    self.on_click(cx);
+                    self.on_click();
                 }
             } else {
                 let dx = cursor.0 - drag.cursor_start.0;
@@ -1060,6 +1080,27 @@ impl Render for PetView {
     }
 }
 
+/// What a press on the pet starts, by the modifier keys held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Press {
+    /// A click or a drag.
+    Plain,
+    Slingshot,
+    CatchMe,
+}
+
+pub(crate) fn press_action(held: Modifiers, slingshot: Modifiers, catch_me: Modifiers) -> Press {
+    if held.is_empty() {
+        Press::Plain
+    } else if held == slingshot {
+        Press::Slingshot
+    } else if held == catch_me {
+        Press::CatchMe
+    } else {
+        Press::Plain
+    }
+}
+
 /// What decides whether the pet may follow the mouse at all.
 #[derive(Debug, Clone, Copy)]
 struct GazeGate {
@@ -1069,7 +1110,7 @@ struct GazeGate {
     option_on: bool,
     /// A chat window exists, open (pet inside it) or minimized.
     chat_window: bool,
-    /// Dragged, in the slingshot or stalked overlay, or walking home.
+    /// Dragged, in the slingshot or "Catch me" overlay, or walking home.
     busy: bool,
     /// Asleep or falling asleep.
     asleep: bool,
@@ -1084,6 +1125,24 @@ fn gaze_allowed(g: GazeGate) -> bool {
 mod tests {
     use super::*;
     use crate::pet::row;
+
+    #[test]
+    fn the_keys_held_decide_what_a_press_does() {
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let alt = Modifiers { alt: true, ..none };
+        let both = Modifiers { alt: true, ..ctrl };
+        assert_eq!(press_action(alt, ctrl, alt), Press::CatchMe);
+        assert_eq!(press_action(ctrl, ctrl, alt), Press::Slingshot);
+        // Exactly those keys, not more.
+        assert_eq!(press_action(both, ctrl, alt), Press::Plain);
+        assert_eq!(press_action(none, ctrl, alt), Press::Plain);
+        // Off: an empty set never matches a press without keys.
+        assert_eq!(press_action(none, none, none), Press::Plain);
+        assert_eq!(press_action(alt, ctrl, none), Press::Plain);
+        // Never both: the slingshot wins.
+        assert_eq!(press_action(alt, alt, alt), Press::Slingshot);
+    }
 
     #[test]
     fn gaze_runs_only_for_an_awake_free_v2_pet_with_the_option_on() {

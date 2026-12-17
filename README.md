@@ -41,16 +41,16 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   A very short pull cancels the shot. You can catch it at any moment while it
   is in the air: press on it and it stops falling and follows the mouse like a
   normal drag.
-- **Stalked mode**: click the pet 10 times in a row (configurable) and it gets
-  annoyed: it waves at you, an exclamation mark pops up, and then it runs from the
-  mouse. It tries to stay 10% of the screen width away from the cursor. The
-  closer the cursor gets, the harder it thrusts away, with speed growing
-  exponentially towards its centre. Screen edges repel it, so it curves along
-  them instead of getting cornered. There is no gravity but there is inertia:
-  it shoots off fast and brakes slowly and calmly once it is safe. Its
-  propulsion shows as a rocket flame sized by the thrust, or as a stream of
-  bubbles (configurable). The mode ends when it has calmly stopped, or when you
-  manage to grab it.
+- **Catch me if you can** (*Agarrame si podés*): hold **Alt** (configurable, like
+  the slingshot's keys) and press the pet. It takes off upwards at once and then
+  runs from the mouse. It keeps 20% of the screen width away from the cursor. The
+  closer the cursor gets, the harder it pushes away, with speed growing
+  exponentially towards its centre. Solid edges repel it, so it curves along
+  them instead of getting cornered. It crosses monitors like a thrown pet.
+  There is no gravity but there is inertia. Its propulsion is configurable:
+  *Gas jets* push it in short bursts, like a satellite, and it drifts in
+  between; *Fire* and *Bubbles* push all the time. The mode ends when it has
+  calmly stopped, or when you manage to grab it.
 - Idle mode: *Still*, or *Floating*, where it slowly bobs up and down as if
   hovering in the air while its shadow stays on the ground.
 - Soft drop shadow (can be turned off).
@@ -125,6 +125,7 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_CHAT_ACTIONS` | Comma-separated actions run when the chat opens: `new`, `temporary`, `history` (open the list), `terminal` (Continue in terminal), `model-menu` and `mode-menu` (open those pickers). |
 | `BOTCITO_SLOWMO=8` | Stretch the chat window's open and close transitions. |
 | `BOTCITO_THROW="x,y"` | Shortly after the start, pull the slingshot by that much (logical pixels) and let go. The time between drawn frames is printed when it lands. |
+| `BOTCITO_CATCH="x,y"` | Shortly after the start, begin "Catch me if you can" with a pretend mouse at that offset from the pet (pixels) for 3 s. |
 | `BOTCITO_BRING_BACK=ms` | Use the tray's "Bring the pet back" that long after the start. |
 | `BOTCITO_LAYOUT=file` | Pretend the monitors in this text file, read again all the time, so plugging and unplugging can be tried. One monitor per line, the primary first: `left top right bottom`, the same four for the area without the taskbar, and the scale (`1.5` is 150%). |
 | `BOTCITO_ALLOW_SECOND_INSTANCE=1` | Start even when another Botcito is running. Pair it with a temporary `APPDATA` so the two never share settings, memory or sessions. |
@@ -183,11 +184,13 @@ Right-click the tray icon (Otto's face) to open the menu:
   - **Slingshot (hold while pressing)**: the keys to hold. If none is selected,
     slingshot mode is off.
   - **After a launch**: walk back to the launch point, or stay where it lands.
-  - **Launch range**: all monitors, or stay on its monitor.
+  - **Reach of throws and escapes**: all monitors, or stay on its monitor.
   - **Show trajectory while aiming**: on/off.
-  - **Annoyed after (clicks in a row)**: 3 to 30 clicks, or Off.
+  - **Catch me if you can (hold while pressing)**: the keys to hold. If none is
+    selected, the mode is off. The slingshot and this mode can't share the same
+    keys: a key that would repeat the other one's combination is dimmed.
   - **Escape speed**: 25% to 300%.
-  - **Propulsion**: Fire or Bubbles.
+  - **Escape propulsion**: Gas jets, Fire or Bubbles.
   - **Idle mode**: Still or Floating.
   - **Always on top**, **Soft shadow**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
@@ -325,7 +328,7 @@ src/monitors.rs     where the pet can be: valid positions, edges, the way home
 src/flight.rs       moving and bouncing in an overlay, size per monitor
 src/overlay.rs      shared full-screen overlay window (open, catch, hand back)
 src/slingshot.rs    slingshot overlay: aiming, physics, smoke, sparks
-src/stalked.rs      stalked mode overlay: escaping the mouse, fire/bubbles
+src/stalked.rs      "Catch me if you can" overlay: escaping the mouse, gas/fire/bubbles
 src/windows_ui.rs   Options and About windows
 src/platform.rs     Win32 helpers (no-op fallbacks on other OSes)
 src/config.rs       settings file
@@ -344,9 +347,9 @@ docs/               codex-pet format notes and screenshots
 |--------------------------------------------|--------------------------------------------|
 | ![](docs/screenshots/slingshot-aim.png)    | ![](docs/screenshots/slingshot-sparks.png) |
 
-| Stalked mode: fire                          | Stalked mode: bubbles                          |
-|---------------------------------------------|------------------------------------------------|
-| ![](docs/screenshots/stalked-fire.png)      | ![](docs/screenshots/stalked-bubbles.png)      |
+| Catch me if you can: gas jets | Fire | Bubbles |
+| --- | --- | --- |
+| ![](docs/screenshots/stalked-gas.png) | ![](docs/screenshots/stalked-fire.png) | ![](docs/screenshots/stalked-bubbles.png) |
 
 | Options: personality and memory                              | Memory notice with Undo                                 |
 |--------------------------------------------------------------|---------------------------------------------------------|

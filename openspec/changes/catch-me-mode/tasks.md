@@ -4,25 +4,25 @@ Approved by the owner. Same working rules as `multi-monitor`, which must be done
 
 ## 1. Shared flight
 
-- [ ] 1.1 Add `src/flight.rs` with `Craft` (design D1) and move the slingshot to it. Verify: the slingshot tests, including the same path as the old code on one monitor, still pass.
+- [x] 1.1 Add `src/flight.rs` with `Craft` (design D1) and move the slingshot to it. Verify: the slingshot tests, including the same path as the old code on one monitor, still pass.
 
 ## 2. Starting the mode
 
-- [ ] 2.1 Add `catch_keys` and `catch_propulsion`, and read old files (design D2, D3). Verify with unit tests: an old file with clicks, with clicks off, with bubbles, with fire, a file with the same keys for both, and a round trip.
-- [ ] 2.2 Start on the press with the keys, and remove click counting. Ignore that press in the open chat. Verify with a unit test of the rule that picks what a press does.
+- [x] 2.1 Add `catch_keys` and `catch_propulsion`, and read old files (design D2, D3). Verify with unit tests: an old file with clicks, with clicks off, with bubbles, with fire, a file with the same keys for both, and a round trip.
+- [x] 2.2 Start on the press with the keys, and remove click counting. Ignore that press in the open chat. Verify with a unit test of the rule that picks what a press does.
 
 ## 3. Escaping
 
-- [ ] 3.1 Move the escape rules to a part without a window, over `Craft`, with the new distances and the take-off; remove the "!" and the pause (design D4, D5). Verify with unit tests: it starts to move at twice the old distance; it takes off upwards with every propulsion; it bounces when there is no room above; it crosses to the other monitor only with "All monitors"; it never leaves the travel area.
-- [ ] 3.2 Gas jets (design D4). Verify with unit tests: there are pushes and drifts, each push goes away from the mouse, and it stops once safe.
-- [ ] 3.3 Corners. Verify with a unit test that, for each propulsion, each corner of the owner's monitors and several mouse positions and approaches, the pet reaches its safe distance and the mode ends.
-- [ ] 3.4 Draw the jets with the shared smoke. Verify by running it and with a screenshot.
+- [x] 3.1 Move the escape rules to a part without a window, over `Craft`, with the new distances and the take-off; remove the "!" and the pause (design D4, D5). Verify with unit tests: it starts to move at twice the old distance; it takes off upwards with every propulsion; it bounces when there is no room above; it crosses to the other monitor only with "All monitors"; it never leaves the travel area.
+- [x] 3.2 Gas jets (design D4). Verify with unit tests: there are pushes and drifts, each push goes away from the mouse, and it stops once safe.
+- [x] 3.3 Corners. Verify with a unit test that, for each propulsion, each corner of the owner's monitors and several mouse positions and approaches, the pet reaches its safe distance and the mode ends.
+- [x] 3.4 Draw the jets with the shared smoke. Verify by running it and with a screenshot.
 
 ## 4. Recipe, Options and docs
 
-- [ ] 4.1 Add the action `stalked_thrusters` (design D6) to the recipes and to both bundled files. Verify: the recipe tests pass, and a pet without files gets the default.
+- [x] 4.1 Add the action `stalked_thrusters` (design D6) to the recipes and to both bundled files. Verify: the recipe tests pass, and a pet without files gets the default.
 - [ ] 4.2 Options: the keys row with dimmed buttons and its line, "Gas jets", and the range label for both. Remove the clicks row and its texts. Verify: the locale test passes, plus a screenshot in each language.
-- [ ] 4.3 Update `README.md`, `PRODUCT.md`, `docs/pet-recipes.md` and `docs/codex-pet-format.md`. Verify: no text mentions the repeated clicks or the "!".
+- [x] 4.3 Update `README.md`, `PRODUCT.md`, `docs/pet-recipes.md` and `docs/codex-pet-format.md`. Verify: no text mentions the repeated clicks or the "!".
 
 ## 5. Final check
 

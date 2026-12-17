@@ -26,7 +26,7 @@ Approved by the owner with the answers in `design.md`. All builds and tests use 
 
 - [x] 4.1 Add the layout timer with settling (design D7) as a pure value fed with readings. Verify with unit tests: one change, several in a row, back to the original before settling, and an empty list.
 - [x] 4.2 Handle a settled change when resting, asleep, walking and dragging, with the saved position kept (design D6, D7). Verify with unit tests of the rule: unplug and return, moved meanwhile, restarted meanwhile, no saved position, and walking home.
-- [ ] 4.3 Add `Outcome::Interrupted` for the slingshot and stalked overlays. Verify with a debug-only simulated layout change during aim, flight and stalked: the overlay closes and the pet is visible.
+- [x] 4.3 Add `Outcome::Interrupted` for the slingshot and stalked overlays. Verify with a debug-only simulated layout change during aim, flight and stalked: the overlay closes and the pet is visible.
 - [x] 4.4 Apply `nearest_inside` after a drop and a size change. Verify with unit tests: 10% visible moves and is saved, 40% stays.
 
 ## 5. Chat

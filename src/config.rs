@@ -26,17 +26,26 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
+    /// Whether `new` repeats a combination that another mode uses.
+    pub fn taken(new: Modifiers, other: Modifiers) -> bool {
+        !new.is_empty() && new == other
+    }
+
     pub fn is_empty(&self) -> bool {
         !(self.ctrl || self.alt || self.shift || self.meta)
     }
 }
 
-/// Visual effect of the pet's propulsion in stalked mode.
+/// What pushes the pet in "Catch me if you can".
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Thruster {
+    /// Short jets like a satellite's, drifting in between.
     #[default]
+    Gas,
+    /// A continuous push, drawn as a flame...
     Fire,
+    /// ...or as bubbles.
     Bubbles,
 }
 
@@ -51,8 +60,6 @@ pub enum FlightRange {
     Monitor,
 }
 
-pub const MIN_STALKED_CLICKS: u32 = 3;
-pub const MAX_STALKED_CLICKS: u32 = 30;
 pub const MIN_STALKED_SPEED: u32 = 25;
 pub const MAX_STALKED_SPEED: u32 = 300;
 
@@ -102,15 +109,18 @@ pub struct Config {
     pub slingshot_keys: Modifiers,
     /// After a slingshot launch, walk back to where it was (true) or stay where it landed.
     pub slingshot_return_home: bool,
-    /// Where a thrown pet can go.
+    /// Where a thrown or escaping pet can go.
     pub slingshot_range: FlightRange,
     /// Show the dotted trajectory preview while aiming.
     pub slingshot_trajectory: bool,
-    /// Consecutive clicks that annoy the pet into stalked mode; 0 = off.
-    pub stalked_clicks: u32,
-    /// Escape speed in stalked mode, percent of the default.
+    /// Keys that must be held while pressing the pet to start "Catch me if you
+    /// can". Never the same as `slingshot_keys` (unless both are empty).
+    pub catch_keys: Modifiers,
+    /// Escape speed in "Catch me if you can", percent of the default.
     pub stalked_speed: u32,
-    pub stalked_effect: Thruster,
+    /// A new name on purpose: the old `stalked_effect` had no gas, and an older
+    /// Botcito would reject the whole file over an unknown value.
+    pub catch_propulsion: Thruster,
     pub always_on_top: bool,
     pub shadow: bool,
     pub start_with_windows: bool,
@@ -170,9 +180,12 @@ impl Default for Config {
             slingshot_return_home: true,
             slingshot_range: FlightRange::All,
             slingshot_trajectory: true,
-            stalked_clicks: 10,
+            catch_keys: Modifiers {
+                alt: true,
+                ..Default::default()
+            },
             stalked_speed: 100,
-            stalked_effect: Thruster::Fire,
+            catch_propulsion: Thruster::Gas,
             always_on_top: true,
             shadow: true,
             start_with_windows: false,
@@ -197,20 +210,35 @@ impl Config {
         Self::dir().join("config.json")
     }
 
+    /// Reads a settings file, also one from before "Catch me if you can".
+    fn from_json(text: &str) -> Option<Self> {
+        let file: serde_json::Value = serde_json::from_str(text).ok()?;
+        let mut cfg: Config = serde_json::from_str(text).ok()?;
+        if file.get("catch_keys").is_none() && file.get("stalked_clicks") == Some(&0.into()) {
+            // The user had turned the mode off.
+            cfg.catch_keys = Modifiers::default();
+        }
+        if file.get("catch_propulsion").is_none()
+            && file.get("stalked_effect") == Some(&"bubbles".into())
+        {
+            cfg.catch_propulsion = Thruster::Bubbles;
+        }
+        if cfg.catch_keys == cfg.slingshot_keys {
+            // The slingshot keeps the keys.
+            cfg.catch_keys = Modifiers::default();
+        }
+        Some(cfg)
+    }
+
     pub fn load() -> Self {
-        let mut cfg: Config = std::fs::read_to_string(Self::path())
+        let mut cfg = std::fs::read_to_string(Self::path())
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| Self::from_json(&s))
             .unwrap_or_default();
         cfg.scale = cfg.scale.clamp(MIN_SCALE, MAX_SCALE);
         cfg.sleep_after_secs = cfg
             .sleep_after_secs
             .clamp(MIN_SLEEP_MINUTES * 60, MAX_SLEEP_MINUTES * 60);
-        if cfg.stalked_clicks != 0 {
-            cfg.stalked_clicks = cfg
-                .stalked_clicks
-                .clamp(MIN_STALKED_CLICKS, MAX_STALKED_CLICKS);
-        }
         cfg.stalked_speed = cfg
             .stalked_speed
             .clamp(MIN_STALKED_SPEED, MAX_STALKED_SPEED);
@@ -272,6 +300,69 @@ mod tests {
             let back: Config = serde_json::from_str(&json).unwrap();
             assert_eq!(back, cfg);
         }
+    }
+
+    #[test]
+    fn files_from_before_catch_me_load_with_the_new_trigger() {
+        let load = |extra: &str| {
+            let text = format!(r#"{{"bundled_pet":"gesia","stalked_speed":75{extra}}}"#);
+            let cfg = Config::from_json(&text).unwrap();
+            assert_eq!((cfg.bundled_pet.as_str(), cfg.stalked_speed), ("gesia", 75));
+            (cfg.catch_keys, cfg.catch_propulsion)
+        };
+        let alt = Config::default().catch_keys;
+        assert!(alt.alt && !alt.ctrl && !alt.shift && !alt.meta);
+        let off = Modifiers::default();
+        assert_eq!(load(""), (alt, Thruster::Gas));
+        assert_eq!(
+            load(r#","stalked_clicks":10,"stalked_effect":"fire""#),
+            (alt, Thruster::Gas)
+        );
+        assert_eq!(
+            load(r#","stalked_clicks":0,"stalked_effect":"bubbles""#),
+            (off, Thruster::Bubbles)
+        );
+        // The new fields win over the old ones.
+        let shift = Modifiers { shift: true, ..off };
+        assert_eq!(
+            load(
+                r#","stalked_clicks":0,"stalked_effect":"bubbles","catch_keys":{"shift":true},"catch_propulsion":"fire""#
+            ),
+            (shift, Thruster::Fire)
+        );
+        let cfg = Config::default();
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(!json.contains("stalked_clicks") && !json.contains("stalked_effect"));
+        assert_eq!(Config::from_json(&json), Some(cfg));
+    }
+
+    #[test]
+    fn the_slingshot_keeps_keys_set_for_both() {
+        for file in [
+            r#"{"slingshot_keys":{"alt":true},"catch_keys":{"alt":true}}"#,
+            // An old file: Alt is the mode's default.
+            r#"{"slingshot_keys":{"alt":true},"stalked_clicks":10}"#,
+        ] {
+            let cfg = Config::from_json(file).unwrap();
+            assert!(cfg.slingshot_keys.alt, "{file}");
+            assert!(cfg.catch_keys.is_empty(), "{file}");
+        }
+        // Both off is fine.
+        let cfg = Config::from_json(r#"{"slingshot_keys":{},"catch_keys":{}}"#).unwrap();
+        assert!(cfg.slingshot_keys.is_empty() && cfg.catch_keys.is_empty());
+    }
+
+    #[test]
+    fn a_combination_in_use_is_taken() {
+        let alt = Config::default().catch_keys;
+        let ctrl_alt = Modifiers { ctrl: true, ..alt };
+        assert!(Modifiers::taken(alt, alt));
+        assert!(!Modifiers::taken(ctrl_alt, alt));
+        // Turning both off is allowed.
+        assert!(!Modifiers::taken(
+            Modifiers::default(),
+            Modifiers::default()
+        ));
     }
 
     #[test]

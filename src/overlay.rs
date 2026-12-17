@@ -1,4 +1,4 @@
-//! Shared plumbing for the full-screen effect overlays (slingshot, stalked mode).
+//! Shared plumbing for the full-screen effect overlays (slingshot, "Catch me if you can").
 //!
 //! An overlay is a transparent, topmost window covering one monitor or all of
 //! them (see `monitors::Travel`). It ignores the mouse except right over the pet (so the pet can be
@@ -9,8 +9,9 @@ use crate::app::AppState;
 use crate::pet_view::PetView;
 use crate::platform::{self, Handle, Rect};
 use gpui::{
-    App, AppContext, Bounds, Context, Render, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, point, px, size,
+    App, AppContext, Bounds, BoxShadow, Context, Div, Hsla, Render, Styled, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
+    px, size,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,7 +25,7 @@ pub enum Outcome {
     Landed { x: i32, y: i32, home: (i32, i32) },
     /// Grabbed with the mouse: continue as a regular drag from `cursor`.
     Caught { x: i32, y: i32, cursor: (i32, i32) },
-    /// Calmly stopped here (end of stalked mode).
+    /// Calmly stopped here (end of "Catch me if you can").
     Settled { x: i32, y: i32 },
     /// The monitors changed (or the pet was called back): it goes to the place
     /// where a resting pet belongs.
@@ -76,6 +77,23 @@ pub fn open<V: Render + 'static>(
         }
     })
     .detach();
+}
+
+/// A round, blurred puff of smoke or gas, `size` logical px across, centred at
+/// `(x, y)` (logical px). `glow` is the colour of its soft border.
+pub fn smoke_puff(x: f32, y: f32, size: f32, color: Hsla, glow: Hsla) -> Div {
+    div()
+        .absolute()
+        .left(px(x - size / 2.))
+        .top(px(y - size / 2.))
+        .size(px(size))
+        .rounded_full()
+        .bg(color)
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(0.), glow)
+                .blur_radius(px(size * 0.9))
+                .spread_radius(px(size * 0.15)),
+        ])
 }
 
 /// Closes the overlay window and gives the pet back to the pet window.

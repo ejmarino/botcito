@@ -4,8 +4,8 @@ use crate::app::{self, AppState};
 use crate::claude::credentials;
 use crate::config::{
     AUTO_WAKE_CHOICES, ClaudeMode, Config, DRAG_FPS_CHOICES, FlightRange, IdleMode, MAX_BLINK_SECS,
-    MAX_SCALE, MAX_SLEEP_MINUTES, MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE,
-    MIN_SLEEP_MINUTES, MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
+    MAX_SCALE, MAX_SLEEP_MINUTES, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
+    MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
 use crate::i18n::{self, t, tf};
 
@@ -87,6 +87,63 @@ fn row(label: String, control: impl IntoElement) -> impl IntoElement {
         .border_color(divider())
         .child(div().text_color(text_color()).child(label))
         .child(control)
+}
+
+/// The row that picks the modifier keys of a mode, and a line under it when
+/// some key is dimmed because it would give the `other` mode's combination.
+fn keys_rows(
+    label: String,
+    id: &'static str,
+    keys: Modifiers,
+    other: Modifiers,
+    field: fn(&mut Config) -> &mut Modifiers,
+) -> Vec<AnyElement> {
+    type Flip = fn(&mut Modifiers);
+    let all: [(&'static str, bool, Flip); 4] = [
+        ("Ctrl", keys.ctrl, |m| m.ctrl = !m.ctrl),
+        ("Alt", keys.alt, |m| m.alt = !m.alt),
+        ("Shift", keys.shift, |m| m.shift = !m.shift),
+        ("Win", keys.meta, |m| m.meta = !m.meta),
+    ];
+    let mut any_taken = false;
+    let mut buttons = div().flex().items_center().gap_1();
+    for (i, (name, on, flip)) in all.into_iter().enumerate() {
+        let mut new = keys;
+        flip(&mut new);
+        let taken = Modifiers::taken(new, other);
+        any_taken |= taken;
+        buttons = buttons.child(div().when(taken, |d| d.opacity(0.35)).child(button(
+            (id, i),
+            name,
+            on,
+            move |_, _, cx| {
+                if !taken {
+                    app::update_config(cx, |c| flip(field(c)));
+                }
+            },
+        )));
+    }
+    if keys.is_empty() {
+        buttons = buttons.child(
+            div()
+                .pl_1()
+                .text_size(px(12.))
+                .text_color(muted())
+                .child(t("options.disabled")),
+        );
+    }
+    let mut out = vec![row(label, buttons).into_any_element()];
+    if any_taken {
+        out.push(
+            div()
+                .pt_1()
+                .text_size(px(12.))
+                .text_color(muted())
+                .child(t("options.keys_taken"))
+                .into_any_element(),
+        );
+    }
+    out
 }
 
 /// On/off switch: a pill with a sliding knob.
@@ -682,37 +739,13 @@ impl Render for OptionsView {
         );
 
         // Slingshot: modifier keys (multi-select) and what happens after landing.
-        let keys = cfg.slingshot_keys;
-        let key_button =
-            |id: &'static str, label: &'static str, on: bool, flip: fn(&mut Modifiers)| {
-                button(id, label, on, move |_, _, cx| {
-                    app::update_config(cx, |c| flip(&mut c.slingshot_keys))
-                })
-            };
-        let mut key_row = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(key_button("key-ctrl", "Ctrl", keys.ctrl, |m| {
-                m.ctrl = !m.ctrl
-            }))
-            .child(key_button("key-alt", "Alt", keys.alt, |m| m.alt = !m.alt))
-            .child(key_button("key-shift", "Shift", keys.shift, |m| {
-                m.shift = !m.shift
-            }))
-            .child(key_button("key-meta", "Win", keys.meta, |m| {
-                m.meta = !m.meta
-            }));
-        if keys.is_empty() {
-            key_row = key_row.child(
-                div()
-                    .pl_1()
-                    .text_size(px(12.))
-                    .text_color(muted())
-                    .child(t("options.disabled")),
-            );
-        }
-        children.push(row(t("options.slingshot_keys"), key_row).into_any_element());
+        children.extend(keys_rows(
+            t("options.slingshot_keys"),
+            "key",
+            cfg.slingshot_keys,
+            cfg.catch_keys,
+            |c| &mut c.slingshot_keys,
+        ));
         let home = cfg.slingshot_return_home;
         children.push(
             row(
@@ -768,38 +801,14 @@ impl Render for OptionsView {
             .into_any_element(),
         );
 
-        // Stalked mode
-        let clicks_label = if cfg.stalked_clicks == 0 {
-            t("options.off_short")
-        } else {
-            tf("options.clicks", &[("n", &cfg.stalked_clicks.to_string())])
-        };
-        children.push(
-            row(
-                t("options.stalked_clicks"),
-                stepper(
-                    "stalked-clicks",
-                    clicks_label,
-                    |cx| {
-                        app::update_config(cx, |c| {
-                            c.stalked_clicks = match c.stalked_clicks {
-                                n if n <= MIN_STALKED_CLICKS => 0,
-                                n => n - 1,
-                            }
-                        })
-                    },
-                    |cx| {
-                        app::update_config(cx, |c| {
-                            c.stalked_clicks = match c.stalked_clicks {
-                                0 => MIN_STALKED_CLICKS,
-                                n => (n + 1).min(MAX_STALKED_CLICKS),
-                            }
-                        })
-                    },
-                ),
-            )
-            .into_any_element(),
-        );
+        // "Catch me if you can"
+        children.extend(keys_rows(
+            t("options.catch_keys"),
+            "catch-key",
+            cfg.catch_keys,
+            cfg.slingshot_keys,
+            |c| &mut c.catch_keys,
+        ));
         children.push(
             row(
                 t("options.stalked_speed"),
@@ -824,24 +833,34 @@ impl Render for OptionsView {
             )
             .into_any_element(),
         );
-        let effect = cfg.stalked_effect;
+        let effect_button = |id: &'static str, label: String, effect: Thruster| {
+            button(
+                id,
+                label,
+                cfg.catch_propulsion == effect,
+                move |_, _, cx| app::update_config(cx, |c| c.catch_propulsion = effect),
+            )
+        };
         children.push(
             row(
                 t("options.stalked_effect"),
                 div()
                     .flex()
                     .gap_1()
-                    .child(button(
+                    .child(effect_button(
+                        "fx-gas",
+                        t("options.effect_gas"),
+                        Thruster::Gas,
+                    ))
+                    .child(effect_button(
                         "fx-fire",
                         t("options.effect_fire"),
-                        effect == Thruster::Fire,
-                        |_, _, cx| app::update_config(cx, |c| c.stalked_effect = Thruster::Fire),
+                        Thruster::Fire,
                     ))
-                    .child(button(
+                    .child(effect_button(
                         "fx-bubbles",
                         t("options.effect_bubbles"),
-                        effect == Thruster::Bubbles,
-                        |_, _, cx| app::update_config(cx, |c| c.stalked_effect = Thruster::Bubbles),
+                        Thruster::Bubbles,
                     )),
             )
             .into_any_element(),

@@ -40,6 +40,7 @@ const MIN_PULL: f32 = 12.0;
 const MAX_FLIGHT: Duration = Duration::from_secs(15);
 
 pub use crate::overlay::Outcome;
+use crate::overlay::smoke_puff;
 
 pub struct Launch {
     pub pet: Rc<Pet>,
@@ -588,20 +589,8 @@ impl Render for SlingshotView {
             let size = s.size * (1.0 + 2.4 * t);
             let alpha = 0.30 * (1.0 - t) * (1.0 - t);
             let color = hsla(0.08, 0.08, 0.86 - 0.12 * t, alpha);
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(px(l(s.x - size / 2.)))
-                    .top(px(l(s.y - size / 2.)))
-                    .size(px(l(size)))
-                    .rounded_full()
-                    .bg(color)
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(0.), hsla(0.08, 0.08, 0.9, alpha * 0.7))
-                            .blur_radius(px(l(size * 0.9)))
-                            .spread_radius(px(l(size * 0.15))),
-                    ]),
-            );
+            let glow = hsla(0.08, 0.08, 0.9, alpha * 0.7);
+            root = root.child(smoke_puff(l(s.x), l(s.y), l(size), color, glow));
         }
 
         let mut lines: Vec<Line> = Vec::new();

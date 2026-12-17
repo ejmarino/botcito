@@ -20,7 +20,7 @@ an internal tool.
 Botcito is a desktop pet that lives above the user's windows and loads pets in
 the codex-pet format (the pets made for OpenAI Codex). It ships with two bundled
 pets, Otto and Gesia. The pet is playful company first: it idles, blinks, sleeps,
-can be dragged, launched with a slingshot, and runs from the cursor when annoyed.
+can be dragged, launched with a slingshot, and plays catch with the cursor.
 
 Next step (branch `feature/chat-window`): the pet becomes a conversational
 assistant. A chat window lets the user talk to the pet; later the pet is backed
@@ -39,8 +39,8 @@ character on the desktop rather than launching a chat client.
 - By default it sits in the bottom-right corner above the taskbar; the user can
   drag it anywhere and the position persists.
 - Existing click semantics: click wakes a sleeping pet; click while awake makes
-  it wave; 10 rapid clicks in a row (configurable) trigger stalked mode;
-  Ctrl+press (configurable) starts the slingshot.
+  it wave; Ctrl+press (configurable) starts the slingshot; Alt+press
+  (configurable) starts "Catch me if you can".
 - Tray icon with Options, About and Quit. Settings live in
   `%APPDATA%\botcito\config.json`. UI in English and Spanish (follows Windows).
 

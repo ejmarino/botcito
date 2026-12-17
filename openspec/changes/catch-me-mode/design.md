@@ -32,12 +32,14 @@ The new propulsion is saved in a new field, `catch_propulsion`. An older Botcito
 ### D4. Propulsion
 "Gas jets" is a third choice in the existing row, not a separate setting. A separate one would leave Fire and Bubbles with no meaning while the jets are on. Choosing Fire or Bubbles is choosing today's way of escaping.
 
-Both ways compute the same wanted speed: away from the mouse, bent by the solid edges, exponential with closeness. They differ in how they reach it:
+Both ways compute the same wanted speed: away from the mouse, bent by the solid edges, exponential with closeness. Between the mouse and an edge the two can cancel out. Then the pet slips out sideways, always to the same side until it is safe; the tests found corners where it stayed trapped without this. They differ in how they reach the wanted speed:
 
 | | Fire, Bubbles | Gas jets |
 |---|---|---|
 | Push | Continuous, as today | Bursts of 40 to 140 ms, then 50 to 130 ms with no push, shorter when the mouse is close |
-| When safe | Continuous soft brake | A small jet every 0.28 s that takes off part of the speed |
+| When safe | Continuous soft brake | A small jet every 0.28 s that takes off half of the speed |
+
+Each jet makes 60% of the wanted change, so reaching the speed takes a few of them and reads as bursts.
 
 Jets are drawn with the slingshot's smoke, moved to `overlay::smoke_puff`: small fast puffs that widen and fade. After a push, a tiny puff sometimes comes out of one side, as if correcting the attitude. It does not change the movement.
 
@@ -47,7 +49,7 @@ Jets are drawn with the slingshot's smoke, moved to `overlay::smoke_puff`: small
 |----------|--------|-----|
 | `SAFE_FRACTION`: safe distance, share of the work area's width | 0.10 (192 px of 1920) | 0.20 (384 px of 1920) |
 | `EDGE_FRACTION`: distance at which a solid edge starts to push | 0.09 (tied to the safe distance) | 0.09 (its own constant) |
-| `TAKEOFF_SPEED`, `TAKEOFF_FOR` | None | 1500 px/s upwards for 0.22 s, about 330 px |
+| `TAKEOFF_SPEED`, `TAKEOFF_FOR` | None | 1300 px/s upwards for 0.2 s, 260 px: about one and a half times the height of the pet at 80% |
 | Pause before escaping | 0.7 s with "!" | None |
 | Top speed at 100% | 3200 px/s | Same |
 

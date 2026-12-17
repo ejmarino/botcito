@@ -353,7 +353,6 @@ impl Travel {
     }
 
     /// Width of the work area of the monitor under the point.
-    #[allow(dead_code)] // used by `catch-me-mode`
     pub fn work_width_at(&self, p: (f32, f32)) -> Option<f32> {
         self.monitor_at(p).map(|m| m.work_w)
     }
@@ -469,7 +468,6 @@ impl Area {
     }
 
     /// Free distance in front of `body` along an axis, at most `max`.
-    #[allow(dead_code)] // used by `catch-me-mode`
     pub fn gap(&self, body: Extent, axis: Axis, max: f32) -> f32 {
         self.slide(body, axis, max).0.abs()
     }
@@ -513,8 +511,30 @@ impl Area {
     /// the offsets to walk to in order, ending with `(dx, dy)`. Straight when
     /// nothing is in the way, or when there is no way round.
     pub fn route(&self, body: Extent, dx: f32, dy: f32) -> Vec<(f32, f32)> {
+        // Windows sit on whole pixels, so both ends may be a hair inside
+        // something solid: look for the way between the free places next to them.
+        let near = |b: Extent| {
+            self.nearest(b, |_| true)
+                .filter(|n| (n.l - b.l).abs() <= 1. && (n.t - b.t).abs() <= 1.)
+        };
+        let (Some(a), Some(b)) = (near(body), near(body.moved(dx, dy))) else {
+            return vec![(dx, dy)];
+        };
+        let shift = (a.l - body.l, a.t - body.t);
+        let mut path: Vec<_> = self
+            .route_between(a, b.l - a.l, b.t - a.t)
+            .into_iter()
+            .map(|p| (p.0 + shift.0, p.1 + shift.1))
+            .collect();
+        path.pop();
+        path.push((dx, dy));
+        path
+    }
+
+    /// [`route`](Self::route) between two free places.
+    fn route_between(&self, body: Extent, dx: f32, dy: f32) -> Vec<(f32, f32)> {
         let goal = (dx, dy);
-        if self.clear(body, dx, dy) || !self.contains(body) || !self.contains(body.moved(dx, dy)) {
+        if self.clear(body, dx, dy) {
             return vec![goal];
         }
         // Shortest way over the positions where the body touches an edge.
@@ -957,6 +977,9 @@ pub(crate) mod tests {
         assert_eq!(check_route(&a, body(2500., 500.), -2000., 100.), 1);
         // From the floor of the portrait monitor to the primary's floor.
         assert_eq!(check_route(&a, body(2500., 1157.), -2000., -225.), 2);
+        // The same with both ends rounded half a pixel into the floor.
+        let path = a.route(body(2500., 1157.5), -2000., -225.);
+        assert_eq!((path.len(), path[1]), (2, (-2000., -225.)));
         // From its top, down and through.
         assert_eq!(check_route(&a, body(2000., -600.), -1900., 700.), 2);
         // Two openings in an L.

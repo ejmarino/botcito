@@ -145,7 +145,7 @@ Home stays the release point, moved inside the travel area. It is saved at landi
 
 | Key | English | Spanish |
 |-----|---------|---------|
-| `options.slingshot_range` | Launch range | Alcance del tiro |
+| `options.slingshot_range` | Launch range (then changed by `catch-me-mode`) | Alcance del tiro |
 | `options.range_all` | All monitors | Todos los monitores |
 | `options.range_monitor` | Stay on its monitor | Quedarse en su monitor |
 | `tray.bring_back` | Bring the pet back | Traer la mascota |

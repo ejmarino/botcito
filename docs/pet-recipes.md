@@ -57,7 +57,7 @@ How a recipe plays:
 - with no loop: the intro once, then the action finishes (or holds its last frame with `"hold": true`);
 - when asked to end (typing): the outro once, from that moment.
 
-**Speed-driven actions** (dragging, slingshot flight, stalked escape) advance one frame per distance or speed, not per time. They take only `row` and `loop`, and only the order of the frames counts. A frame may be a bare column (`[0, 1, 2, 3]`), or `[column, ms]` with the ms ignored.
+**Speed-driven actions** (dragging, slingshot flight, escaping with fire or bubbles) advance one frame per distance or speed, not per time. They take only `row` and `loop`, and only the order of the frames counts. A frame may be a bare column (`[0, 1, 2, 3]`), or `[column, ms]` with the ms ignored.
 
 **Gaze** (following the mouse with the v2 look poses) has its own shape:
 
@@ -93,10 +93,11 @@ The 16 look poses themselves are rows 9-10 of the format and cannot be remapped.
 | `slingshot_aim` | waving | loop 0-3: 140, 140, 140, 280 (guide) | being pulled back |
 | `slingshot_flight_right`, `slingshot_flight_left` | running-right, running-left | loop 0-7 (speed-driven) | flying |
 | `slingshot_landed` | failed | intro `[5, 700]`, hold | knocked out after landing |
-| `stalked_annoyed` | waving | loop 0-3: 140, 140, 140, 280 (guide) | annoyed, or escaping slowly |
-| `stalked_escape_right`, `stalked_escape_left` | running-right, running-left | loop 0-7 (speed-driven) | escaping fast |
+| `stalked_annoyed` | waving | loop 0-3: 140, 140, 140, 280 (guide) | "Catch me if you can" with fire or bubbles: escaping slowly |
+| `stalked_escape_right`, `stalked_escape_left` | running-right, running-left | loop 0-7 (speed-driven) | "Catch me if you can" with fire or bubbles: escaping fast |
+| `stalked_thrusters` | jumping | loop 1, 2, 3, 2: 180, 260, 180, 260 | "Catch me if you can" with the gas jets: floating, the whole time |
 
-The chat's idle state uses `rest` and `blink`. With the default recipes, the slingshot flight and stalked escape cycle only through the cells the sheet has drawn in that row.
+The chat's idle state uses `rest` and `blink`. With the default recipes, the slingshot flight and the `stalked_*` escapes and thrusters cycle only through the cells the sheet has drawn in that row.
 
 ### Writing in the chat
 
@@ -172,7 +173,8 @@ The bundled Otto's `animations.json`. It spells out every action, so it is a goo
 
     "stalked_annoyed":      { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
     "stalked_escape_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
-    "stalked_escape_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] }
+    "stalked_escape_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
+    "stalked_thrusters":    { "row": "jumping", "loop": [[1, 180], [2, 260], [3, 180], [2, 260]] }
   }
 }
 ```
