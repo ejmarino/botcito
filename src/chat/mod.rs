@@ -14,6 +14,7 @@ mod markdown;
 mod pickers;
 mod select;
 mod sessions_ui;
+mod textnav;
 mod theme;
 
 use crate::app::AppState;

@@ -1,7 +1,7 @@
 //! Multi-line text field with soft wrapping, selection, clipboard and IME,
 //! adapted from gpui's `input` example. Enter submits; Shift+Enter breaks the line.
 
-use super::theme;
+use super::{textnav, theme};
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
@@ -34,8 +34,27 @@ actions!(
         Submit,
         Newline,
         MenuTab,
+        SelectHome,
+        SelectEnd,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        PageUp,
+        PageDown,
+        SelectPageUp,
+        SelectPageDown,
+        DocStart,
+        DocEnd,
+        SelectDocStart,
+        SelectDocEnd,
+        DeleteWordLeft,
+        DeleteWordRight,
     ]
 );
+
+/// Lines moved by PageUp / PageDown (about what the input shows at most).
+const PAGE_LINES: f32 = 6.;
 
 const CONTEXT: &str = "ChatInput";
 pub const LINE_HEIGHT: f32 = 21.;
@@ -64,6 +83,23 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Submit, c),
         KeyBinding::new("shift-enter", Newline, c),
         KeyBinding::new("tab", MenuTab, c),
+        // The usual Windows text box keys.
+        KeyBinding::new("shift-home", SelectHome, c),
+        KeyBinding::new("shift-end", SelectEnd, c),
+        KeyBinding::new("ctrl-left", WordLeft, c),
+        KeyBinding::new("ctrl-right", WordRight, c),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, c),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, c),
+        KeyBinding::new("pageup", PageUp, c),
+        KeyBinding::new("pagedown", PageDown, c),
+        KeyBinding::new("shift-pageup", SelectPageUp, c),
+        KeyBinding::new("shift-pagedown", SelectPageDown, c),
+        KeyBinding::new("ctrl-home", DocStart, c),
+        KeyBinding::new("ctrl-end", DocEnd, c),
+        KeyBinding::new("ctrl-shift-home", SelectDocStart, c),
+        KeyBinding::new("ctrl-shift-end", SelectDocEnd, c),
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, c),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, c),
     ]);
 }
 
@@ -231,19 +267,154 @@ impl TextInput {
         self.select_to(self.content.len(), window, cx)
     }
 
+    /// Start and end of the visual (wrapped) line holding `offset`; the
+    /// unwrapped line when there is no layout yet.
+    fn line_bounds(&self, offset: usize) -> (usize, usize) {
+        let logical = (
+            textnav::line_start(&self.content, offset),
+            textnav::line_end(&self.content, offset),
+        );
+        let Some(p) = self.position_for(offset) else {
+            return logical;
+        };
+        let y = p.y + px(LINE_HEIGHT / 2.);
+        let start = self.index_at(point(px(0.), y)).max(logical.0);
+        let end = self.index_at(point(px(100_000.), y)).min(logical.1);
+        if start <= offset && offset <= end {
+            (start, end)
+        } else {
+            logical
+        }
+    }
+
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
-        let start = self.content[..self.cursor_offset()]
-            .rfind('\n')
-            .map_or(0, |i| i + 1);
+        let (start, _) = self.line_bounds(self.cursor_offset());
         self.move_to(start, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        let from = self.cursor_offset();
-        let end = self.content[from..]
-            .find('\n')
-            .map_or(self.content.len(), |i| from + i);
+        let (_, end) = self.line_bounds(self.cursor_offset());
         self.move_to(end, window, cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
+        let (start, _) = self.line_bounds(self.cursor_offset());
+        self.select_to(start, window, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
+        let (_, end) = self.line_bounds(self.cursor_offset());
+        self.select_to(end, window, cx);
+    }
+
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let to = textnav::word_left(&self.content, self.cursor_offset());
+        self.move_to(to, window, cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let to = textnav::word_right(&self.content, self.cursor_offset());
+        self.move_to(to, window, cx);
+    }
+
+    fn select_word_left(
+        &mut self,
+        _: &SelectWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let to = textnav::word_left(&self.content, self.cursor_offset());
+        self.select_to(to, window, cx);
+    }
+
+    fn select_word_right(
+        &mut self,
+        _: &SelectWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let to = textnav::word_right(&self.content, self.cursor_offset());
+        self.select_to(to, window, cx);
+    }
+
+    fn page_up(&mut self, _: &PageUp, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.vertical(self.cursor_offset(), -PAGE_LINES);
+        self.move_to(to, window, cx);
+    }
+
+    fn page_down(&mut self, _: &PageDown, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.vertical(self.cursor_offset(), PAGE_LINES);
+        self.move_to(to, window, cx);
+    }
+
+    fn select_page_up(&mut self, _: &SelectPageUp, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.vertical(self.cursor_offset(), -PAGE_LINES);
+        self.select_to(to, window, cx);
+    }
+
+    fn select_page_down(
+        &mut self,
+        _: &SelectPageDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let to = self.vertical(self.cursor_offset(), PAGE_LINES);
+        self.select_to(to, window, cx);
+    }
+
+    fn doc_start(&mut self, _: &DocStart, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+    }
+
+    fn doc_end(&mut self, _: &DocEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), window, cx);
+    }
+
+    fn select_doc_start(
+        &mut self,
+        _: &SelectDocStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(0, window, cx);
+    }
+
+    fn select_doc_end(&mut self, _: &SelectDocEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), window, cx);
+    }
+
+    /// Ctrl+Backspace: delete the selection, or back to the start of the word.
+    fn delete_word_left(
+        &mut self,
+        _: &DeleteWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let to = textnav::word_left(&self.content, self.cursor_offset());
+            if to == self.cursor_offset() {
+                return;
+            }
+            self.select_to(to, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
+    /// Ctrl+Delete: delete the selection, or up to the start of the next word.
+    fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let to = textnav::word_right(&self.content, self.cursor_offset());
+            if to == self.cursor_offset() {
+                return;
+            }
+            self.select_to(to, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -879,6 +1050,22 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::select_page_up))
+            .on_action(cx.listener(Self::select_page_down))
+            .on_action(cx.listener(Self::doc_start))
+            .on_action(cx.listener(Self::doc_end))
+            .on_action(cx.listener(Self::select_doc_start))
+            .on_action(cx.listener(Self::select_doc_end))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
