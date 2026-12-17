@@ -62,7 +62,8 @@ The owner decided that gaze runs only when there is no chat window. The chat vie
 ### D7. Auto-wake
 - `Config.auto_wake_minutes: u32`, `#[serde(default)]` to 15. 0 = off. Choices are in `config::AUTO_WAKE_CHOICES = &[0, 5, 10, 15, 20, 30, 45, 60]`.
 - `PetView.wake_at: Option<Instant>` is set when `FallAsleep` finishes and `Sleep` starts: `now + setting × U(0.75, 1.25)`. It is cleared on any wake-up (click, open chat, resume chat, slingshot, stalked) and when the setting changes. A changed setting re-arms the timer from the change if the pet is asleep.
-- When `now >= wake_at`, set `Anim::Stir` and `last_interaction = now`. `Stir` is a new non-looping sequence on the failed row: `(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)`, the falling-asleep frames backwards. Then it goes to `Rest`, as every finished one-shot does.
+- When `now >= wake_at`, set `Anim::Stir` and `last_interaction = now`. `Stir` is a new non-looping sequence: falling asleep played backwards (see D12 for v2 pets; for v1 pets the failed row `(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)`). Then it goes to `Rest`, as every finished one-shot does.
+- Implementation note: the timer lives in a small `AutoWake` value (`arm`, `cancel`, `due`); `set_anim` cancels it on any change away from `Sleep`, and `apply_config` re-arms it from now while asleep.
 - The optional look-around after `Stir` for v2 pets (explore D3) is not in this change unless the owner asks. The tasks keep a placeholder note.
 - The chat never sleeps, so auto-wake lives only in `PetView`.
 
@@ -89,13 +90,30 @@ The guide does not time these Botcito-only uses, so they keep slow values chosen
 | Use | Row / columns | Timing | Why |
 |-----|---------------|--------|-----|
 | Rest | idle col 0 | held | a still pose between blinks |
-| Fall asleep | failed cols 0-4 | 260, 260, 300, 360, 500 | slumping slowly into sleep |
-| Sleep | failed cols 4-5 | 1200, 1200, looping | slow breathing; 140 ms would read as fidgeting |
-| Stir (auto-wake) | failed cols 4-0 | 500, 360, 300, 260, 260 | falling asleep backwards |
+| Fall asleep (v1 pets) | failed cols 0-4 | 260, 260, 300, 360, 500 | slumping slowly into sleep |
+| Sleep (v1 pets) | failed cols 4-5 | 1200, 1200, looping | slow breathing; 140 ms would read as fidgeting |
+| Stir, auto-wake (v1 pets) | failed cols 4-0 | 500, 360, 300, 260, 260 | falling asleep backwards |
 | Chat failed | failed cols 0-2 | 200, 200, 1600 (held) | a short slump that stays visible |
 | Look poses | rows 9-10 | held while following; one 22.5° step at most every 50 ms | the guide gives no timing for look poses |
 
 Drag running frames advance with distance (capped by "Max animation speed when dragging"), and slingshot/stalked flight frames advance with speed; these are not time-based and are unchanged. A unit test pins every `seq` to the table above and to the guide values, so a change to either group shows up in review.
+
+### D12. v2 pets sleep on the waiting row (owner decision, option B)
+The owner drew the waiting row (row 6) of the v2 Otto and Gesia as falling asleep: col 0 eyes open, cols 1-2 drowsy (Otto's col 2 already has closed eyes, Gesia's is half closed), cols 3-5 eyes closed with small changes, the sleeping look. So for a pet with v2 look poses (`Pet::has_look()`), `seq_for(anim, true)` maps:
+
+| Anim | Waiting row columns | Timing (guide, waiting row) |
+|------|---------------------|-----------------------------|
+| `FallAsleep` | 0, 1, 2 once | 150, 150, 150 |
+| `Sleep` | 3, 4, 5 looping | 150, 150, 260 |
+| `Stir` | 2, 1, 0 once, then `Rest` | 150, 150, 150 |
+
+These are guide timings, which settles the sleep timing question for v2 pets. A 560 ms loop over three nearly identical closed-eye frames reads as slow breathing.
+
+Pets without look poses (v1) keep the failed-row sleep of D11. In a v1 pet, row 6 is a real "waiting" animation, and the approved spec keeps v1 pets unchanged. The choice is tied to "has look poses" and not to a separate flag in `pet.json`, because the codex-pet format has no field for "waiting row drawn as sleep".
+
+**Open point for the owner**: a third-party v2 pet whose waiting row is drawn as a normal "waiting" animation, not as sleep, will also sleep on it. Its sleep would look like waiting with "z"s. A per-package opt-out would need a Botcito-only file or field, which this change does not add.
+
+**Open point for the owner (chat waiting state)**: the chat's `Waiting` state (a card is open and Claude waits for the user's answer) still loops the whole waiting row as before, as the owner asked. With the v2 sheets, that now looks like the pet dozing off and sleeping in a loop while it waits for an answer. See the final report for options.
 
 ## Risks / Trade-offs
 

@@ -34,10 +34,13 @@ pub enum Anim {
     Wave,
     /// Jump (clicked while asleep).
     Wake,
-    /// Slumping into sleep (failed row, slowed down).
+    /// Falling asleep: the waiting row's drowsy frames for v2 pets, the
+    /// failed row slowed down for v1 pets (see `seq_for`).
     FallAsleep,
     /// Looping eyes-closed frames.
     Sleep,
+    /// Waking up on its own: falling asleep played backwards.
+    Stir,
     DragRight,
     DragLeft,
     /// Busy working on a reply (codex "running" row).
@@ -98,6 +101,11 @@ pub(crate) fn seq(anim: Anim) -> Seq {
             frames: &[(4, 1200), (5, 1200)],
             looping: true,
         },
+        Anim::Stir => Seq {
+            row: row::FAILED,
+            frames: &[(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
+            looping: false,
+        },
         Anim::DragRight => Seq {
             row: row::RUNNING_RIGHT,
             frames: &[
@@ -139,10 +147,42 @@ pub(crate) fn seq(anim: Anim) -> Seq {
     }
 }
 
+/// Like `seq`, for a pet that sleeps on its waiting row. The bundled v2 pets
+/// draw row 6 from eyes open (col 0) through drowsy (1-2) to eyes closed
+/// (3-5), so pets with v2 look poses fall asleep on cols 0-2, sleep looping
+/// cols 3-5 and stir on cols 2-0, all with the guide's waiting timings.
+/// v1 pets keep the failed-row sleep of `seq`.
+pub(crate) fn seq_for(anim: Anim, sleeps_on_waiting: bool) -> Seq {
+    if sleeps_on_waiting {
+        let frames: &'static [(usize, u64)] = match anim {
+            Anim::FallAsleep => &[(0, 150), (1, 150), (2, 150)],
+            Anim::Sleep => &[(3, 150), (4, 150), (5, 260)],
+            Anim::Stir => &[(2, 150), (1, 150), (0, 150)],
+            _ => return seq(anim),
+        };
+        return Seq {
+            row: row::WAITING,
+            frames,
+            looping: anim == Anim::Sleep,
+        };
+    }
+    seq(anim)
+}
+
 /// Frame `(row, col)` of `anim` started at `start`, and whether a non-looping
 /// animation has finished.
 pub(crate) fn frame_at(anim: Anim, start: Instant, now: Instant) -> ((usize, usize), bool) {
-    let s = seq(anim);
+    frame_at_for(anim, false, start, now)
+}
+
+/// `frame_at` for a pet that may sleep on its waiting row (see `seq_for`).
+pub(crate) fn frame_at_for(
+    anim: Anim,
+    sleeps_on_waiting: bool,
+    start: Instant,
+    now: Instant,
+) -> ((usize, usize), bool) {
+    let s = seq_for(anim, sleeps_on_waiting);
     let total: u64 = s.frames.iter().map(|f| f.1).sum();
     let mut t = now.duration_since(start).as_millis() as u64;
     if s.looping {
@@ -232,6 +272,8 @@ pub struct PetView {
     region_dirty: bool,
     /// Following the mouse with the look poses (v2 pets).
     gaze: gaze::Tracker,
+    /// Waking up on its own while asleep.
+    auto_wake: AutoWake,
     /// Pet scale times display scale factor, refreshed every tick.
     stride_scale: f32,
     redraw_until: Instant,
@@ -260,6 +302,34 @@ pub struct PetView {
 /// single click: the system double-click time, capped so the chat opens quickly.
 pub(crate) fn double_click_window() -> Duration {
     platform::double_click_time().clamp(Duration::from_millis(200), Duration::from_millis(400))
+}
+
+/// Delay before waking up on its own: `minutes` times 0.75 to 1.25 (`r` in
+/// 0..=1 picks where); `None` when the setting is off (0).
+fn auto_wake_delay(minutes: u32, r: f64) -> Option<Duration> {
+    (minutes > 0)
+        .then(|| Duration::from_secs_f64(minutes as f64 * 60.0 * (0.75 + 0.5 * r.clamp(0.0, 1.0))))
+}
+
+/// When a sleeping pet wakes up on its own.
+#[derive(Debug, Default, Clone, Copy)]
+struct AutoWake {
+    at: Option<Instant>,
+}
+
+impl AutoWake {
+    /// Arms (or re-arms) from `now`; off when `minutes` is 0.
+    fn arm(&mut self, now: Instant, minutes: u32, r: f64) {
+        self.at = auto_wake_delay(minutes, r).map(|d| now + d);
+    }
+
+    fn cancel(&mut self) {
+        self.at = None;
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.at.is_some_and(|t| now >= t)
+    }
 }
 
 /// Random delay around the configured average (0.5x to 1.5x).
@@ -297,6 +367,7 @@ impl PetView {
             shown: None,
             region_dirty: true,
             gaze: gaze::Tracker::new(),
+            auto_wake: AutoWake::default(),
             stride_scale: 1.0,
             redraw_until: now,
             last_tick: now,
@@ -377,6 +448,11 @@ impl PetView {
             }
             platform::set_topmost(h, cfg.always_on_top);
         }
+        if self.anim == Anim::Sleep {
+            // The auto-wake setting may have changed: count again from now.
+            let minutes = cx.global::<AppState>().config.auto_wake_minutes;
+            self.auto_wake.arm(Instant::now(), minutes, fastrand::f64());
+        }
         self.force_redraw(cx);
     }
 
@@ -390,6 +466,10 @@ impl PetView {
 
     fn set_anim(&mut self, anim: Anim) {
         if self.anim != anim {
+            if anim != Anim::Sleep {
+                // Any wake-up cancels the pending self wake-up.
+                self.auto_wake.cancel();
+            }
             self.anim = anim;
             self.anim_start = Instant::now();
         }
@@ -401,7 +481,7 @@ impl PetView {
         if let (Some(drag), Anim::DragLeft | Anim::DragRight) = (self.drag, self.anim) {
             return ((s.row, s.frames[drag.frame % s.frames.len()].0), false);
         }
-        frame_at(self.anim, self.anim_start, now)
+        frame_at_for(self.anim, self.pet.has_look(), self.anim_start, now)
     }
 
     /// The frame to draw: the animation's cell, or a look pose while the
@@ -639,6 +719,15 @@ impl PetView {
         }
     }
 
+    /// Chat activity while the chat is minimized (the pet is in its own
+    /// window): restarts the fall-asleep timer, and wakes a sleeping pet.
+    pub fn note_activity(&mut self) {
+        self.last_interaction = Instant::now();
+        if self.is_asleep() {
+            self.set_anim(Anim::Wake);
+        }
+    }
+
     /// A single click (no second click followed): open the chat around the pet.
     pub fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
@@ -777,6 +866,10 @@ impl PetView {
             }
         } else {
             let sleep_after = Duration::from_secs(cx.global::<AppState>().config.sleep_after_secs);
+            if self.anim == Anim::Sleep && self.auto_wake.due(now) {
+                self.set_anim(Anim::Stir);
+                self.last_interaction = now;
+            }
             let (_, finished) = self.current_frame(now);
             let walking = self.walk_to.is_some() && !matches!(self.anim, Anim::Wake);
             if walking {
@@ -786,7 +879,11 @@ impl PetView {
                 }
             } else if finished {
                 match self.anim {
-                    Anim::FallAsleep => self.set_anim(Anim::Sleep),
+                    Anim::FallAsleep => {
+                        self.set_anim(Anim::Sleep);
+                        let minutes = cx.global::<AppState>().config.auto_wake_minutes;
+                        self.auto_wake.arm(now, minutes, fastrand::f64());
+                    }
                     _ => {
                         self.set_anim(Anim::Rest);
                         self.next_blink = now + random_blink_delay(cx);
@@ -1008,6 +1105,11 @@ mod tests {
                 false,
             ),
             Anim::Sleep => (row::FAILED, vec![(4, 1200), (5, 1200)], true),
+            Anim::Stir => (
+                row::FAILED,
+                vec![(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
+                false,
+            ),
             Anim::Failed => (row::FAILED, vec![(0, 200), (1, 200), (2, 1600)], false),
         }
     }
@@ -1021,6 +1123,7 @@ mod tests {
             Anim::Wake,
             Anim::FallAsleep,
             Anim::Sleep,
+            Anim::Stir,
             Anim::DragRight,
             Anim::DragLeft,
             Anim::Working,
@@ -1034,6 +1137,52 @@ mod tests {
             assert_eq!(s.frames, frames.as_slice(), "{anim:?} frames");
             assert_eq!(s.looping, looping, "{anim:?} looping");
         }
+    }
+
+    #[test]
+    fn v2_pets_sleep_on_the_waiting_row_with_guide_timings() {
+        let check = |anim, frames: &[(usize, u64)], looping| {
+            let s = seq_for(anim, true);
+            assert_eq!(s.row, row::WAITING, "{anim:?}");
+            assert_eq!(s.frames, frames, "{anim:?}");
+            assert_eq!(s.looping, looping, "{anim:?}");
+        };
+        check(Anim::FallAsleep, &[(0, 150), (1, 150), (2, 150)], false);
+        check(Anim::Sleep, &[(3, 150), (4, 150), (5, 260)], true);
+        check(Anim::Stir, &[(2, 150), (1, 150), (0, 150)], false);
+        // Everything else is the same as for v1 pets.
+        for anim in [Anim::Rest, Anim::Blink, Anim::Waiting, Anim::Failed] {
+            assert_eq!(seq_for(anim, true).frames, seq(anim).frames, "{anim:?}");
+        }
+        // v1 pets keep the failed-row sleep.
+        assert_eq!(seq_for(Anim::Sleep, false).row, row::FAILED);
+    }
+
+    #[test]
+    fn auto_wake_delay_is_off_at_zero_and_within_a_quarter() {
+        assert_eq!(auto_wake_delay(0, 0.5), None);
+        let min = Duration::from_secs(15 * 60 * 3 / 4);
+        let max = Duration::from_secs(15 * 60 * 5 / 4);
+        assert_eq!(auto_wake_delay(15, 0.0), Some(min));
+        assert_eq!(auto_wake_delay(15, 1.0), Some(max));
+        for _ in 0..100 {
+            let d = auto_wake_delay(15, fastrand::f64()).unwrap();
+            assert!(d >= min && d <= max);
+        }
+    }
+
+    #[test]
+    fn auto_wake_fires_once_due_and_not_after_cancel() {
+        let now = Instant::now();
+        let mut w = AutoWake::default();
+        assert!(!w.due(now + Duration::from_secs(3600)));
+        w.arm(now, 5, 0.0);
+        assert!(!w.due(now + Duration::from_secs(224)));
+        assert!(w.due(now + Duration::from_secs(225)));
+        w.cancel();
+        assert!(!w.due(now + Duration::from_secs(3600)));
+        w.arm(now, 0, 0.5);
+        assert!(!w.due(now + Duration::from_secs(3600)), "off");
     }
 
     #[test]

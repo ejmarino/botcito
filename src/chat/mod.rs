@@ -366,6 +366,8 @@ pub struct ChatView {
     anim_start: Instant,
     born: Instant,
     next_blink: Instant,
+    /// Last time chat activity was passed on to the pet window (minimized).
+    pet_activity_noted: Option<Instant>,
     phase: Phase,
     gesture: Option<Gesture>,
     pending_click: Option<Instant>,
@@ -545,6 +547,7 @@ impl ChatView {
             scale_factor: req.scale_factor,
             anim: req.anim,
             anim_start: req.anim_start,
+            pet_activity_noted: None,
             born: req.born,
             next_blink: now + blink_delay(),
             phase: Phase::Opening { since: now },
@@ -853,6 +856,7 @@ impl ChatView {
             .push(Message::pet(String::new(), Vec::new(), Status::Streaming));
         self.turn_active = true;
         self.set_anim(Anim::Working);
+        self.note_pet_activity(cx);
         self.command(Command::Send(text));
         self.scroll.scroll_to_bottom();
         cx.notify();
@@ -892,7 +896,27 @@ impl ChatView {
         self.turn_active = false;
     }
 
+    /// Chat activity keeps the pet awake. While the chat is minimized the
+    /// pet is in its own window, so tell it (at most once a second).
+    fn note_pet_activity(&mut self, cx: &mut Context<Self>) {
+        if self.phase != Phase::Minimized {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .pet_activity_noted
+            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.pet_activity_noted = Some(now);
+        if let Some(h) = cx.global::<AppState>().pet_window {
+            let _ = h.update(cx, |v, _, _| v.note_activity());
+        }
+    }
+
     fn on_event(&mut self, ev: AgentEvent, cx: &mut Context<Self>) {
+        self.note_pet_activity(cx);
         let near_bottom = {
             let max = self.scroll.max_offset().y;
             max - (-self.scroll.offset().y) < px(48.)

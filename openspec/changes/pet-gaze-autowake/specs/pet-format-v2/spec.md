@@ -22,7 +22,7 @@ The system SHALL load the 16 look poses of a pet when its spritesheet is a grid 
 - **THEN** the pet loads without look poses and behaves as a v1 pet
 
 ### Requirement: v1 pets are unchanged
-A pet without look poses SHALL load and animate exactly as before this change: same rows, frames, timings, hit area and behaviour. Botcito SHALL NOT sample the global mouse position for gaze for it.
+A pet without look poses SHALL load and animate as before this change: same rows, frames, hit area and behaviour, with only the guide timing fixes of "Guide frame timings" applied to all pets. Botcito SHALL NOT sample the global mouse position for gaze for it.
 
 #### Scenario: Old package still works
 - **WHEN** the user loads a v1 package (no `spriteVersionNumber`, 1536 × 1872)
@@ -46,7 +46,7 @@ Every state that plays a guide row SHALL use that row's per-frame timings exactl
 - running (working): 120 ms per frame, 220 ms on the last;
 - review: 150 ms per frame, 280 ms on the last.
 
-Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep and sleeping (part of the failed row), waking on its own (stir), the chat's failed state (part of the failed row, held), and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
+Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep, sleeping and waking on its own (stir) for v1 pets (part of the failed row), the chat's failed state (part of the failed row, held), and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
 
 #### Scenario: Working loop
 - **WHEN** the chat pet shows the working animation
@@ -56,9 +56,20 @@ Botcito's own uses of part of a row, which the guide does not time, SHALL keep t
 - **WHEN** a reply finishes and the pet plays the review row
 - **THEN** columns 0-4 each show for 150 ms and column 5 for 280 ms
 
-#### Scenario: Sleep is not sped up
-- **WHEN** the pet sleeps
-- **THEN** it keeps the slow eyes-closed loop instead of the failed row's 140 ms timing
+#### Scenario: v1 sleep is not sped up
+- **WHEN** a v1 pet sleeps
+- **THEN** it keeps the slow eyes-closed loop on the failed row instead of the failed row's 140 ms timing
+
+### Requirement: v2 pets sleep on the waiting row
+A pet with the v2 look poses SHALL fall asleep, sleep and wake on its own using its waiting row (row 6), with the guide's waiting timings: falling asleep plays columns 0, 1, 2 once at 150 ms each; sleeping loops columns 3, 4, 5 at 150, 150 and 260 ms; waking on its own plays columns 2, 1, 0 at 150 ms each and then rests. A pet without look poses SHALL keep sleeping on part of its failed row as before.
+
+#### Scenario: Bundled pet falls asleep
+- **WHEN** the bundled Otto has had no activity for the "Fall asleep after" time
+- **THEN** it plays waiting columns 0-2 once and then loops columns 3-5, with the floating "z"s
+
+#### Scenario: v1 pet keeps its sleep
+- **WHEN** a v1 pet falls asleep
+- **THEN** it slumps on the failed row and sleeps looping failed columns 4-5, as before this change
 
 ### Requirement: Bundled pets are v2
 The bundled Otto and Gesia SHALL ship as codex-pet v2 packages: `pet.json` declares `"spriteVersionNumber": 2`, the spritesheet has 11 rows with all 16 look poses, and each keeps its existing `personality.md`.
