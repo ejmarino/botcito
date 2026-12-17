@@ -205,7 +205,7 @@ The order of the work gives the proof:
 Done, with this result:
 
 - 46 scripts (16 of the slingshot, 30 of "Agarrame si podés") are in `action-plugins/recordings`. The plugins give the same bits as native code and through `wasmi`, and the checks of D3 change none of their answers.
-- The original code, from the commit before this change, was also run with the same scripts, replacing only its clock, its mouse and its window. With the same math functions, the positions, scales and number of shapes are identical in all 46. With `libm` the assistant moves at most 0.005 px in 44 of them. In the other two, where the mouse sits exactly on the centre of the assistant, a hair decides where it runs, so the way is another one, as it already was from one time to the next. In some runs the gas has a few puffs more or fewer.
+- The original code, from the commit before this change, was also run with the same scripts, replacing only its clock, its mouse and its window. With the same math functions, the positions, scales and number of shapes are identical in all 46, compared every 20 steps. With `libm` the assistant moves less than 0.01 px in 44 of them. In the other two, where the mouse sits exactly on the centre of the assistant, a hair decides where it runs, so the way is another one, as it already was from one time to the next. In some runs the gas has a few puffs more or fewer.
 - The picture while aiming has no different pixel between the old program and the new one.
 
 | | Before | After |
