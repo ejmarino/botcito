@@ -17,8 +17,8 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 
 ## 3. Gaze tracker
 
-- [ ] 3.1 Add `src/gaze.rs` with `Tracker` (`update`, `pause`, `reset`, `pose`) and the constants from design D4, with no gpui or Win32 types. Verify with unit tests driven by synthetic `Instant`s and positions: a 0.3 s flick does not start; 0.7 s starts; a 150 ms gap keeps the streak; 2 s still stops; a 1 s pause keeps following; pause/resume after a one-shot keeps following.
-- [ ] 3.2 Angle-to-pose mapping, deadzone, hysteresis and stepping. Verify with unit tests: a cursor right of the eye at head height gives direction 4; above gives 0; below gives 8; inside the deadzone gives `Idle`; a cursor 1° past a boundary does not switch; going from 0 to 8 passes through 8 intermediate steps no faster than 50 ms each, the short way round.
+- [x] 3.1 Add `src/gaze.rs` with `Tracker` (`update`, `pause`, `reset`, `pose`) and the constants from design D4, with no gpui or Win32 types. Verify with unit tests driven by synthetic `Instant`s and positions: a 0.3 s flick does not start; 0.7 s starts; a 150 ms gap keeps the streak; 2 s still stops; a 1 s pause keeps following; pause/resume after a one-shot keeps following.
+- [x] 3.2 Angle-to-pose mapping, deadzone, hysteresis and stepping. Verify with unit tests: a cursor right of the eye at head height gives direction 4; above gives 0; below gives 8; inside the deadzone gives `Idle`; a cursor 1° past a boundary does not switch; going from 0 to 8 passes through 8 intermediate steps no faster than 50 ms each, the short way round.
 
 ## 4. Gaze in the pet window
 

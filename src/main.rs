@@ -7,6 +7,7 @@ mod assets;
 mod chat;
 mod claude;
 mod config;
+mod gaze;
 mod i18n;
 mod overlay;
 mod pet;
