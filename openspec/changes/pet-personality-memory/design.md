@@ -152,3 +152,16 @@ No migration. Pets with no files use the seed and an empty memory; old `sessions
 ## Open Questions
 
 None that change the specs or tasks. The spike settles the transport (sdk vs stdio), the prompt-file flag and the deny-rule syntax; each has a fallback that keeps the same behaviour.
+
+## Spike notes (tasks 1.1 and 1.2, CLI 2.1.337, 2026-12-17)
+
+All three checks passed; no fallback is needed.
+
+1. **"sdk" MCP server from the command line works.** With `--mcp-config '{"mcpServers":{"botcito":{"type":"sdk","name":"botcito"}}}'` the CLI lists the server in `system/init` (`{"name":"botcito","status":"connected","source":"sdk"}`) and sends, as `control_request` with `subtype: "mcp_message"`, `server_name: "botcito"` and the JSON-RPC message in `message`:
+   - `initialize` (id 0), then the notification `notifications/initialized` (no `id`), then `tools/list` (id 1) before the first API call;
+   - `tools/call` with `params: {name, arguments, _meta: {"claudecode/toolUseId": "<tool_use id>", progressToken}}` when the model uses the tool.
+   Botcito answers each with `{"type":"control_response","response":{"subtype":"success","request_id":"<same>","response":{"mcp_response":<JSON-RPC response>}}}`. The notification is answered with an empty success too. The tool use and its result also appear in the stream as a normal `tool_use` named `mcp__botcito__remember` and a `tool_result` with the text we returned; `tool_result_meta` shows `permission_decision: {decision: "accept", source: "config"}`, so `--allowedTools` makes it run without a `can_use_tool` request. Recorded in `src/claude/fixtures/mcp-remember.ndjson`.
+   - **Tool search:** without more, the CLI defers MCP tools behind `ToolSearch`, so the model first runs `ToolSearch` (`select:mcp__botcito__remember`), which would show as an extra tool card. Setting `_meta: {"anthropic/alwaysLoad": true}` on each tool in the `tools/list` answer (and `"alwaysLoad": true` on the server entry) loads them directly; the recorded fixture uses it.
+2. **`--append-system-prompt-file` works in `-p` mode** with a 20,001-character file through a `.cmd` launch (`cmd /d /s /c wrapper.cmd ...`): the model quoted the marker sentence from the middle of the file exactly.
+   - **MCP config as a file:** `--mcp-config` also accepts a path. The JSON string is passed as a file in `run\<session-id>.mcp.json` next to the prompt file, because `cmd /c` mangles the quotes of an inline JSON argument for `.cmd` installs. Same content, same behaviour; checked through the `.cmd` wrapper in the same run.
+3. **Deny rules:** `--disallowedTools "Edit(//c/Users/<user>/AppData/Roaming/botcito/pets/**)" "Write(...)" "MultiEdit(...)" "NotebookEdit(...)"` denies the call before any `can_use_tool` request; the tool result is `File is in a directory that is denied by your permission settings.` and the file is unchanged. Windows paths must be written in the POSIX form the CLI matches against: `//` + lower-case drive letter + the path with forward slashes. Read stays allowed (it goes through the normal permission card when outside the project folder).

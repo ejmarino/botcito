@@ -2,8 +2,8 @@
 
 ## 1. Spike and fixtures
 
-- [ ] 1.1 With CLI 2.1.337, start `claude -p` stream-json with `--mcp-config '{"mcpServers":{"botcito":{"type":"sdk","name":"botcito"}}}'` and `--allowedTools mcp__botcito__remember`; answer the `mcp_message` control requests (`initialize`, `tools/list`, `tools/call`) by hand and record the lines in `src/claude/fixtures/mcp-remember.ndjson`. Verify: a prompt asking to remember a fact produces a `tools/call` and the model sees the result. If `sdk` is refused, record the stdio fallback instead and note it in design.md.
-- [ ] 1.2 Check `--append-system-prompt-file` in `-p` mode with a 20,000-character file and a `.cmd` launch, and check a `--disallowedTools` rule that denies `Edit`/`Write` under `%APPDATA%\botcito\pets\`. Verify: the text is applied (ask the model to quote a marker sentence) and an Edit there is denied without a `can_use_tool` request; write the results in design.md notes.
+- [x] 1.1 With CLI 2.1.337, start `claude -p` stream-json with `--mcp-config '{"mcpServers":{"botcito":{"type":"sdk","name":"botcito"}}}'` and `--allowedTools mcp__botcito__remember`; answer the `mcp_message` control requests (`initialize`, `tools/list`, `tools/call`) by hand and record the lines in `src/claude/fixtures/mcp-remember.ndjson`. Verify: a prompt asking to remember a fact produces a `tools/call` and the model sees the result. If `sdk` is refused, record the stdio fallback instead and note it in design.md.
+- [x] 1.2 Check `--append-system-prompt-file` in `-p` mode with a 20,000-character file and a `.cmd` launch, and check a `--disallowedTools` rule that denies `Edit`/`Write` under `%APPDATA%\botcito\pets\`. Verify: the text is applied (ask the model to quote a marker sentence) and an Edit there is denied without a `can_use_tool` request; write the results in design.md notes.
 
 ## 2. Pet data store
 

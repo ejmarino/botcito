@@ -34,6 +34,7 @@ The raw recordings were cleaned before committing:
 | `error.ndjson` | bad `--model`: `result` with `is_error: true` but `subtype: success`, `api_error_status: 404` |
 | `resume.ndjson` | `--resume <id of read.ndjson>`: Claude remembers the earlier Read |
 | `nopersist.ndjson` | `--no-session-persistence --session-id <uuid>`: works, and no transcript file is written |
+| `mcp-remember.ndjson` | Recorded 2026-12-17 with `--mcp-config` declaring an in-process `{"type":"sdk","name":"botcito"}` server and `--allowedTools mcp__botcito__remember mcp__botcito__forget`: the `mcp_message` control requests (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`) answered by hand with `mcp_response`, the `mcp__botcito__remember` tool use and its `tool_result`. Our `initialize` and its reply are left out. See the spike notes in `openspec/changes/pet-personality-memory/design.md` |
 | `apikey-fake.ndjson` | plan sign-in present plus a fake `ANTHROPIC_API_KEY` in env: `apiKeySource: "ANTHROPIC_API_KEY"`, result "Invalid API key" |
 
 ## Answers for the design
