@@ -46,7 +46,7 @@ Every state that plays a guide row SHALL use that row's per-frame timings exactl
 - running (working): 120 ms per frame, 220 ms on the last;
 - review: 150 ms per frame, 280 ms on the last.
 
-Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep, sleeping and waking on its own (stir) for v1 pets (part of the failed row), the chat's failed state (part of the failed row, held), and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
+Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep, sleeping and waking on its own (stir), on part of the failed row for v1 pets and of the waiting row for v2 pets, the chat's failed state (part of the failed row, held), and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
 
 #### Scenario: Working loop
 - **WHEN** the chat pet shows the working animation
@@ -61,11 +61,11 @@ Botcito's own uses of part of a row, which the guide does not time, SHALL keep t
 - **THEN** it keeps the slow eyes-closed loop on the failed row instead of the failed row's 140 ms timing
 
 ### Requirement: v2 pets sleep on the waiting row
-A pet with the v2 look poses SHALL fall asleep, sleep and wake on its own using its waiting row (row 6), with the guide's waiting timings: falling asleep plays columns 0, 1, 2 once at 150 ms each; sleeping loops columns 3, 4, 5 at 150, 150 and 260 ms; waking on its own plays columns 2, 1, 0 at 150 ms each and then rests. A pet without look poses SHALL keep sleeping on part of its failed row as before.
+A pet with the v2 look poses SHALL fall asleep, sleep and wake on its own using its waiting row (row 6), with Botcito's own slow sleep timings instead of the guide's waiting timings: falling asleep plays columns 0, 1, 2 once at about 500 ms each; sleeping loops columns 3, 4, 5 as one slow breath of about 4 seconds (1200, 1200 and 1600 ms); waking on its own plays columns 2, 1, 0 at about 250 ms each and then rests. The chat's waiting state SHALL keep the guide's waiting timings. A pet without look poses SHALL keep sleeping on part of its failed row as before.
 
 #### Scenario: Bundled pet falls asleep
 - **WHEN** the bundled Otto has had no activity for the "Fall asleep after" time
-- **THEN** it plays waiting columns 0-2 once and then loops columns 3-5, with the floating "z"s
+- **THEN** it plays waiting columns 0-2 once, slowly enough to see each drowsy frame, and then loops columns 3-5 at about one breath every 4 seconds, with the floating "z"s
 
 #### Scenario: v1 pet keeps its sleep
 - **WHEN** a v1 pet falls asleep

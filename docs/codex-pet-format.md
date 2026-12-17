@@ -137,9 +137,9 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Following the mouse (v2 pets, awake, no chat window, option on) | Rows 9/10, the pose closest to the pointer's direction, turning one 22.5° step at most every 50 ms; row 0 frame 0 when the pointer is on or near the pet. Starts after 0.6 s of mouse movement, stops after 2 s still. |
 | Dragging to the right / left    | Row 1 / row 2; one frame per ~14 px dragged, capped by the max fps setting |
 | Clicked while awake             | Row 3 (waving) played twice                                    |
-| Falling asleep (v2 pets)        | Row 6 (waiting) columns 0-2 once, 150 ms each (guide)          |
-| Sleeping (v2 pets)              | Row 6 columns 3-5 looped, 150/150/260 ms (guide), plus floating "z"s |
-| Waking up on its own (v2 pets)  | Row 6 columns 2, 1, 0, 150 ms each (guide), then resting       |
+| Falling asleep (v2 pets)        | Row 6 (waiting) columns 0-2 once, 500 ms each (Botcito timing) |
+| Sleeping (v2 pets)              | Row 6 columns 3-5 looped, 1200/1200/1600 ms, one slow breath (Botcito timing), plus floating "z"s |
+| Waking up on its own (v2 pets)  | Row 6 columns 2, 1, 0, 250 ms each (Botcito timing), then resting |
 | Falling asleep (v1 pets)        | Row 5 frames 0-4, slowed down (Botcito timing)                 |
 | Sleeping (v1 pets)              | Row 5 frames 4-5 (eyes closed) looped slowly, plus floating "z"s (Botcito timing) |
 | Waking up on its own (v1 pets)  | Row 5 frames 4 → 0, slowed down (Botcito timing), then resting |

@@ -93,6 +93,7 @@ The guide does not time these Botcito-only uses, so they keep slow values chosen
 | Fall asleep (v1 pets) | failed cols 0-4 | 260, 260, 300, 360, 500 | slumping slowly into sleep |
 | Sleep (v1 pets) | failed cols 4-5 | 1200, 1200, looping | slow breathing; 140 ms would read as fidgeting |
 | Stir, auto-wake (v1 pets) | failed cols 4-0 | 500, 360, 300, 260, 260 | falling asleep backwards |
+| Fall asleep, sleep, stir (v2 pets) | waiting cols 0-2, 3-5, 2-0 | see D12 (`pet_view::sleep_timing`) | slow breathing; the guide waiting timings were too fast for sleep |
 | Chat failed | failed cols 0-2 | 200, 200, 1600 (held) | a short slump that stays visible |
 | Look poses | rows 9-10 | held while following; one 22.5° step at most every 50 ms | the guide gives no timing for look poses |
 
@@ -101,13 +102,13 @@ Drag running frames advance with distance (capped by "Max animation speed when d
 ### D12. v2 pets sleep on the waiting row (owner decision, option B)
 The owner drew the waiting row (row 6) of the v2 Otto and Gesia as falling asleep: col 0 eyes open, cols 1-2 drowsy (Otto's col 2 already has closed eyes, Gesia's is half closed), cols 3-5 eyes closed with small changes, the sleeping look. So for a pet with v2 look poses (`Pet::has_look()`), `seq_for(anim, true)` maps:
 
-| Anim | Waiting row columns | Timing (guide, waiting row) |
-|------|---------------------|-----------------------------|
-| `FallAsleep` | 0, 1, 2 once | 150, 150, 150 |
-| `Sleep` | 3, 4, 5 looping | 150, 150, 260 |
-| `Stir` | 2, 1, 0 once, then `Rest` | 150, 150, 150 |
+| Anim | Waiting row columns | Timing (Botcito, `pet_view::sleep_timing`) |
+|------|---------------------|--------------------------------------------|
+| `FallAsleep` | 0, 1, 2 once | 500, 500, 500 (`FALL_ASLEEP`) |
+| `Sleep` | 3, 4, 5 looping | 1200, 1200, 1600 (`BREATH`, one breath ≈ 4 s) |
+| `Stir` | 2, 1, 0 once, then `Rest` | 250, 250, 250 (`STIR`) |
 
-These are guide timings, which settles the sleep timing question for v2 pets. A 560 ms loop over three nearly identical closed-eye frames reads as slow breathing.
+Sleep uses its own slow timings, not the guide's waiting-row timings. A first version used the guide values (150/150/260 ms), and the owner found the loop far too fast: about two breaths per second. The values are named constants in one module (`pet_view::sleep_timing`) so they are easy to tune by eye. The chat's `Waiting` state still uses the guide's waiting-row timings, since that is the guide state it plays.
 
 Pets without look poses (v1) keep the failed-row sleep of D11. In a v1 pet, row 6 is a real "waiting" animation, and the approved spec keeps v1 pets unchanged. The choice is tied to "has look poses" and not to a separate flag in `pet.json`, because the codex-pet format has no field for "waiting row drawn as sleep".
 

@@ -147,17 +147,46 @@ pub(crate) fn seq(anim: Anim) -> Seq {
     }
 }
 
+/// Sleep timings (ms) for pets that sleep on their waiting row (v2 pets).
+/// Botcito's own, much slower than the guide's waiting-row timings so sleep
+/// reads as slow breathing. Tune here.
+pub(crate) mod sleep_timing {
+    /// Waiting cols 0, 1, 2 once: eyes open, drowsy, drowsier.
+    pub const FALL_ASLEEP: [u64; 3] = [500, 500, 500];
+    /// Waiting cols 3, 4, 5 looping: one breath (about 4 s).
+    pub const BREATH: [u64; 3] = [1200, 1200, 1600];
+    /// Waiting cols 2, 1, 0 once when waking up on its own.
+    pub const STIR: [u64; 3] = [250, 250, 250];
+}
+
+const V2_FALL_ASLEEP: &[(usize, u64)] = &[
+    (0, sleep_timing::FALL_ASLEEP[0]),
+    (1, sleep_timing::FALL_ASLEEP[1]),
+    (2, sleep_timing::FALL_ASLEEP[2]),
+];
+const V2_SLEEP: &[(usize, u64)] = &[
+    (3, sleep_timing::BREATH[0]),
+    (4, sleep_timing::BREATH[1]),
+    (5, sleep_timing::BREATH[2]),
+];
+const V2_STIR: &[(usize, u64)] = &[
+    (2, sleep_timing::STIR[0]),
+    (1, sleep_timing::STIR[1]),
+    (0, sleep_timing::STIR[2]),
+];
+
 /// Like `seq`, for a pet that sleeps on its waiting row. The bundled v2 pets
 /// draw row 6 from eyes open (col 0) through drowsy (1-2) to eyes closed
 /// (3-5), so pets with v2 look poses fall asleep on cols 0-2, sleep looping
-/// cols 3-5 and stir on cols 2-0, all with the guide's waiting timings.
+/// cols 3-5 and stir on cols 2-0, with the slow `sleep_timing` values. The
+/// chat's waiting state keeps the guide's waiting timings (`seq`).
 /// v1 pets keep the failed-row sleep of `seq`.
 pub(crate) fn seq_for(anim: Anim, sleeps_on_waiting: bool) -> Seq {
     if sleeps_on_waiting {
         let frames: &'static [(usize, u64)] = match anim {
-            Anim::FallAsleep => &[(0, 150), (1, 150), (2, 150)],
-            Anim::Sleep => &[(3, 150), (4, 150), (5, 260)],
-            Anim::Stir => &[(2, 150), (1, 150), (0, 150)],
+            Anim::FallAsleep => V2_FALL_ASLEEP,
+            Anim::Sleep => V2_SLEEP,
+            Anim::Stir => V2_STIR,
             _ => return seq(anim),
         };
         return Seq {
@@ -1136,16 +1165,24 @@ mod tests {
     }
 
     #[test]
-    fn v2_pets_sleep_on_the_waiting_row_with_guide_timings() {
+    fn v2_pets_sleep_on_the_waiting_row_with_slow_timings() {
         let check = |anim, frames: &[(usize, u64)], looping| {
             let s = seq_for(anim, true);
             assert_eq!(s.row, row::WAITING, "{anim:?}");
             assert_eq!(s.frames, frames, "{anim:?}");
             assert_eq!(s.looping, looping, "{anim:?}");
         };
-        check(Anim::FallAsleep, &[(0, 150), (1, 150), (2, 150)], false);
-        check(Anim::Sleep, &[(3, 150), (4, 150), (5, 260)], true);
-        check(Anim::Stir, &[(2, 150), (1, 150), (0, 150)], false);
+        check(Anim::FallAsleep, &[(0, 500), (1, 500), (2, 500)], false);
+        check(Anim::Sleep, &[(3, 1200), (4, 1200), (5, 1600)], true);
+        check(Anim::Stir, &[(2, 250), (1, 250), (0, 250)], false);
+        // One breath takes about 4 s.
+        let breath: u64 = seq_for(Anim::Sleep, true).frames.iter().map(|f| f.1).sum();
+        assert_eq!(breath, 4000);
+        // The chat's waiting state keeps the guide's waiting-row timings.
+        assert_eq!(
+            seq_for(Anim::Waiting, true).frames,
+            &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 260)]
+        );
         // Everything else is the same as for v1 pets.
         for anim in [Anim::Rest, Anim::Blink, Anim::Waiting, Anim::Failed] {
             assert_eq!(seq_for(anim, true).frames, seq(anim).frames, "{anim:?}");
