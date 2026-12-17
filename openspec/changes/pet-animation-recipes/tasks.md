@@ -19,7 +19,7 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 4. Typing recipe
 
-- [ ] 4.1 `chat_typing` default: loop review 0, 1, 2, 1 at 150 ms; outro 3, 4, 5 at 150/150/280. The chat state asks typing to end when the 3 s hold runs out, plays the outro, then shows idle. Typing again during the outro goes back to the loop, and sending goes straight to running. Verify with unit tests of the chat state rules (typing, hold ended, outro playing, outro finished, typed again, sent) and by running the app: type, stop, see the ending once, then idle.
+- [x] 4.1 `chat_typing` default: loop review 0, 1, 2, 1 at 150 ms; outro 3, 4, 5 at 150/150/280. The chat state asks typing to end when the 3 s hold runs out, plays the outro, then shows idle. Typing again during the outro goes back to the loop, and sending goes straight to running. Verify with unit tests of the chat state rules (typing, hold ended, outro playing, outro finished, typed again, sent) and by running the app: type, stop, see the ending once, then idle.
 
 ## 5. Bundled files, Options and docs
 
