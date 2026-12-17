@@ -437,6 +437,7 @@ impl Render for OptionsView {
             None => t("options.bundled"),
         };
         let error = state.pet_error.clone();
+        let recipe_warnings = state.pet.recipes.warnings.clone();
 
         let mut children: Vec<AnyElement> = Vec::new();
 
@@ -483,8 +484,29 @@ impl Render for OptionsView {
                                 cfg.pet_dir.is_none() && cfg.bundled_pet == id,
                                 move |_, _, cx| app::set_bundled_pet(cx, id),
                             )
-                        })),
+                        }))
+                        .child(button(
+                            "reload",
+                            t("options.reload_pet"),
+                            false,
+                            |_, _, cx| app::reload_pet(cx),
+                        )),
                 )
+                .when(!recipe_warnings.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .pt_1()
+                            .text_size(px(12.))
+                            .text_color(danger())
+                            .child(tf(
+                                "options.recipe_warnings",
+                                &[("n", &recipe_warnings.len().to_string())],
+                            ))
+                            .children(recipe_warnings.iter().map(|w| format!("• {w}"))),
+                    )
+                })
                 .children(error.map(|e| {
                     div()
                         .text_size(px(12.))

@@ -9,6 +9,8 @@
   "options.pet_folder": "Folder",
   "options.bundled": "(bundled)",
   "options.choose_folder": "Choose folder...",
+  "options.reload_pet": "Reload pet",
+  "options.recipe_warnings": "Animation files: {n} problem(s); those recipes were skipped",
   "options.use_bundled": "Use {pet}",
   "options.pet_error": "Could not load the pet: {error}",
   "options.size": "Size",

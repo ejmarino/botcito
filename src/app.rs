@@ -232,6 +232,16 @@ pub fn set_pet_dir(cx: &mut App, dir: PathBuf) {
     }
 }
 
+/// Reloads the current pet (package, spritesheet and `animations.json` files)
+/// so edited recipes apply without a restart.
+pub fn reload_pet(cx: &mut App) {
+    let cfg = cx.global::<AppState>().config.clone();
+    match cfg.pet_dir {
+        Some(dir) => set_pet_dir(cx, dir),
+        None => set_bundled_pet(cx, &cfg.bundled_pet),
+    }
+}
+
 /// Switches to one of the pets embedded in the binary.
 pub fn set_bundled_pet(cx: &mut App, id: &str) {
     let pet = Pet::bundled(id);
