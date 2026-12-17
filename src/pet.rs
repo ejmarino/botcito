@@ -1,10 +1,11 @@
 //! Loading codex-pet packages (`pet.json` + spritesheet). See `docs/codex-pet-format.md`.
 
+use crate::recipes::{FILE, Recipes, Source};
 use anyhow::{Context as _, Result, bail};
 use gpui::RenderImage;
 use image::{Frame, ImageBuffer, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const CELL_W: u32 = 192;
@@ -108,6 +109,28 @@ pub struct Pet {
     pub body: (u32, u32, u32, u32),
     /// Number of solid pixels in the first idle frame; drives the estimated mass.
     pub area: u32,
+    /// Animation recipes: built-in defaults with the pet's `animations.json`
+    /// files layered on top.
+    pub recipes: Recipes,
+}
+
+/// Reads an optional recipe file for layering.
+fn recipe_source(label: String, path: &Path) -> Source {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    Source { label, text }
+}
+
+/// The pet's user data folder, where the owner may put an `animations.json`
+/// that overrides the package's. Tests never read the real one.
+fn user_data_dir(data_id: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    Some(crate::pet_data::PetData::open(data_id).dir().to_path_buf())
 }
 
 impl Pet {
@@ -119,6 +142,8 @@ impl Pet {
             .unwrap_or(&BUNDLED[0]);
         let mut pet = Self::from_parts(json, sheet, bid).expect("bundled pet is valid");
         pet.personality_file = Some(personality.to_string());
+        let user = user_data_dir(&pet.data_id());
+        pet.load_recipes(Vec::new(), user.as_deref());
         pet
     }
 
@@ -142,6 +167,37 @@ impl Pet {
     }
 
     pub fn load_dir(dir: &Path) -> Result<Pet> {
+        let mut pet = Self::load_package(dir)?;
+        let user = user_data_dir(&pet.data_id());
+        let package = recipe_source(format!("{} (pet folder)", FILE), &dir.join(FILE));
+        pet.load_recipes(vec![package], user.as_deref());
+        Ok(pet)
+    }
+
+    /// Layers `package` sources, then the user data folder's file, over the
+    /// built-in recipes.
+    fn load_recipes(&mut self, mut sources: Vec<Source>, user_dir: Option<&Path>) {
+        if let Some(dir) = user_dir {
+            sources.push(recipe_source(
+                format!("{} (user folder)", FILE),
+                &dir.join(FILE),
+            ));
+        }
+        self.recipes = Recipes::resolve(self.has_look(), &self.row_counts(), &sources);
+    }
+
+    /// Drawn cells of each row, rows 0-10 (look rows count 8 when present).
+    pub fn row_counts(&self) -> Vec<usize> {
+        let mut counts: Vec<usize> = self.rows.iter().map(|r| r.len()).collect();
+        if self.has_look() {
+            counts.resize(LOOK_ROW as usize, 0);
+            counts.extend([8, 8]);
+        }
+        counts
+    }
+
+    /// `pet.json`, the spritesheet and `personality.md` of a pet folder.
+    fn load_package(dir: &Path) -> Result<Pet> {
         let json_path = dir.join("pet.json");
         let json = std::fs::read_to_string(&json_path)
             .with_context(|| format!("{} not found", json_path.display()))?;
@@ -245,6 +301,7 @@ impl Pet {
             description: manifest.description.clone().unwrap_or_default(),
             personality_file: None,
             id,
+            recipes: Recipes::defaults(look.is_some()),
             rows,
             look,
             icon_source,
@@ -586,6 +643,49 @@ mod tests {
         let blink = crate::pet_view::seq(crate::pet_view::Anim::Blink);
         assert_eq!(blink.row, row::IDLE);
         assert_eq!(blink.frames.iter().map(|f| f.0).max(), Some(5));
+    }
+
+    #[test]
+    fn recipe_files_layer_user_over_package_over_defaults() {
+        use crate::recipes::{Action, default_recipe};
+        let dir = package("recipe-pet", BUNDLED[0].1);
+        let user = dir.parent().unwrap().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let load = |dir: &Path, user: &Path| {
+            let mut pet = Pet::load_package(dir).unwrap();
+            let pkg = recipe_source("pkg".into(), &dir.join(FILE));
+            pet.load_recipes(vec![pkg], Some(user));
+            pet
+        };
+        let sleep = |pet: &Pet| pet.recipes.get(Action::Sleep).looped.clone();
+        let default_sleep = default_recipe(Action::Sleep, true).looped;
+
+        // No files: defaults, no warnings.
+        let pet = load(&dir, &user);
+        assert_eq!(sleep(&pet), default_sleep);
+        assert!(pet.recipes.warnings.is_empty());
+
+        // Package only.
+        let pkg = r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[3,900]]}}}"#;
+        std::fs::write(dir.join(FILE), pkg).unwrap();
+        assert_eq!(sleep(&load(&dir, &user)), vec![(3, 900)]);
+
+        // Both: the user file wins.
+        let usr = r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[4,2000]]}}}"#;
+        std::fs::write(user.join(FILE), usr).unwrap();
+        assert_eq!(sleep(&load(&dir, &user)), vec![(4, 2000)]);
+
+        // User only.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        assert_eq!(sleep(&load(&dir, &user)), vec![(4, 2000)]);
+
+        // Broken JSON and a wrong version: skipped with a warning each.
+        std::fs::write(dir.join(FILE), "{oops").unwrap();
+        std::fs::write(user.join(FILE), r#"{"version":7,"actions":{}}"#).unwrap();
+        let pet = load(&dir, &user);
+        assert_eq!(sleep(&pet), default_sleep);
+        assert_eq!(pet.recipes.warnings.len(), 2, "{:?}", pet.recipes.warnings);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

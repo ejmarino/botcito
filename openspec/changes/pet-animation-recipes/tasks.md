@@ -9,8 +9,8 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 2. Loading, layering and validation
 
-- [ ] 2.1 Parse `animations.json` (`serde_json::Value` first, then action by action). Validate rows, columns against the loaded sheet, the ms range, unknown fields and per-action allowed fields, and collect warnings. Verify with unit tests for each rejection reason in the "Safe fallback" requirement, and that one bad action does not hide the others.
-- [ ] 2.2 Layer the user data file over the package file over the defaults (design D2). `Pet` keeps the resolved recipes and the warnings. `load_dir` and `bundled` read both files, and the bundled pets embed theirs. Verify with tests using temp folders: no files; package only; user only; both; broken JSON; wrong version.
+- [x] 2.1 Parse `animations.json` (`serde_json::Value` first, then action by action). Validate rows, columns against the loaded sheet, the ms range, unknown fields and per-action allowed fields, and collect warnings. Verify with unit tests for each rejection reason in the "Safe fallback" requirement, and that one bad action does not hide the others.
+- [x] 2.2 Layer the user data file over the package file over the defaults (design D2). `Pet` keeps the resolved recipes and the warnings. `load_dir` and `bundled` read both files, and the bundled pets embed theirs. Verify with tests using temp folders: no files; package only; user only; both; broken JSON; wrong version.
 
 ## 3. Play recipes everywhere
 

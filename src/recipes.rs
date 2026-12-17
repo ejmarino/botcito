@@ -312,6 +312,273 @@ impl Recipes {
     }
 }
 
+/// Name of the optional recipe file, in the pet folder and in the pet's user
+/// data folder.
+pub const FILE: &str = "animations.json";
+
+/// One recipe file to layer: a label for warnings and its text. `Ok(None)` is
+/// a missing file (skipped silently); `Err` an unreadable one.
+pub struct Source {
+    pub label: String,
+    pub text: Result<Option<String>, String>,
+}
+
+const ROW_NAMES: [(&str, usize); 9] = [
+    ("idle", row::IDLE),
+    ("running-right", row::RUNNING_RIGHT),
+    ("running-left", row::RUNNING_LEFT),
+    ("waving", row::WAVING),
+    ("jumping", row::JUMPING),
+    ("failed", row::FAILED),
+    ("waiting", row::WAITING),
+    ("running", row::RUNNING),
+    ("review", row::REVIEW),
+];
+const MAX_ROW: u64 = 10;
+const MS_RANGE: std::ops::RangeInclusive<u64> = 16..=60_000;
+const STEP_RANGE: std::ops::RangeInclusive<u64> = 16..=1000;
+
+fn row_label(r: usize) -> String {
+    ROW_NAMES
+        .iter()
+        .find(|(_, n)| *n == r)
+        .map_or_else(|| format!("{r}"), |(name, _)| format!("\"{name}\""))
+}
+
+/// A row given as a number or a codex-pet state name, drawn in the sheet.
+/// `counts[r]` is the number of drawn cells of row `r`.
+fn parse_row(v: &serde_json::Value, counts: &[usize]) -> Result<usize, String> {
+    let r = match v {
+        serde_json::Value::Number(n) => match n.as_u64() {
+            Some(r) if r <= MAX_ROW => r as usize,
+            _ => return Err(format!("row {n} is not 0-{MAX_ROW}")),
+        },
+        serde_json::Value::String(name) => ROW_NAMES
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, r)| *r)
+            .ok_or_else(|| format!("unknown row \"{name}\""))?,
+        _ => return Err("\"row\" must be a number or a state name".into()),
+    };
+    if counts.get(r).copied().unwrap_or(0) == 0 {
+        return Err(format!(
+            "row {} has no frames in this spritesheet",
+            row_label(r)
+        ));
+    }
+    Ok(r)
+}
+
+fn parse_col(v: &serde_json::Value, r: usize, counts: &[usize]) -> Result<usize, String> {
+    let n = counts[r];
+    match v.as_u64() {
+        Some(c) if (c as usize) < n => Ok(c as usize),
+        Some(c) => Err(format!(
+            "column {c} of row {} is not drawn (the row has {n} frames: 0-{})",
+            row_label(r),
+            n - 1
+        )),
+        None => Err("a column must be a whole number".into()),
+    }
+}
+
+/// A list of `[col, ms]` frames (bare columns allowed when `speed`).
+fn parse_frames(
+    field: &str,
+    v: &serde_json::Value,
+    r: usize,
+    counts: &[usize],
+    speed: bool,
+) -> Result<Vec<Frame>, String> {
+    let list = v
+        .as_array()
+        .ok_or_else(|| format!("\"{field}\" must be a list of frames"))?;
+    let mut out = Vec::with_capacity(list.len());
+    for f in list {
+        match f {
+            serde_json::Value::Number(_) if speed => out.push((parse_col(f, r, counts)?, 0)),
+            serde_json::Value::Array(pair) if pair.len() == 2 => {
+                let col = parse_col(&pair[0], r, counts)?;
+                let ms = pair[1].as_u64().ok_or_else(|| {
+                    format!("\"{field}\": a duration must be a whole number of ms")
+                })?;
+                if !speed && !MS_RANGE.contains(&ms) {
+                    return Err(format!(
+                        "\"{field}\": {ms} ms is outside {}-{} ms",
+                        MS_RANGE.start(),
+                        MS_RANGE.end()
+                    ));
+                }
+                out.push((col, if speed { 0 } else { ms }));
+            }
+            _ => {
+                return Err(format!(
+                    "\"{field}\": each frame must be [column, ms]{}",
+                    if speed { " or a column" } else { "" }
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_recipe(action: Action, v: &serde_json::Value, counts: &[usize]) -> Result<Recipe, String> {
+    let obj = v.as_object().ok_or("a recipe must be an object")?;
+    let speed = action.speed_driven();
+    let allowed: &[&str] = if speed {
+        &["row", "loop"]
+    } else if action.has_end() {
+        &["row", "intro", "frames", "loop", "outro", "hold"]
+    } else {
+        &["row", "intro", "frames", "loop", "hold"]
+    };
+    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(format!("field \"{k}\" is not supported here"));
+    }
+    let r = parse_row(obj.get("row").ok_or("\"row\" is missing")?, counts)?;
+    let frames = |field: &str| -> Result<Vec<Frame>, String> {
+        obj.get(field)
+            .map_or(Ok(Vec::new()), |v| parse_frames(field, v, r, counts, speed))
+    };
+    if obj.contains_key("intro") && obj.contains_key("frames") {
+        return Err("use either \"intro\" or \"frames\", not both".into());
+    }
+    let intro = if obj.contains_key("frames") {
+        frames("frames")?
+    } else {
+        frames("intro")?
+    };
+    let looped = frames("loop")?;
+    let outro = frames("outro")?;
+    let hold = match obj.get("hold") {
+        None => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => return Err("\"hold\" must be true or false".into()),
+    };
+    if speed && looped.is_empty() || intro.is_empty() && looped.is_empty() {
+        return Err("it has no frames".into());
+    }
+    Ok(Recipe {
+        row: r,
+        intro,
+        looped,
+        outro,
+        hold,
+    })
+}
+
+fn parse_gaze(v: &serde_json::Value, counts: &[usize]) -> Result<Gaze, String> {
+    let obj = v.as_object().ok_or("the gaze settings must be an object")?;
+    if let Some(k) = obj
+        .keys()
+        .find(|k| !["step_ms", "deadzone"].contains(&k.as_str()))
+    {
+        return Err(format!("field \"{k}\" is not supported here"));
+    }
+    let mut g = Gaze::default();
+    if let Some(v) = obj.get("step_ms") {
+        match v.as_u64() {
+            Some(ms) if STEP_RANGE.contains(&ms) => g.step_ms = ms,
+            _ => {
+                return Err(format!(
+                    "\"step_ms\" must be {}-{} ms",
+                    STEP_RANGE.start(),
+                    STEP_RANGE.end()
+                ));
+            }
+        }
+    }
+    if let Some(v) = obj.get("deadzone") {
+        let pair = v
+            .as_array()
+            .filter(|p| p.len() == 2)
+            .ok_or("\"deadzone\" must be [row, column]")?;
+        let r = parse_row(&pair[0], counts)?;
+        g.deadzone = (r, parse_col(&pair[1], r, counts)?);
+    }
+    Ok(g)
+}
+
+impl Recipes {
+    /// Layers `sources` (lowest priority first) over the defaults. For each
+    /// action the last source with a valid recipe wins; anything wrong is
+    /// skipped with a warning, never an error.
+    pub fn resolve(has_look: bool, counts: &[usize], sources: &[Source]) -> Recipes {
+        let mut out = Recipes::defaults(has_look);
+        for src in sources {
+            let text = match &src.text {
+                Ok(None) => continue,
+                Ok(Some(t)) => t,
+                Err(e) => {
+                    out.warnings
+                        .push(format!("{}: could not be read: {e}", src.label));
+                    continue;
+                }
+            };
+            let warn =
+                |out: &mut Recipes, msg: String| out.warnings.push(format!("{}: {msg}", src.label));
+            let doc: serde_json::Value = match serde_json::from_str(text) {
+                Ok(v) => v,
+                Err(e) => {
+                    warn(
+                        &mut out,
+                        format!("not valid JSON ({e}); the file is ignored"),
+                    );
+                    continue;
+                }
+            };
+            let Some(root) = doc.as_object() else {
+                warn(
+                    &mut out,
+                    "must be a JSON object; the file is ignored".into(),
+                );
+                continue;
+            };
+            if root.get("version").and_then(|v| v.as_u64()) != Some(1) {
+                warn(
+                    &mut out,
+                    "\"version\" must be 1; the file is ignored".into(),
+                );
+                continue;
+            }
+            for k in root
+                .keys()
+                .filter(|k| !["version", "actions"].contains(&k.as_str()))
+            {
+                warn(&mut out, format!("unknown field \"{k}\" is ignored"));
+            }
+            let Some(actions) = root.get("actions").and_then(|a| a.as_object()) else {
+                warn(
+                    &mut out,
+                    "\"actions\" must be an object; the file is ignored".into(),
+                );
+                continue;
+            };
+            for (name, v) in actions {
+                if name == "gaze" {
+                    match parse_gaze(v, counts) {
+                        Ok(g) => out.gaze = g,
+                        Err(e) => warn(&mut out, format!("\"gaze\": {e}; using the previous one")),
+                    }
+                    continue;
+                }
+                let Some(action) = Action::from_name(name) else {
+                    warn(&mut out, format!("unknown action \"{name}\" is ignored"));
+                    continue;
+                };
+                match parse_recipe(action, v, counts) {
+                    Ok(r) => out.set(action, r),
+                    Err(e) => warn(&mut out, format!("\"{name}\": {e}; using the previous one")),
+                }
+            }
+        }
+        for w in &out.warnings {
+            eprintln!("animation recipes: {w}");
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,6 +597,168 @@ mod tests {
         }
     }
 
+    /// Drawn cells per row of the bundled v2 sheets.
+    const COUNTS: [usize; 11] = [7, 8, 8, 4, 5, 8, 6, 6, 6, 8, 8];
+
+    fn src(label: &str, text: &str) -> Source {
+        Source {
+            label: label.into(),
+            text: Ok(Some(text.into())),
+        }
+    }
+
+    fn one(text: &str) -> Recipes {
+        Recipes::resolve(true, &COUNTS, &[src("pkg", text)])
+    }
+
+    #[test]
+    fn a_valid_recipe_overrides_only_its_action() {
+        let rs = one(
+            r#"{"version":1,"actions":{"blink":{"row":"idle","intro":[[0,400],[2,200],[0,400]]}}}"#,
+        );
+        assert!(rs.warnings.is_empty(), "{:?}", rs.warnings);
+        assert_eq!(
+            rs.get(Action::Blink).intro,
+            vec![(0, 400), (2, 200), (0, 400)]
+        );
+        assert_eq!(rs.get(Action::Sleep), &default_recipe(Action::Sleep, true));
+    }
+
+    #[test]
+    fn rejections_fall_back_and_warn_without_hiding_others() {
+        let bad = [
+            (r#""dance":{"row":0,"loop":[[0,100]]}"#, "unknown action"),
+            (
+                r#""blink":{"row":0,"intro":[[0,100]],"speed":1}"#,
+                "not supported",
+            ),
+            (
+                r#""blink":{"row":"sideways","intro":[[0,100]]}"#,
+                "unknown row",
+            ),
+            (r#""blink":{"row":11,"intro":[[0,100]]}"#, "not 0-10"),
+            (r#""blink":{"row":"idle","intro":[[9,100]]}"#, "not drawn"),
+            (r#""blink":{"row":"idle","intro":[[0,5]]}"#, "outside"),
+            (r#""blink":{"row":"idle","intro":[]}"#, "no frames"),
+            (
+                r#""blink":{"row":"idle","intro":[[0,100]],"outro":[[1,100]]}"#,
+                "not supported",
+            ),
+            (
+                r#""drag_right":{"row":1,"intro":[[0,100]]}"#,
+                "not supported",
+            ),
+            (r#""blink":{"row":"idle","intro":[0]}"#, "[column, ms]"),
+            (
+                r#""blink":{"row":"idle","intro":[[0,100]],"hold":"yes"}"#,
+                "true or false",
+            ),
+            (r#""gaze":{"step_ms":5}"#, "step_ms"),
+        ];
+        for (action, reason) in bad {
+            let rs = one(&format!(
+                r#"{{"version":1,"actions":{{{action},"wake":{{"row":"jumping","intro":[[1,100]]}}}}}}"#
+            ));
+            assert_eq!(rs.warnings.len(), 1, "{action}: {:?}", rs.warnings);
+            assert!(
+                rs.warnings[0].contains(reason),
+                "{action}: {}",
+                rs.warnings[0]
+            );
+            assert!(rs.warnings[0].starts_with("pkg: "), "{}", rs.warnings[0]);
+            assert_eq!(rs.get(Action::Blink), &default_recipe(Action::Blink, true));
+            assert_eq!(rs.gaze, Gaze::default());
+            // The good recipe next to the bad one still applies.
+            assert_eq!(rs.get(Action::Wake).intro, vec![(1, 100)]);
+        }
+    }
+
+    #[test]
+    fn speed_driven_takes_bare_columns_and_gaze_its_settings() {
+        let rs = one(r#"{"version":1,"actions":{
+                "drag_left":{"row":"running-left","loop":[0,2,4,6]},
+                "gaze":{"step_ms":80,"deadzone":["review",0]}}}"#);
+        assert!(rs.warnings.is_empty(), "{:?}", rs.warnings);
+        assert_eq!(rs.get(Action::DragLeft).cycle(1), 2);
+        assert_eq!(
+            rs.gaze,
+            Gaze {
+                step_ms: 80,
+                deadzone: (row::REVIEW, 0)
+            }
+        );
+    }
+
+    #[test]
+    fn broken_files_are_skipped_whole() {
+        for (text, reason) in [
+            ("{not json", "not valid JSON"),
+            ("[1]", "JSON object"),
+            (r#"{"version":2,"actions":{}}"#, "\"version\" must be 1"),
+            (
+                r#"{"version":1,"actions":[]}"#,
+                "\"actions\" must be an object",
+            ),
+        ] {
+            let rs = one(text);
+            assert_eq!(rs.warnings.len(), 1, "{text}");
+            assert!(rs.warnings[0].contains(reason), "{}", rs.warnings[0]);
+            assert_eq!(rs.get(Action::Blink), &default_recipe(Action::Blink, true));
+        }
+        let unreadable = Recipes::resolve(
+            true,
+            &COUNTS,
+            &[Source {
+                label: "user".into(),
+                text: Err("denied".into()),
+            }],
+        );
+        assert!(unreadable.warnings[0].contains("could not be read"));
+        let missing = Recipes::resolve(
+            true,
+            &COUNTS,
+            &[Source {
+                label: "x".into(),
+                text: Ok(None),
+            }],
+        );
+        assert!(missing.warnings.is_empty());
+    }
+
+    #[test]
+    fn user_file_wins_over_package_and_bad_user_recipes_fall_through() {
+        let pkg = src(
+            "pkg",
+            r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[3,900]]},"wake":{"row":"jumping","intro":[[2,100]]}}}"#,
+        );
+        let user = src(
+            "user",
+            r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[4,2000]]},"wake":{"row":"jumping","intro":[[9,100]]}}}"#,
+        );
+        let rs = Recipes::resolve(true, &COUNTS, &[pkg, user]);
+        assert_eq!(rs.get(Action::Sleep).looped, vec![(4, 2000)]);
+        // The user's bad "wake" is rejected: the package's applies.
+        assert_eq!(rs.get(Action::Wake).intro, vec![(2, 100)]);
+        assert_eq!(rs.warnings.len(), 1);
+        assert!(rs.warnings[0].starts_with("user: \"wake\""));
+    }
+
+    #[test]
+    fn rows_without_frames_are_rejected() {
+        // A v1 sheet: no look rows.
+        let counts = [6, 8, 8, 4, 5, 8, 6, 6, 6];
+        let rs = Recipes::resolve(
+            false,
+            &counts,
+            &[src(
+                "pkg",
+                r#"{"version":1,"actions":{"rest":{"row":9,"loop":[[0,100]]}}}"#,
+            )],
+        );
+        assert!(rs.warnings[0].contains("no frames"), "{:?}", rs.warnings);
+        assert_eq!(rs.get(Action::Rest), &default_recipe(Action::Rest, false));
+    }
+
     #[test]
     fn intro_then_loop() {
         let rc = r(&[(0, 100)], &[(3, 50), (4, 50)], &[], false);
@@ -338,7 +767,7 @@ mod tests {
         assert_eq!(rc.frame(ms(100), None), (3, false));
         assert_eq!(rc.frame(ms(150), None), (4, false));
         assert_eq!(rc.frame(ms(200), None), (3, false));
-        assert_eq!(rc.frame(ms(10_000), None).1, false);
+        assert!(!rc.frame(ms(10_000), None).1);
     }
 
     #[test]
@@ -360,7 +789,7 @@ mod tests {
         assert_eq!(rc.frame(ms(1200), Some(ms(1000))), (4, true));
         // Without an outro, the end request finishes at once.
         let plain = r(&[], &[(0, 150)], &[], false);
-        assert_eq!(plain.frame(ms(500), Some(ms(400))).1, true);
+        assert!(plain.frame(ms(500), Some(ms(400))).1);
     }
 
     #[test]
