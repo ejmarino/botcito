@@ -43,8 +43,8 @@ It runs when Options opens, each time the list is opened, when the folder settin
 | Same id in both places, or twice in the user folder | Both are listed, with where they come from and the folder name. Choosing is by folder, so there is no doubt about which one runs. A line says that they share personality, memory and animation edits, which is how ids work today |
 | `pet.json` not valid, or no spritesheet | Listed dimmed with the reason, and can't be chosen |
 | Fails only when its pictures are read | The current assistant stays, and the reason is shown |
-| The chosen folder is itself one assistant | Refused with a line that asks for the folder that contains it |
-| Chosen earlier with "Choose folder...", outside both folders | Listed as "another folder" while it is selected |
+| The folder chosen as assistants folder is itself one assistant | Refused with a line that asks for the folder that contains it |
+| Chosen earlier with the old "Choose folder...", outside both folders | Listed as "another folder" while it is selected |
 
 ### D3. Settings
 `assistants_dir: Option<PathBuf>`, where `None` is `%USERPROFILE%\.codex\pets`, resolved each time. `bundled_pet` and `pet_dir` stay as they are: `pet_dir` empty means the bundled one with that id, and otherwise it is the folder of the selected assistant. So there is nothing to migrate.
@@ -74,7 +74,9 @@ Recommended: the third one. When Botcito makes the copy it also writes `animatio
 `chat_attentive` follows `chat_typing` when nobody defined it. Actions that do not count as the user's do not count as defined by the user there either.
 
 ### D7. Creating the copy
-`recipe_copy::ensure(data_dir, original) -> PathBuf`. The original is the assistant's own `animations.json` byte for byte, or, if it has none, a file written from the built-in defaults for that spritesheet with one action per line like the bundled ones. If its own file is broken, the copy comes from the defaults and the tab says so. The base is written first, then the file, both through `pet_data::replace_file` with the assistant's lock. Nothing is ever written outside `%APPDATA%\botcito\pets\<id>`.
+`recipe_copy::ensure(data_dir, original) -> PathBuf`. The original is the assistant's own `animations.json`. Botcito writes the copy in the style of the bundled files, one action per line, with the same values. It adds the actions the assistant does not define, with the recipe in use today, and the settings of D14, so the user sees everything that can be changed. If the assistant ships without a file, or with a broken one, the copy comes from the defaults for its spritesheet, and in the second case the tab says so.
+
+*Alternative*: a byte-for-byte copy. It would not show the settings, nor the actions that the assistant leaves out. The base is written first, then the file, both through `pet_data::replace_file` with the assistant's lock. Nothing is ever written outside `%APPDATA%\botcito\pets\<id>`.
 
 ### D8. Opening the file
 `platform::open_file(path) -> Result` uses `ShellExecuteExW`. If no program is associated, it shows Windows' own "Open with" dialog. If that fails too, the tab shows the error. The path is always shown, with an "Open folder" button, which also helps when `.json` belongs to a program that can only view. The memory's "Open file" button uses the same function.
@@ -93,19 +95,100 @@ Only enabled when there is a user file. The button turns into "Restore the origi
 ### D12. Tabs
 `OptionsView` gets a `tab` field and a row of tabs under the title. Each tab keeps its own scroll. Options opens on General and remembers the tab while Botcito runs. The list is a small drop-down for Options, with scroll and keyboard. The window keeps its size.
 
+### D13. Importing a zip: `src/assistant_import.rs`
+```
+prepare(zip, user_dir) -> Result<Prepared, ImportError>               reads and checks, writes nothing
+install(prepared, user_dir, replace) -> Result<PathBuf, ImportError>
+```
+Both run in the background. The zip is read into memory once, so what was checked is what gets written.
+
+**Finding the files.** Names are read with `\` as `/`. There must be exactly one `pet.json`, at any depth (macOS' `__MACOSX` folder does not count). None, or more than one, is refused: with two assistants in a zip there is no good guess, and the message says so. The spritesheet is looked up next to it, with the `spritesheetPath` of `pet.json` or else `spritesheet.webp`. An `animations.json` next to it is optional. Nothing else is taken, not even a `personality.md`: that text goes to Claude, and it should not arrive unseen inside a zip.
+
+**What is checked.**
+
+| Check | Rule |
+|-------|------|
+| Zip file | Up to 32 MB and 2000 entries. With a password, or with a compression other than deflate: refused |
+| `pet.json` | Up to 64 KB, valid, with an `id`. A `spriteVersionNumber` other than 1 or 2: refused |
+| `spritesheetPath` | Relative, no `..`, no drive, only names that Windows accepts, ending in `.webp` or `.png` |
+| Spritesheet | Up to 20 MB expanded. Its size is read before decoding it, and must be exactly 1536 x 1872 (v1) or 1536 x 2288 (v2). Each of the 9 standard rows has at least one frame. In v2, the 16 look poses are drawn |
+| `animations.json` | Up to 256 KB. A mistake in its contents never stops an assistant, so it is not checked here. The tab lists it |
+
+Sizes are counted while reading, not taken from what the zip says. As today, the picture decides the version: a `pet.json` that says 2 with a v1 picture is a v1 assistant.
+
+**Where it goes.** The folder name is the id reduced to `a-z`, `0-9` and `-`, as the data folder already does, up to 64 characters. Names that Windows reserves (`con`, `nul`, `com1`...) get `-pet` added. The only name from the zip that is used is the checked `spritesheetPath`.
+
+The files go to `.botcito-import-<random>` inside the assistants folder, and that folder is renamed at the end. It is the same disk, so there is never half an assistant in the list, and any failure deletes it.
+
+**Replacing.** The question appears if the user's folder has an assistant with that id, in any subfolder, or a folder with that name. It names the folder. With yes, the old folder is moved to `.botcito-backups\<folder>-<date>` inside the assistants folder, and the new one takes its place. If the second move fails, the first is undone. Botcito never deletes those backups: they may hold the user's own drawings. The list ignores folders that start with a dot. If several folders have that id, only one is replaced: the one with the final name, or else the first. The rest stay as duplicates (D2).
+
+An id that only a bundled assistant has does not ask: nothing is replaced, and both are listed as any duplicate.
+
+**Crate.** `zip` 9.9.0, only with deflate through `flate2` and `zlib-rs`. Both are already in the build because of PNG and SVG. *Alternative*: reading the format by hand over `flate2`. It is about 150 lines, but they would be new code that reads files from strangers.
+
+### D14. Settings of one assistant
+They go in `animations.json`, next to `actions`, as the owner proposed: one file to edit, one copy, one button to restore, and an assistant can ship with its own values.
+
+```json
+"settings": {
+  "_help": ["null: the value in Options is used...", "size: 30 to 200 (%)", "..."],
+  "size": null,
+  "sleep_after_minutes": null,
+  "auto_wake_minutes": null,
+  "follow_mouse": null,
+  "blink_every_seconds": null,
+  "idle_mode": null,
+  "drag_max_fps": null,
+  "shadow": null
+}
+```
+
+| Setting | Values |
+|---------|--------|
+| `size` | 30 to 200, in % |
+| `sleep_after_minutes` | 1 to 120 |
+| `auto_wake_minutes` | 0 (off), 5, 10, 15, 20, 30, 45 or 60 |
+| `follow_mouse` | `true` or `false` |
+| `blink_every_seconds` | 1 to 60 |
+| `idle_mode` | `"still"` or `"floating"` |
+| `drag_max_fps` | 4, 6, 8, 10, 12, 15, 20, 24, 30, or 0 (no limit) |
+| `shadow` | `true` or `false` |
+
+They are the values that Options allows, in the units it shows, and the limits are the same constants.
+
+**Which one wins.** For each setting alone: the user's file, the assistant's file, Options. Missing, `null` or wrong goes on to the next.
+
+**Nothing pinned by accident.** In the copy each setting is `null`, or the assistant's own value if it ships one. Today's values in Options are never written there. The assistant's own value follows the rule of D6: if it is equal to the base it was not edited, and a later version of the assistant can change it.
+
+**Help in the file.** JSON has no comments. `_help` is a list of lines, one for each setting with its values, in the language of the UI when the copy is made. Botcito ignores names that start with `_` inside `settings`.
+
+**`actions` becomes optional**, so that a file can have only settings.
+
+**In the program.** `Prefs` holds the eight values. `AppState::prefs()` takes the ones in Options and puts those of the file on top, and it is the only thing that the pet window, the chat and the overlays read.
+
+**In the tab.** A setting that comes from a file shows the value in use, dimmed, with a line that says whose file it is. Its control does nothing. The general value stays saved for the other assistants.
+
+**Changing size on the screen.** The pet window already keeps the feet in place and stays visible when the size changes in Options, and the file uses the same path. With the chat open, the chat fits itself again around the new size, as it does on a monitor with another scale. While the assistant is dragged, thrown, escaping or walking home, the change waits until it ends.
+
+### D15. v1 assistants and the mouse
+This is already how it works for every v1 assistant: the gaze only runs with the 16 look poses, and the picture decides. Only the tab changes: the setting appears off and dimmed, with the reason. The saved value is not touched, so it works again with the next v2 assistant.
+
 ## Risks / Trade-offs
 
 - [`botcito.exe` copied alone loses Gesia] → README says so. The built-in default still shows.
 - [A bundled assistant can be edited by hand in the program folder] → the next update replaces it. The README points to the user's folder and to "Edit animations".
 - [An editor saves in two steps and Botcito reads half a file] → two equal looks, and a broken read only lasts until the next save.
 - [Two assistants with the same id and different pictures share one animation file] → frames that don't exist are rejected with a warning, as today. The tab says that they share it.
+- [Every replaced assistant is kept and takes space] → about 2 MB each, only after a yes, and the tab says where it is.
+- [A zip made to hurt] → limits while reading, one place to write, names that don't come from the zip, and a picture that must decode.
+- [Someone sets a size in the file and forgets] → the tab says where the value comes from.
 - [The text for Claude changes from "pet" to "assistant"] → one sentence. Personality and memory are not affected.
 
 ## Migration Plan
 
-Nothing to convert. Going back to the previous version works: it ignores `assistants_dir` and `animations.base.json`, and treats the whole copy as the user's.
+Nothing to convert. Going back to the previous version works: it ignores `assistants_dir`, `animations.base.json` and the settings in the file (with a warning), and treats the whole copy as the user's.
 
-## Open Questions
+## Answered by the owner
 
-1. **"Choose folder..." for a single assistant goes away.** The owner described one list with two folders. An assistant kept somewhere else has to be moved to the folder, or the folder setting pointed there. Recommendation: remove it. The alternative is to keep it as "Add another folder...".
-2. **Shared settings stay shared.** Size, sleep, blink and the others move to the tab but have one value for all assistants. Recommendation: leave it so now. One value per assistant can come later without undoing anything.
+1. "Choose folder..." becomes importing a zip (D13).
+2. The shared settings can also be set for each assistant, in its `animations.json` (D14). Options keeps the general value.

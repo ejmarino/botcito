@@ -1,12 +1,12 @@
 # Tasks
 
-Not approved yet. Do not start before the owner approves the proposal and answers the open questions in `design.md`. All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never close the owner's Botcito, touch `E:\Development\botcito\target`, or test with the real `%APPDATA%\botcito`. Do not merge into main without approval.
+Approved by the owner, with "Choose folder..." replaced by importing a zip, and the shared settings also per assistant. All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never close the owner's Botcito, touch `E:\Development\botcito\target`, or test with the real `%APPDATA%\botcito` or `%USERPROFILE%\.codex`. Do not merge into main without approval.
 
 ## 1. Bundled assistants as folders
 
 - [ ] 1.1 `build.rs` copies `assets/pets` to the `pets` folder next to the built program (design D1). Verify: after a debug and a release build the folder is there with every assistant, and a second build does not copy again if nothing changed.
 - [ ] 1.2 Load bundled assistants from that folder with `Pet::load_dir`, remove the list in `src/pet.rs`, and keep the built-in copy of the default one as the last resort. Verify: the existing bundled-pet tests pass over every folder in `assets/pets`, each folder name equals its id, and with the folder renamed Botcito still shows the default assistant.
-- [ ] 1.3 Installer: install the `pets` folder and delete the old one first. Verify: build the installer, install it over the previous version in a test user folder, and see both assistants.
+- [ ] 1.3 Installer: install the `pets` folder and delete the old one first. Verify: build the installer and see both folders in it. It can't be run here: it closes every `botcito.exe` and shares its registry entries with the owner's installation. Installing it is on the manual list.
 
 ## 2. Finding and choosing
 
@@ -22,19 +22,38 @@ Not approved yet. Do not start before the owner approves the proposal and answer
 
 ## 4. Animations
 
-- [ ] 4.1 Add `src/recipe_copy.rs`: create the copy and its base, and write the defaults as a file (design D7). Verify with unit tests: byte-for-byte copy, the default file loads with no warnings and equals the defaults for v1 and v2 sheets, a broken original, and nothing written outside the user's folder.
+- [ ] 4.1 Add `src/recipe_copy.rs`: create the copy and its base, and write the defaults as a file (design D7). Verify with unit tests: same values as the original, every action listed, the default file loads with no warnings and equals the defaults for v1 and v2 sheets, a broken original, and nothing written outside the user's folder.
 - [ ] 4.2 Override only what changed (design D6). Verify with unit tests: each row of the cases in D6, reformatted JSON, a changed `gaze`, and `chat_attentive` following `chat_typing`.
 - [ ] 4.3 Turn recipe warnings and pet errors into typed values with locale texts (design D10). Verify: a test that each kind has a text in every locale, and that a missing comma reports the right line and column.
 - [ ] 4.4 Open the file and the folder, with the "Open with" dialog as a fallback (design D8). Verify by running it with a `.json` file, and with an extension that no program has, to see the dialog.
 - [ ] 4.5 Put the pictures behind an `Rc` and apply the file on save (design D9). Verify: unit tests of the "two equal looks" rule, and by running it asleep, with the chat open, and during an escape.
 - [ ] 4.6 Restore the original (design D11). Verify with unit tests: backup, base removed, 5 backups kept, and personality and memory untouched.
 
-## 5. Names and documents
+## 5. Importing a zip
 
-- [ ] 5.1 Change the visible texts in `locales/en.json` and `locales/es.json`. Verify: a test that no value contains "pet" or "mascota" as a word, except "codex-pet".
-- [ ] 5.2 Update `README.md`, `PRODUCT.md`, `docs/pet-recipes.md` and the screenshots. Verify: the steps in the README match what the app shows.
+- [ ] 5.1 Add the `zip` crate and `src/assistant_import.rs`: read and check the package (design D13). Verify with unit tests over zips made by the tests: root, inner folder, `\` in names, v1, v2, no or two `pet.json`, bad JSON, no id, missing spritesheet, wrong size, empty row, incomplete look poses, unsafe `spritesheetPath`, too many entries, and a file that expands over the limit.
+- [ ] 5.2 Install through a temporary folder, with a backup when it replaces (design D13). Verify with unit tests: ids that try to leave the folder or are reserved names, only the three files written, folder created, replacing with and without permission, two replacements in one day, and a failure that leaves nothing behind and puts the old one back.
+- [ ] 5.3 The button, the question and the errors in the tab, and selecting the imported one. Verify: a text for each error in every locale, and a real import of the owner's two packages (read only) with a separate `APPDATA` and assistants folder.
+- [ ] 5.4 Show "follow the mouse" as not available for v1 assistants, without changing the saved value (design D15). Verify: a unit test that a v1 assistant never follows the mouse, and a screenshot.
 
-## 6. Final check
+## 6. Names and documents
 
-- [ ] 6.1 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and `openspec validate assistants-tab --strict`. Verify: all pass with no warnings.
-- [ ] 6.2 Write the list of manual checks for the owner: the owner's own assistant from `.codex\pets`, editing with their editor, restoring, and an update over the installed version.
+- [ ] 6.1 Change the visible texts in `locales/en.json` and `locales/es.json`. Verify: a test that no value contains "pet" or "mascota" as a word, except "codex-pet".
+- [ ] 6.2 Update `README.md`, `PRODUCT.md`, `docs/pet-recipes.md` and the screenshots. Verify: the steps in the README match what the app shows.
+
+## 7. Settings of one assistant
+
+Its own commit, because the owner may still adjust it.
+
+- [ ] 7.1 Read `settings` with the limits of Options, in the order of design D14, with typed problems. Verify with unit tests: each setting at and past its limits, `null`, missing, unknown, names with `_`, a file with only settings, the three sources, and an unedited value that follows the original.
+- [ ] 7.2 `Prefs`: everything that uses the eight settings reads them from there. Verify: no other place but Options reads them from the saved settings, and a unit test that the saved ones don't change.
+- [ ] 7.3 The settings and their help in the file that Botcito creates. Verify with unit tests: all `null`, no problems, an assistant's own values kept, and help for each setting in every locale.
+- [ ] 7.4 Show in the tab where a value comes from, with its control not available. Verify with a screenshot.
+- [ ] 7.5 Apply on save, also the size of the assistant on the screen and with the chat open. Verify: unit tests of the place after a size change in a corner, and by running it at rest and with the chat open.
+- [ ] 7.6 Document it in `docs/pet-recipes.md`. Verify: a test loads the example of the document without problems.
+
+## 8. Final check
+
+- [ ] 8.1 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and `openspec validate assistants-tab --strict`. Verify: all pass with no warnings.
+- [ ] 8.2 Screenshots of the new tabs, in es and en, in `docs/screenshots/`.
+- [ ] 8.3 Write the list of manual checks for the owner: importing with the real dialog, the owner's own assistant from `.codex\pets`, editing with their editor, restoring, a size in the file, and an update over the installed version.

@@ -7,14 +7,14 @@ Defines how assistants (codex-pet packages) are found, listed and chosen in thei
 ## ADDED Requirements
 
 ### Requirement: Assistants tab
-Options SHALL have a "General" tab and an "Assistants" tab ("Asistentes" in Spanish). The Assistants tab SHALL hold the list of assistants, the assistants folder, and the animations, personality, "what to remember" and memory of the selected assistant. Under a heading that says they apply to all assistants, it SHALL also hold size, fall asleep after, wake up on its own, follow the mouse, blink, idle mode, drag animation speed and shadow. Those settings SHALL keep one value for every assistant. All other settings SHALL stay in General.
+Options SHALL have a "General" tab and an "Assistants" tab ("Asistentes" in Spanish). The Assistants tab SHALL hold the list of assistants, the button to import one, the assistants folder, and the animations, personality, "what to remember" and memory of the selected assistant. Under a heading that says they apply to all assistants, it SHALL also hold size, fall asleep after, wake up on its own, follow the mouse, blink, idle mode, drag animation speed and shadow. Those settings SHALL be the value for every assistant whose `animations.json` does not set its own. All other settings SHALL stay in General.
 
 #### Scenario: Settings of the selected assistant
 - **WHEN** the user selects Gesia in the list
 - **THEN** the tab shows Gesia's animations, personality, "what to remember" and memory
 
 #### Scenario: Shared setting
-- **WHEN** the user sets the size to 80% and selects another assistant
+- **WHEN** the user sets the size to 80% and selects another assistant, and neither has a size of its own
 - **THEN** the size is still 80%
 
 #### Scenario: Text not saved yet
@@ -44,7 +44,7 @@ The list SHALL show every assistant in the app's own `pets` folder and in the us
 - **THEN** it appears in the list without any change in the code
 
 ### Requirement: Assistants folder setting
-The user's folder SHALL be `%USERPROFILE%\.codex\pets` by default, and the tab SHALL let the user choose another one and go back to the default. If the chosen folder is itself an assistant, Botcito SHALL keep the previous folder and say that the folder containing it is needed. Botcito SHALL NOT write in this folder.
+The user's folder SHALL be `%USERPROFILE%\.codex\pets` by default, and the tab SHALL let the user choose another one and go back to the default. If the chosen folder is itself an assistant, Botcito SHALL keep the previous folder and say that the folder containing it is needed. Botcito SHALL only write in this folder to import an assistant.
 
 #### Scenario: Another folder
 - **WHEN** the user chooses a folder with two assistants
@@ -101,6 +101,17 @@ The list SHALL be read again when Options opens, when the list is opened, when t
 ### Requirement: Selection from earlier versions
 Settings files from before this change SHALL select the same assistant. An assistant chosen earlier from a folder outside both origins SHALL be loaded and listed as being in another folder while it is selected.
 
-#### Scenario: Chosen with "Choose folder..."
+#### Scenario: Chosen from another folder
 - **WHEN** the old settings point to `D:\pets\mine`
 - **THEN** that assistant is loaded, and the list shows it as selected, in another folder
+
+### Requirement: Following the mouse needs look poses
+An assistant without the 16 look poses of codex-pet v2 SHALL NOT follow the mouse, however it was installed. While one is selected, the tab SHALL show that setting as off and not available, with the reason, and SHALL NOT change the saved value.
+
+#### Scenario: v1 assistant
+- **WHEN** the setting is on and the user selects a v1 assistant
+- **THEN** the assistant does not follow the mouse, and the tab shows the setting off and dimmed, with the reason
+
+#### Scenario: Back to v2
+- **WHEN** the user then selects a v2 assistant
+- **THEN** the setting is on and the assistant follows the mouse

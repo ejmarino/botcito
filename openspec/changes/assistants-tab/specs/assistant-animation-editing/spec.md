@@ -18,11 +18,11 @@ The Assistants tab SHALL have a button that opens `%APPDATA%\botcito\pets\<id>\a
 - **THEN** Windows' "Open with" dialog appears, and if it can't be shown the tab shows the error
 
 ### Requirement: Create the file when it is missing
-If the user has no file for the assistant, the button SHALL create it before opening it. It SHALL be a full copy of the assistant's own `animations.json`, or a file with the built-in defaults for that assistant if it ships without one or its own is broken. Botcito SHALL NOT create the file until the user presses the button, and SHALL NEVER write in the assistant's own folder.
+If the user has no file for the assistant, the button SHALL create it before opening it. It SHALL have every action: those of the assistant's own `animations.json` with the same values, and the others, or all of them if it ships without a file or its own is broken, with the recipe in use. Botcito SHALL NOT create the file until the user presses the button, and SHALL NEVER write in the assistant's own folder.
 
 #### Scenario: Assistant with its own animations
 - **WHEN** the user edits Otto's animations for the first time
-- **THEN** the opened file has the same contents as Otto's own, and Otto's own does not change
+- **THEN** the opened file has the same value as Otto's own for every action, and Otto's own does not change
 
 #### Scenario: Assistant without animations
 - **WHEN** the user edits an assistant that has no `animations.json`
