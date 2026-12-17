@@ -2,7 +2,8 @@
 
 use crate::app::AppState;
 use crate::config::IdleMode;
-use crate::pet::{CELL_H, CELL_W, Pet, row};
+use crate::gaze::{self, Pose};
+use crate::pet::{CELL_H, CELL_W, FrameRef, Pet, row};
 use crate::platform::{self, Handle};
 use gpui::{
     App, Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Size,
@@ -174,12 +175,12 @@ pub(crate) fn float_lift(born: Instant, now: Instant, cx: &App) -> f32 {
 /// window so the pet looks pixel-identical in both.
 pub(crate) fn sprite(
     pet: &Pet,
-    (r, c): (usize, usize),
+    which: FrameRef,
     sz: Size<Pixels>,
     lift: f32,
     shadow: bool,
 ) -> gpui::Div {
-    let frame = pet.frame(r, c);
+    let frame = pet.frame_ref(which);
     let scale = f32::from(sz.width) / CELL_W as f32;
     let mut root = div().relative().w(sz.width).h(sz.height);
     if shadow {
@@ -227,8 +228,10 @@ pub struct PetView {
     last_interaction: Instant,
     next_blink: Instant,
     drag: Option<Drag>,
-    shown: Option<(usize, usize)>,
+    shown: Option<FrameRef>,
     region_dirty: bool,
+    /// Following the mouse with the look poses (v2 pets).
+    gaze: gaze::Tracker,
     /// Pet scale times display scale factor, refreshed every tick.
     stride_scale: f32,
     redraw_until: Instant,
@@ -293,6 +296,7 @@ impl PetView {
             drag: None,
             shown: None,
             region_dirty: true,
+            gaze: gaze::Tracker::new(),
             stride_scale: 1.0,
             redraw_until: now,
             last_tick: now,
@@ -347,6 +351,7 @@ impl PetView {
     ) {
         if let Some(pet) = pet {
             self.pet = pet;
+            self.gaze.reset();
             self.set_anim(Anim::Wave);
         }
         if let Some(h) = self.handle {
@@ -397,6 +402,49 @@ impl PetView {
             return ((s.row, s.frames[drag.frame % s.frames.len()].0), false);
         }
         frame_at(self.anim, self.anim_start, now)
+    }
+
+    /// The frame to draw: the animation's cell, or a look pose while the
+    /// resting pet follows the mouse.
+    fn shown_frame(&self, now: Instant) -> FrameRef {
+        let ((r, c), _) = self.current_frame(now);
+        match (self.anim, self.gaze.pose()) {
+            (Anim::Rest, Some(Pose::Dir(d))) => FrameRef::Look(d),
+            _ => FrameRef::Cell(r, c),
+        }
+    }
+
+    /// Feeds the gaze tracker one cursor sample when gaze can run, pauses it
+    /// during one-shot animations and resets it otherwise.
+    fn update_gaze(&mut self, now: Instant, cx: &App) {
+        let state = cx.global::<AppState>();
+        let allowed = gaze_allowed(GazeGate {
+            has_look: self.pet.has_look(),
+            option_on: state.config.gaze_follow,
+            chat_window: self.in_chat || state.chat_window.is_some(),
+            busy: self.in_overlay || self.drag.is_some() || self.walk_to.is_some(),
+            asleep: self.is_asleep(),
+        });
+        if !allowed {
+            self.gaze.reset();
+            return;
+        }
+        if !matches!(self.anim, Anim::Rest | Anim::Blink) {
+            // One-shot animation (wave, wake, review...): keep the state, no
+            // sampling; it resumes when the pet is back at rest.
+            return;
+        }
+        let Some(h) = self.handle else { return };
+        let r = platform::window_rect(h);
+        let (sx, sy) = (r.w as f32 / CELL_W as f32, r.h as f32 / CELL_H as f32);
+        let (bx0, by0, bx1, by1) = self.pet.body;
+        let eye = (
+            r.x as f32 + (bx0 + bx1) as f32 / 2.0 * sx,
+            r.y as f32 + (by0 as f32 + 0.3 * (by1 - by0) as f32) * sy,
+        );
+        let grow = r.h / 2;
+        let deadzone = (r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow);
+        self.gaze.update(now, platform::cursor_pos(), eye, deadzone);
     }
 
     /// How far up (in cell pixels) the sprite is lifted right now. Always >= 0 so
@@ -645,6 +693,7 @@ impl PetView {
         cx: &mut Context<Self>,
     ) {
         self.in_chat = false;
+        self.gaze.reset();
         let now = Instant::now();
         self.last_interaction = now;
         self.next_blink = now + random_blink_delay(cx);
@@ -749,12 +798,18 @@ impl PetView {
             } else if !self.is_asleep() && now.duration_since(self.last_interaction) >= sleep_after
             {
                 self.set_anim(Anim::FallAsleep);
-            } else if self.anim == Anim::Rest && now >= self.next_blink {
+            } else if self.anim == Anim::Rest && now >= self.next_blink && !self.gaze.following() {
                 self.set_anim(Anim::Blink);
             }
         }
 
-        let (frame, _) = self.current_frame(now);
+        let was_following = self.gaze.following();
+        self.update_gaze(now, cx);
+        if was_following && !self.gaze.following() {
+            self.next_blink = now + random_blink_delay(cx);
+        }
+
+        let frame = self.shown_frame(now);
         if now < self.redraw_until {
             self.region_dirty = true;
         }
@@ -779,11 +834,11 @@ impl PetView {
 
     fn update_region(&mut self, window: &Window, cx: &App) {
         self.region_dirty = false;
-        let (Some(h), Some((r, c))) = (self.handle, self.shown) else {
+        let (Some(h), Some(which)) = (self.handle, self.shown) else {
             return;
         };
         let shadow = cx.global::<AppState>().config.shadow;
-        let frame = self.pet.frame(r, c);
+        let frame = self.pet.frame_ref(which);
         let runs = if shadow {
             &frame.runs_with_shadow
         } else {
@@ -822,7 +877,7 @@ impl PetView {
 impl Render for PetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let (frame, _) = self.current_frame(now);
+        let frame = self.shown_frame(now);
         let cfg = &cx.global::<AppState>().config;
         let sz = window_size(cfg.scale);
         let lift = self.float_offset(now, cx);
@@ -864,9 +919,59 @@ impl Render for PetView {
     }
 }
 
+/// What decides whether the pet may follow the mouse at all.
+#[derive(Debug, Clone, Copy)]
+struct GazeGate {
+    /// The pet has the 16 look poses (codex-pet v2).
+    has_look: bool,
+    /// "Follow the mouse with its eyes" is on.
+    option_on: bool,
+    /// A chat window exists, open (pet inside it) or minimized.
+    chat_window: bool,
+    /// Dragged, in the slingshot or stalked overlay, or walking home.
+    busy: bool,
+    /// Asleep or falling asleep.
+    asleep: bool,
+}
+
+/// Gaze runs, and the cursor is sampled for it, only when this is true.
+fn gaze_allowed(g: GazeGate) -> bool {
+    g.has_look && g.option_on && !g.chat_window && !g.busy && !g.asleep
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaze_runs_only_for_an_awake_free_v2_pet_with_the_option_on() {
+        let ok = GazeGate {
+            has_look: true,
+            option_on: true,
+            chat_window: false,
+            busy: false,
+            asleep: false,
+        };
+        assert!(gaze_allowed(ok));
+        for g in [
+            GazeGate {
+                has_look: false,
+                ..ok
+            },
+            GazeGate {
+                option_on: false,
+                ..ok
+            },
+            GazeGate {
+                chat_window: true,
+                ..ok
+            },
+            GazeGate { busy: true, ..ok },
+            GazeGate { asleep: true, ..ok },
+        ] {
+            assert!(!gaze_allowed(g), "{g:?}");
+        }
+    }
 
     /// `(row, [(col, ms)], looping)` of every animation. Guide states use the
     /// codex-pet guide's per-frame timings exactly; Botcito-only partial uses

@@ -21,6 +21,7 @@ mod theme;
 
 use crate::app::AppState;
 use crate::claude::setup::{self, SetupProblem};
+use crate::pet::FrameRef;
 use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::pet_view::{Anim, double_click_window, float_lift, frame_at, sprite};
 use crate::platform::{self, Handle, Rect};
@@ -2503,10 +2504,16 @@ impl Render for ChatView {
             return root;
         }
         root.child(
-            sprite(&self.pet, frame, cell, lift, shadow_on)
-                .absolute()
-                .left(pet_left)
-                .top(pet_top),
+            sprite(
+                &self.pet,
+                FrameRef::Cell(frame.0, frame.1),
+                cell,
+                lift,
+                shadow_on,
+            )
+            .absolute()
+            .left(pet_left)
+            .top(pet_top),
         )
         .child(pet_hit)
     }

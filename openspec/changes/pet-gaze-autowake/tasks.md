@@ -22,17 +22,17 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 
 ## 4. Gaze in the pet window
 
-- [ ] 4.1 Wire the tracker into `PetView::tick`. Sample `cursor_pos()` only when allowed (awake, `Rest`/`Blink`, no drag, overlay or walk, look poses present, option on). Use `reset` and `pause` as in design D3. Show the pose through `FrameRef`, suspend blinks while following and reschedule them after. Verify by running the app with v2 Otto: each scenario of "Gaze starts after sustained movement", "Gaze stops after 2 seconds of stillness", "Pose points at the pointer" and "Gaze yields to other states".
-- [ ] 4.2 Make `update_region` and `sprite()` take `FrameRef`, so the hit area follows the shown pose. Verify by running the app: while following, clicks land only on the visible pet, and the area outside it clicks through.
-- [ ] 4.3 Check that a v1 pet never samples the cursor for gaze. Verify with a test or a debug counter on the sampling path that stays at 0 with a v1 pet and with the option off, and by running the app with a v1 copy of Otto from git history: behaviour is unchanged.
+- [x] 4.1 Wire the tracker into `PetView::tick`. Sample `cursor_pos()` only when allowed (awake, `Rest`/`Blink`, no drag, overlay or walk, look poses present, option on). Use `reset` and `pause` as in design D3. Show the pose through `FrameRef`, suspend blinks while following and reschedule them after. Verify by running the app with v2 Otto: each scenario of "Gaze starts after sustained movement", "Gaze stops after 2 seconds of stillness", "Pose points at the pointer" and "Gaze yields to other states".
+- [x] 4.2 Make `update_region` and `sprite()` take `FrameRef`, so the hit area follows the shown pose. Verify by running the app: while following, clicks land only on the visible pet, and the area outside it clicks through.
+- [x] 4.3 Check that a v1 pet never samples the cursor for gaze. Verify with a test or a debug counter on the sampling path that stays at 0 with a v1 pet and with the option off, and by running the app with a v1 copy of Otto from git history: behaviour is unchanged.
 
 ## 5. No gaze while a chat window exists
 
-- [ ] 5.1 In `PetView`, treat `in_chat` or `AppState.chat_window.is_some()` as "gaze not allowed" (reset the tracker, no cursor sampling); the chat renderer passes `FrameRef::Cell`. Verify with a unit test of the allow rule, and by running the app: the "Chat open", "Chat minimized" and "Chat closed" scenarios of "No gaze while a chat window exists".
+- [x] 5.1 In `PetView`, treat `in_chat` or `AppState.chat_window.is_some()` as "gaze not allowed" (reset the tracker, no cursor sampling); the chat renderer passes `FrameRef::Cell`. Verify with a unit test of the allow rule, and by running the app: the "Chat open", "Chat minimized" and "Chat closed" scenarios of "No gaze while a chat window exists".
 
 ## 6. Auto-wake and activity
 
-- [ ] 6.1 Add `auto_wake_minutes` (default 15, `AUTO_WAKE_CHOICES`) and `gaze_follow` (default true) to `Config` with serde defaults. Verify with a test that a `config.json` without them loads with 15 and true.
+- [x] 6.1 Add `auto_wake_minutes` (default 15, `AUTO_WAKE_CHOICES`) and `gaze_follow` (default true) to `Config` with serde defaults. Verify with a test that a `config.json` without them loads with 15 and true.
 - [ ] 6.2 Add `Anim::Stir` (failed row 4 → 0) and `wake_at`: armed when `Sleep` starts, randomized ×0.75-1.25, cleared on any other wake-up or setting change. On firing, `last_interaction = now`. Verify with unit tests for the delay range and the cancel-on-click rule (the delay logic is a pure function), and by running the app with a 1-minute test value: the "Pet wakes up on its own" and "Back to sleep without activity" scenarios.
 - [ ] 6.3 Add `PetView::note_activity()`. Call it from the chat, throttled to once per second, on sent messages, agent events and cards while minimized. Verify by running the app: with "Fall asleep after" at 1 minute and a long reply streaming while the chat is minimized, the pet stays awake until the reply ends ("Busy conversation while minimized"), and moving the mouse in other apps does not keep it awake ("User works elsewhere").
 
