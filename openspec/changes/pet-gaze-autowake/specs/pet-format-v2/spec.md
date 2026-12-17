@@ -1,0 +1,43 @@
+# Spec Delta
+
+## Purpose
+
+Lets Botcito load codex-pet v2 packages, including their 16 look-direction poses, while every v1 package keeps loading and behaving as before.
+
+## ADDED Requirements
+
+### Requirement: v2 look poses are loaded from the image
+The system SHALL load the 16 look poses of a pet when its spritesheet is a grid of 192 × 208 px cells with at least 11 rows and all 16 cells of rows 9 and 10 are non-empty. Row 9 columns 0-7 SHALL be the poses at 0°, 22.5°, ... 157.5°, and row 10 columns 0-7 the poses at 180°, ... 337.5°, measured clockwise with 0° pointing up. The `spriteVersionNumber` field of `pet.json` SHALL be accepted but SHALL NOT be required, and SHALL NOT stop a pet from loading.
+
+#### Scenario: v2 package gets look poses
+- **WHEN** the user loads a package whose `pet.json` has `"spriteVersionNumber": 2` and whose spritesheet is 1536 × 2288 with all look cells drawn
+- **THEN** the pet loads with 16 look poses and can follow the mouse
+
+#### Scenario: Version says 2 but the image is v1
+- **WHEN** a package's `pet.json` says `"spriteVersionNumber": 2` but its spritesheet is 1536 × 1872
+- **THEN** the pet loads as a v1 pet without look poses, and no error is shown
+
+#### Scenario: Incomplete look rows
+- **WHEN** a spritesheet has 11 rows but one of the 16 look cells is fully transparent
+- **THEN** the pet loads without look poses and behaves as a v1 pet
+
+### Requirement: v1 pets are unchanged
+A pet without look poses SHALL load and animate exactly as before this change: same rows, frames, timings, hit area and behaviour. Botcito SHALL NOT sample the global mouse position for gaze for it.
+
+#### Scenario: Old package still works
+- **WHEN** the user loads a v1 package (no `spriteVersionNumber`, 1536 × 1872)
+- **THEN** it rests, blinks, waves, sleeps, is dragged and chats exactly as before, and never turns to look at the mouse
+
+### Requirement: Extra idle frames are tolerated
+The system SHALL accept an idle row with more frames than the guide's 6. The blink SHALL keep playing the first 6 idle frames with the guide's timings.
+
+#### Scenario: Seven idle frames
+- **WHEN** a pet's idle row has 7 non-empty cells
+- **THEN** the pet loads and its blink plays columns 0-5 only
+
+### Requirement: Bundled pets are v2
+The bundled Otto and Gesia SHALL ship as codex-pet v2 packages: `pet.json` declares `"spriteVersionNumber": 2`, the spritesheet has 11 rows with all 16 look poses, and each keeps its existing `personality.md`.
+
+#### Scenario: Default pet can look around
+- **WHEN** Botcito starts with the default bundled pet
+- **THEN** the pet has 16 look poses, and its personality seed is the same as before the update

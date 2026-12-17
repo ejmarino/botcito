@@ -1,0 +1,44 @@
+# Tasks
+
+All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop the owner's Botcito running from `E:\Development\botcito\target\debug`.
+
+## 1. codex-pet v2 loading
+
+- [ ] 1.1 Add `sprite_version_number: Option<u32>` to `Manifest` and a `FrameRef { Cell(row, col), Look(dir) }` with `Pet::frame_ref()` in `src/pet.rs`. Verify: `cargo test` passes and existing callers compile unchanged through `Pet::frame()`.
+- [ ] 1.2 Load `Pet::look: Option<Box<[PetFrame; 16]>>` from rows 9-10 when the sheet has ≥ 11 rows and all 16 cells are non-empty. Log when it disagrees with `spriteVersionNumber`. Verify with unit tests: a full 11-row sheet gives `Some`; a 9-row sheet with version 2 gives `None` and loads; an 11-row sheet with one transparent look cell gives `None`.
+- [ ] 1.3 Make the blink, icon, body box and region code accept an idle row with more than 6 frames (the blink keeps columns 0-5). Verify with a test that a 7-frame idle row loads and `seq(Anim::Blink)` uses columns 0-5 only.
+
+## 2. Bundled pets to v2
+
+- [ ] 2.1 Copy `pet.json` and `spritesheet.webp` from `C:\Users\emiliano\Downloads\otto-codex-pet` and `...\gesia-codex-pet` into `assets/pets/otto` and `assets/pets/gesia` as data only (copy, run nothing), keeping `personality.md` and the repo's line endings. Verify: both sheets are 1536 × 2288 and `git diff --stat` shows only those four files.
+- [ ] 2.2 Update `bundled_pets_match_the_codex_layout` to expect `[7, 8, 8, 4, 5, 8, 6, 6, 6]` and `look.is_some()`. Add a test that crops a bundled sheet to 9 rows and gets `look == None`. Verify: `cargo test pet::` passes, including the personality seed tests.
+
+## 3. Gaze tracker
+
+- [ ] 3.1 Add `src/gaze.rs` with `Tracker` (`update`, `pause`, `reset`, `pose`) and the constants from design D4, with no gpui or Win32 types. Verify with unit tests driven by synthetic `Instant`s and positions: a 0.3 s flick does not start; 0.7 s starts; a 150 ms gap keeps the streak; 2 s still stops; a 1 s pause keeps following; pause/resume after a one-shot keeps following.
+- [ ] 3.2 Angle-to-pose mapping, deadzone, hysteresis and stepping. Verify with unit tests: a cursor right of the eye at head height gives direction 4; above gives 0; below gives 8; inside the deadzone gives `Idle`; a cursor 1° past a boundary does not switch; going from 0 to 8 passes through 8 intermediate steps no faster than 50 ms each, the short way round.
+
+## 4. Gaze in the pet window
+
+- [ ] 4.1 Wire the tracker into `PetView::tick`. Sample `cursor_pos()` only when allowed (awake, `Rest`/`Blink`, no drag, overlay or walk, look poses present, option on). Use `reset` and `pause` as in design D3. Show the pose through `FrameRef`, suspend blinks while following and reschedule them after. Verify by running the app with v2 Otto: each scenario of "Gaze starts after sustained movement", "Gaze stops after 2 seconds of stillness", "Pose points at the pointer" and "Gaze yields to other states".
+- [ ] 4.2 Make `update_region` and `sprite()` take `FrameRef`, so the hit area follows the shown pose. Verify by running the app: while following, clicks land only on the visible pet, and the area outside it clicks through.
+- [ ] 4.3 Check that a v1 pet never samples the cursor for gaze. Verify with a test or a debug counter on the sampling path that stays at 0 with a v1 pet and with the option off, and by running the app with a v1 copy of Otto from git history: behaviour is unchanged.
+
+## 5. Gaze in the chat window
+
+- [ ] 5.1 Give the chat view its own tracker, allowed only at `Rest` with no gesture. Reset both trackers on `open_chat`, `end_chat` and `resume_chat`. Verify by running the app: the chat pet follows the mouse at rest, and the scenario "Reply in progress" holds (working, waiting, review and failed are never replaced by a pose).
+
+## 6. Auto-wake and activity
+
+- [ ] 6.1 Add `auto_wake_minutes` (default 15, `AUTO_WAKE_CHOICES`) and `gaze_follow` (default true) to `Config` with serde defaults. Verify with a test that a `config.json` without them loads with 15 and true.
+- [ ] 6.2 Add `Anim::Stir` (failed row 4 → 0) and `wake_at`: armed when `Sleep` starts, randomized ×0.75-1.25, cleared on any other wake-up or setting change. On firing, `last_interaction = now`. Verify with unit tests for the delay range and the cancel-on-click rule (the delay logic is a pure function), and by running the app with a 1-minute test value: the "Pet wakes up on its own" and "Back to sleep without activity" scenarios.
+- [ ] 6.3 Add `PetView::note_activity()`. Call it from the chat, throttled to once per second, on sent messages, agent events and cards while minimized. Verify by running the app: with "Fall asleep after" at 1 minute and a long reply streaming while the chat is minimized, the pet stays awake until the reply ends ("Busy conversation while minimized"), and moving the mouse in other apps does not keep it awake ("User works elsewhere").
+
+## 7. Options and strings
+
+- [ ] 7.1 Add the "Follow the mouse with its eyes" checkbox with the v1 hint, and the "Wake up on its own every" stepper with Off, in `src/windows_ui.rs`. Add `options.gaze_follow`, `options.gaze_needs_v2` and `options.auto_wake` to `locales/en.json` and `locales/es.json`. Verify: the locale key test passes for both languages, and running the app shows both rows in English and Spanish and saves the values to `config.json`.
+
+## 8. Docs and final check
+
+- [ ] 8.1 Update `docs/codex-pet-format.md`: v2 rows used, the 7-frame idle note, the bundled pets as v2, and new rows in "How Botcito uses the rows" (gaze, stir). Verify by reading it against the specs.
+- [ ] 8.2 Full check: `cargo fmt --check`, `cargo clippy --all-targets` with no new warnings, `cargo test`, and `openspec validate pet-gaze-autowake --strict`. Verify: all pass. Run the app once with each bundled pet and with a v1 pet, and go through every spec scenario.
