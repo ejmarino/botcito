@@ -39,7 +39,7 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 
 ## 7. Options and strings
 
-- [ ] 7.1 Add the "Follow the mouse with its eyes" checkbox with the v1 hint, and the "Wake up on its own every" stepper with Off, in `src/windows_ui.rs`. Add `options.gaze_follow`, `options.gaze_needs_v2` and `options.auto_wake` to `locales/en.json` and `locales/es.json`. Verify: the locale key test passes for both languages, and running the app shows both rows in English and Spanish and saves the values to `config.json`.
+- [x] 7.1 Add the "Follow the mouse with its eyes" checkbox with the v1 hint, and the "Wake up on its own every" stepper with Off, in `src/windows_ui.rs`. Add `options.gaze_follow`, `options.gaze_needs_v2` and `options.auto_wake` to `locales/en.json` and `locales/es.json`. Verify: the locale key test passes for both languages, and running the app shows both rows in English and Spanish and saves the values to `config.json`.
 
 ## 8. Docs and final check
 
