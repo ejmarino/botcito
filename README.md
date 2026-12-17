@@ -117,6 +117,7 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_CHAT_DRAFT` | Start with this text in the input, e.g. `/con` to show the command list. |
 | `BOTCITO_CHAT_ACTIONS` | Comma-separated actions run when the chat opens: `new`, `temporary`, `history` (open the list), `terminal` (Continue in terminal). |
 | `BOTCITO_SLOWMO=8` | Stretch the chat window's open and close transitions. |
+| `BOTCITO_ALLOW_SECOND_INSTANCE=1` | Start even when another Botcito is running. Pair it with a temporary `APPDATA` so the two never share settings, memory or sessions. |
 
 They let you see the setup cards without renaming the real `claude.exe`, which
 every other Claude Code session on the machine is using. For the "not signed

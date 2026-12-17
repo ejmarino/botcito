@@ -21,7 +21,11 @@ use gpui::QuitMode;
 use gpui_platform::application;
 
 fn main() {
-    if !platform::acquire_single_instance() {
+    // Debug builds may run next to an installed Botcito (screenshots with a
+    // separate APPDATA); release builds always run as a single instance.
+    let second_ok =
+        cfg!(debug_assertions) && std::env::var_os("BOTCITO_ALLOW_SECOND_INSTANCE").is_some();
+    if !platform::acquire_single_instance() && !second_ok {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();

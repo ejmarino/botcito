@@ -9,7 +9,7 @@ pub mod agent;
 pub mod backend;
 mod cards;
 mod history;
-mod input;
+pub(crate) mod input;
 mod markdown;
 mod memory_commands;
 mod memory_notice;
@@ -1724,10 +1724,7 @@ impl ChatView {
     }
 
     fn undo_memory(&mut self, ix: usize, pi: usize, cx: &mut Context<Self>) {
-        if let Some(Piece::Memory(n)) = self
-            .messages
-            .get_mut(ix)
-            .and_then(|m| m.pieces.get_mut(pi))
+        if let Some(Piece::Memory(n)) = self.messages.get_mut(ix).and_then(|m| m.pieces.get_mut(pi))
         {
             let pet = crate::pet_data::PetData::open(&n.change.pet);
             n.undo_in(&pet);
@@ -1773,9 +1770,9 @@ impl ChatView {
                 )
                 .flex_none()
                 .tab_index(5)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.undo_memory(ix, pi, cx)
-                })),
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.undo_memory(ix, pi, cx)),
+                ),
             ),
             NoticeState::Undone => row.child(
                 div()

@@ -309,7 +309,7 @@ pub fn open_options(cx: &mut App) {
                 // Follow Windows light/dark changes live.
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
-                OptionsView::new()
+                OptionsView::new(window, cx)
             })
         },
     );

@@ -115,6 +115,15 @@ impl Pet {
             .unwrap_or_else(|| id.to_string())
     }
 
+    /// Personality seed of a bundled pet, without decoding its spritesheet.
+    pub fn bundled_personality(id: &str) -> String {
+        BUNDLED
+            .iter()
+            .find(|(i, _, _, _)| *i == id)
+            .map(|(_, _, _, p)| p.trim().to_string())
+            .unwrap_or_default()
+    }
+
     pub fn load_dir(dir: &Path) -> Result<Pet> {
         let json_path = dir.join("pet.json");
         let json = std::fs::read_to_string(&json_path)
@@ -380,6 +389,7 @@ mod tests {
             let pet = Pet::bundled(id);
             assert!(pet.personality_file.is_some(), "{id}");
             assert!(pet.personality_seed().contains(&pet.display_name), "{id}");
+            assert_eq!(Pet::bundled_personality(id), pet.personality_seed());
         }
     }
 

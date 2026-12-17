@@ -4,9 +4,6 @@
 //! one lock per pet keeps a tool call and an Options edit from interleaving.
 //! See `openspec/changes/pet-personality-memory/design.md`.
 
-// TEMP: parts are wired up in later task sections.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -286,6 +283,20 @@ impl Memory {
         }
     }
 
+    /// Replaces the text of line `index` (Options), keeping its date. The new
+    /// text gets the same checks as a save; a line may keep its own text.
+    pub fn edit(&mut self, index: usize, text: &str) -> Result<MemoryLine, Refusal> {
+        let text = check_fact(text)?;
+        if self.position(&text).is_some_and(|i| i != index) {
+            return Err(Refusal::Duplicate);
+        }
+        let Some(line) = self.lines.get_mut(index) else {
+            return Err(Refusal::Empty);
+        };
+        line.text = text;
+        Ok(line.clone())
+    }
+
     /// Puts `line` back at `position` (or at the top), unless it is already there.
     pub fn restore(&mut self, line: MemoryLine, position: usize) -> bool {
         if self.position(&line.text).is_some() {
@@ -433,6 +444,9 @@ pub fn looks_secret(text: &str) -> bool {
 
 // ---- Files of one pet ----
 
+/// Reason of [`MemoryState::Unreadable`] for a file that is not UTF-8 text.
+pub const NOT_UTF8: &str = "not valid UTF-8";
+
 /// Reading the memory file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryState {
@@ -540,7 +554,7 @@ impl PetData {
         match std::fs::read(self.memory_path()) {
             Ok(bytes) => match String::from_utf8(bytes) {
                 Ok(s) => MemoryState::Ok(Memory::parse(&s)),
-                Err(_) => MemoryState::Unreadable("not valid UTF-8".into()),
+                Err(_) => MemoryState::Unreadable(NOT_UTF8.into()),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => MemoryState::Ok(Memory::default()),
             Err(e) => MemoryState::Unreadable(e.to_string()),
@@ -768,6 +782,32 @@ pub(crate) mod tests {
         assert_eq!(m.lines[1], a);
         assert!(m.restore(line("2026-11-01", "Z"), 99));
         assert_eq!(m.lines[2].text, "Z");
+    }
+
+    #[test]
+    fn edit_keeps_the_date_and_checks_the_text() {
+        let mut m = Memory::parse(
+            "- 2026-12-02 B
+- 2026-12-01 A
+",
+        );
+        assert_eq!(
+            m.edit(1, " A, but longer ").unwrap(),
+            line("2026-12-01", "A, but longer")
+        );
+        assert_eq!(m.edit(1, "a, BUT longer").unwrap().text, "a, BUT longer");
+        assert_eq!(m.edit(0, "a, but longer"), Err(Refusal::Duplicate));
+        assert_eq!(m.edit(0, "token: abc"), Err(Refusal::Secret));
+        assert_eq!(
+            m.edit(
+                0,
+                "two
+lines"
+            ),
+            Err(Refusal::MultiLine)
+        );
+        assert_eq!(m.edit(9, "x"), Err(Refusal::Empty));
+        assert_eq!(m.lines[0], line("2026-12-02", "B"));
     }
 
     #[test]

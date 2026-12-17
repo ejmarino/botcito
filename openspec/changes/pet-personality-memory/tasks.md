@@ -26,12 +26,12 @@
 ## 5. Chat
 
 - [x] 5.1 Memory notice piece ("Guardado en la memoria: …" / "Olvidado: …") with Undo and an "undone" state; undo records kept per chat. Verify with tests for undo of a save, undo of a forget, and undo after a later change.
-- [ ] 5.2 Local `/recordar`, `/olvidar`, `/remember`, `/forget` in the slash list (localized descriptions) and handling without a Claude turn; temporary-conversation note. Verify by running the app: each scenario of "Saving when the user asks", "Forgetting" and "Temporary conversations never write memory".
+- [x] 5.2 Local `/recordar`, `/olvidar`, `/remember`, `/forget` in the slash list (localized descriptions) and handling without a Claude turn; temporary-conversation note. Verify by running the app: each scenario of "Saving when the user asks", "Forgetting" and "Temporary conversations never write memory".
 
 ## 6. Options
 
-- [ ] 6.1 Per-pet section in Options: pet picker, Personalidad and Qué recordar fields with character counter, 4,000 limit and Restore default. Verify by running the app: edit Otto, start a new conversation, the pet uses the new text; Restore default brings the seed back.
-- [ ] 6.2 Memory list in Options: lines with dates, edit, delete, Clear memory with confirmation, Open file, "not loaded" marker past the cap, privacy line, unreadable-file reset. Verify by running the app through the "Memory in Options" and "Unreadable file" scenarios.
+- [x] 6.1 Per-pet section in Options: pet picker, Personalidad and Qué recordar fields with character counter, 4,000 limit and Restore default. Verify by running the app: edit Otto, start a new conversation, the pet uses the new text; Restore default brings the seed back.
+- [x] 6.2 Memory list in Options: lines with dates, edit, delete, Clear memory with confirmation, Open file, "not loaded" marker past the cap, privacy line, unreadable-file reset. Verify by running the app through the "Memory in Options" and "Unreadable file" scenarios.
 
 ## 7. Release check
 
