@@ -203,7 +203,7 @@ impl InteractionView {
         (
             ((x - self.area.x) as f32, (y - self.area.y) as f32),
             platform::primary_button_down(),
-            held.holds(cx.global::<AppState>().config.slingshot_keys),
+            held.holds(cx.global::<AppState>().config.interaction_keys),
         )
     }
 

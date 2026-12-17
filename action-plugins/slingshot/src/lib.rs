@@ -8,8 +8,8 @@
 //! All physics run in pixels of the screen; tunables are in logical pixels, to be
 //! multiplied by the scale factor.
 
-use crate::flight::{Craft, Flyer, Hit};
-use crate::monitors::{Area, Axis};
+use action_plugin::pet_space::flight::{Craft, Flyer, Hit};
+use action_plugin::pet_space::monitors::{Area, Axis};
 use action_plugin::{Circle, Drawing, End, Input, Interaction, Rng, Start, Step, hsla, math};
 
 /// Longest pull, logical px.
@@ -78,6 +78,8 @@ struct Ring {
     strength: f32,
     born: f64,
 }
+
+action_plugin::plugin!(Slingshot);
 
 pub struct Slingshot {
     /// The pet: where it is, its size and speed, and where it may fly.
@@ -509,9 +511,9 @@ impl Slingshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::FlightRange;
-    use crate::monitors::Extent;
-    use crate::monitors::testing::owner;
+    use pet_space::FlightRange;
+    use pet_space::monitors::Extent;
+    use pet_space::monitors::testing::owner;
 
     const WALL_BOUNCE: f32 = 0.6;
     const FLOOR_BOUNCE: f32 = 0.42;

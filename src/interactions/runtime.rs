@@ -13,7 +13,7 @@ use wasmi::{
 };
 
 /// Work that one call may do, about 10 ms. A normal step needs 0.03 ms.
-const FUEL: u64 = 20_000_000;
+pub const FUEL: u64 = 20_000_000;
 const MAX_MEMORY: usize = 16 << 20;
 /// Biggest `plugin.wasm`.
 pub const MAX_CODE: u64 = 4 << 20;

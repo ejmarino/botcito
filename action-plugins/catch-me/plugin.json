@@ -1,0 +1,46 @@
+{
+  "api": 1,
+  "id": "catch-me",
+  "version": "1.0.0",
+  "author": "Botcito",
+  "name": { "en": "Catch me if you can", "es": "Agarrame si podés" },
+  "description": {
+    "en": "It takes off and runs away from the mouse. Press on it to catch it.",
+    "es": "Despega y se escapa del mouse. Hacé clic sobre el asistente para agarrarlo."
+  },
+  "grab_after_ms": 1000,
+  "grab_margin": 4,
+  "settings": [
+    {
+      "key": "speed",
+      "type": "number",
+      "min": 25,
+      "max": 300,
+      "step": 25,
+      "default": 100,
+      "unit": "%",
+      "name": { "en": "Escape speed", "es": "Velocidad de escape" }
+    },
+    {
+      "key": "propulsion",
+      "type": "choice",
+      "default": "gas",
+      "name": { "en": "Escape propulsion", "es": "Propulsión del escape" },
+      "options": [
+        { "value": "gas", "name": { "en": "Gas jets", "es": "Chorros de gas" } },
+        { "value": "fire", "name": { "en": "Fire", "es": "Fuego" } },
+        { "value": "bubbles", "name": { "en": "Bubbles", "es": "Burbujas" } }
+      ]
+    }
+  ],
+  "actions": {
+    "stalked_annoyed": { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
+    "stalked_escape_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
+    "stalked_escape_left": { "row": "running-left", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
+    "stalked_thrusters": {
+      "row": "jumping",
+      "loop": [[1, 180], [2, 260], [3, 180], [2, 260]],
+      "skip_missing": true
+    }
+  }
+}

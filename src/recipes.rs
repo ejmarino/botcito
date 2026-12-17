@@ -8,12 +8,14 @@ use crate::pet::row;
 use crate::prefs::{OwnSettings, Setting};
 pub use crate::problems::{Problem, What, Which, Why};
 use serde_json::Value;
+use std::sync::RwLock;
 use std::time::Duration;
 
 /// A frame: column of the recipe's row and how long it shows (ms).
 pub type Frame = (usize, u64);
 
-/// Everything Botcito makes a pet do, except the gaze (see `Gaze`).
+/// Everything Botcito makes a pet do by itself, except the gaze (see `Gaze`).
+/// The interactions bring their own (see [`PluginAction`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     Rest,
@@ -31,18 +33,10 @@ pub enum Action {
     ChatAttentive,
     ChatRunning,
     ChatFailed,
-    SlingshotAim,
-    SlingshotFlightRight,
-    SlingshotFlightLeft,
-    SlingshotLanded,
-    StalkedAnnoyed,
-    StalkedEscapeRight,
-    StalkedEscapeLeft,
-    StalkedThrusters,
 }
 
 impl Action {
-    pub const ALL: [Action; 23] = [
+    pub const ALL: [Action; 15] = [
         Action::Rest,
         Action::Blink,
         Action::Wave,
@@ -58,14 +52,6 @@ impl Action {
         Action::ChatAttentive,
         Action::ChatRunning,
         Action::ChatFailed,
-        Action::SlingshotAim,
-        Action::SlingshotFlightRight,
-        Action::SlingshotFlightLeft,
-        Action::SlingshotLanded,
-        Action::StalkedAnnoyed,
-        Action::StalkedEscapeRight,
-        Action::StalkedEscapeLeft,
-        Action::StalkedThrusters,
     ];
 
     /// Name used in `animations.json`.
@@ -86,14 +72,6 @@ impl Action {
             Action::ChatAttentive => "chat_attentive",
             Action::ChatRunning => "chat_running",
             Action::ChatFailed => "chat_failed",
-            Action::SlingshotAim => "slingshot_aim",
-            Action::SlingshotFlightRight => "slingshot_flight_right",
-            Action::SlingshotFlightLeft => "slingshot_flight_left",
-            Action::SlingshotLanded => "slingshot_landed",
-            Action::StalkedAnnoyed => "stalked_annoyed",
-            Action::StalkedEscapeRight => "stalked_escape_right",
-            Action::StalkedEscapeLeft => "stalked_escape_left",
-            Action::StalkedThrusters => "stalked_thrusters",
         }
     }
 
@@ -103,15 +81,7 @@ impl Action {
 
     /// Frames advance with distance or speed, not time: only their order counts.
     pub fn speed_driven(self) -> bool {
-        matches!(
-            self,
-            Action::DragRight
-                | Action::DragLeft
-                | Action::SlingshotFlightRight
-                | Action::SlingshotFlightLeft
-                | Action::StalkedEscapeRight
-                | Action::StalkedEscapeLeft
-        )
+        matches!(self, Action::DragRight | Action::DragLeft)
     }
 
     /// Whether Botcito ever asks this action to end (so an outro can play).
@@ -296,12 +266,8 @@ pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
             &[(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
             &[],
         ),
-        Action::DragRight | Action::SlingshotFlightRight | Action::StalkedEscapeRight => {
-            speed(row::RUNNING_RIGHT)
-        }
-        Action::DragLeft | Action::SlingshotFlightLeft | Action::StalkedEscapeLeft => {
-            speed(row::RUNNING_LEFT)
-        }
+        Action::DragRight => speed(row::RUNNING_RIGHT),
+        Action::DragLeft => speed(row::RUNNING_LEFT),
         Action::WalkRight => Recipe::new(row::RUNNING_RIGHT, &[], &guide(8, 120, 220)),
         Action::WalkLeft => Recipe::new(row::RUNNING_LEFT, &[], &guide(8, 120, 220)),
         Action::ChatTyping => Recipe {
@@ -315,24 +281,65 @@ pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
         Action::ChatAttentive => default_recipe(Action::ChatTyping, has_look).without_outro(),
         Action::ChatRunning => Recipe::new(row::RUNNING, &[], &guide(6, 120, 220)),
         Action::ChatFailed => Recipe::new(row::FAILED, &guide(8, 140, 240), &[]),
-        Action::SlingshotAim | Action::StalkedAnnoyed => {
-            Recipe::new(row::WAVING, &[], &guide(4, 140, 280))
-        }
-        // Floating: the airborne frames of the jump.
-        Action::StalkedThrusters => {
-            Recipe::new(row::JUMPING, &[], &[(1, 180), (2, 260), (3, 180), (2, 260)])
-        }
-        Action::SlingshotLanded => Recipe {
-            hold: true,
-            ..Recipe::new(row::FAILED, &[(5, 700)], &[])
-        },
     }
+}
+
+/// An action that an interaction plugin brings, with its default recipe. An
+/// `animations.json` can change it by its name, like the others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginAction {
+    pub name: String,
+    pub recipe: Recipe,
+    /// Frames advance with the speed, not time: the loop is a list of columns.
+    pub follows_speed: bool,
+    /// Frames that the sheet does not have are skipped in the default recipe.
+    pub skip_missing: bool,
+}
+
+impl PluginAction {
+    /// Reads an entry of `actions` in a `plugin.json`: a recipe for any sheet.
+    pub fn parse(name: &str, v: &Value) -> Option<PluginAction> {
+        let mut v = v.clone();
+        let skip_missing = match v.as_object_mut()?.remove("skip_missing") {
+            None => false,
+            Some(skip) => skip.as_bool()?,
+        };
+        let bare = |l: &Vec<Value>| !l.is_empty() && l.iter().all(Value::is_number);
+        let follows_speed = v.get("loop").and_then(Value::as_array).is_some_and(bare);
+        Some(PluginAction {
+            name: name.to_string(),
+            recipe: parse_recipe(follows_speed, false, &v, &[8; MAX_ROW as usize + 1]).ok()?,
+            follows_speed,
+            skip_missing,
+        })
+    }
+}
+
+static PLUGIN_ACTIONS: RwLock<Vec<PluginAction>> = RwLock::new(Vec::new());
+
+/// The actions of the plugins in use. Tests have those of the bundled ones.
+pub fn plugin_actions() -> Vec<PluginAction> {
+    #[cfg(test)]
+    return tests::bundled_actions();
+    #[cfg(not(test))]
+    PLUGIN_ACTIONS.read().unwrap().clone()
+}
+
+/// Changes them, for the recipes resolved from now on. Returns whether they
+/// are different.
+pub fn set_plugin_actions(actions: Vec<PluginAction>) -> bool {
+    let mut now = PLUGIN_ACTIONS.write().unwrap();
+    let changed = *now != actions;
+    *now = actions;
+    changed
 }
 
 /// The recipes a pet plays, after layering its files over the defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipes {
     by_action: Vec<Recipe>,
+    /// The actions of the interactions, with their names.
+    plugins: Vec<(PluginAction, Recipe)>,
     pub gaze: Gaze,
     /// The settings that the files say for this pet alone.
     pub settings: OwnSettings,
@@ -347,6 +354,10 @@ impl Recipes {
                 .iter()
                 .map(|a| default_recipe(*a, has_look))
                 .collect(),
+            plugins: plugin_actions()
+                .iter()
+                .map(|a| (a.clone(), a.recipe.clone()))
+                .collect(),
             gaze: Gaze::default(),
             settings: OwnSettings::default(),
             warnings: Vec::new(),
@@ -359,7 +370,16 @@ impl Recipes {
 
     /// The recipe of an action by its name, and whether it follows the speed.
     pub fn named(&self, name: &str) -> Option<(&Recipe, bool)> {
-        Action::from_name(name).map(|a| (self.get(a), a.speed_driven()))
+        if let Some(a) = Action::from_name(name) {
+            return Some((self.get(a), a.speed_driven()));
+        }
+        let found = self.plugins.iter().find(|(a, _)| a.name == name);
+        found.map(|(a, recipe)| (recipe, a.follows_speed))
+    }
+
+    /// The actions of the interactions and what this pet plays in them.
+    pub fn of_plugins(&self) -> impl Iterator<Item = (&PluginAction, &Recipe)> {
+        self.plugins.iter().map(|(a, r)| (a, r))
     }
 
     pub(crate) fn set(&mut self, action: Action, recipe: Recipe) {
@@ -485,12 +505,12 @@ fn parse_frames(
     Ok(out)
 }
 
-fn parse_recipe(action: Action, v: &Value, counts: &[usize]) -> Result<Recipe, Why> {
+/// `speed`: the action follows the speed. `has_end`: it can be asked to end.
+fn parse_recipe(speed: bool, has_end: bool, v: &Value, counts: &[usize]) -> Result<Recipe, Why> {
     let obj = v.as_object().ok_or(Why::NotAnObject)?;
-    let speed = action.speed_driven();
     let allowed: &[&str] = if speed {
         &["row", "loop"]
-    } else if action.has_end() {
+    } else if has_end {
         &["row", "intro", "frames", "loop", "outro", "hold"]
     } else {
         &["row", "intro", "frames", "loop", "hold"]
@@ -559,20 +579,12 @@ impl Recipes {
     /// skipped with a warning, never an error.
     pub fn resolve(has_look: bool, counts: &[usize], sources: &[Source]) -> Recipes {
         let mut out = Recipes::defaults(has_look);
-        // Flight, escape and floating frames cycle only through the drawn cells, as
-        // before recipes (dragging clamps to the last cell instead).
-        for a in [
-            Action::SlingshotFlightRight,
-            Action::SlingshotFlightLeft,
-            Action::StalkedEscapeRight,
-            Action::StalkedEscapeLeft,
-            Action::StalkedThrusters,
-        ] {
-            let mut r = out.get(a).clone();
+        // Some actions cycle only through the drawn cells, instead of showing
+        // the last one again (as dragging does).
+        for (a, r) in &mut out.plugins {
             let n = counts.get(r.row).copied().unwrap_or(0);
-            if n > 0 {
+            if n > 0 && (a.follows_speed || a.skip_missing) {
                 r.looped.retain(|f| f.0 < n);
-                out.set(a, r);
             }
         }
         let mut own_attentive = false;
@@ -651,8 +663,10 @@ impl Recipes {
             for (name, v) in actions.iter().filter(|(k, v)| base.get(*k) != Some(v)) {
                 let why = if name == "gaze" {
                     parse_gaze(v, counts).map(|g| out.gaze = g)
+                } else if let Some((a, own)) = out.plugins.iter_mut().find(|p| p.0.name == *name) {
+                    parse_recipe(a.follows_speed, false, v, counts).map(|r| *own = r)
                 } else if let Some(action) = Action::from_name(name) {
-                    parse_recipe(action, v, counts).map(|r| {
+                    parse_recipe(action.speed_driven(), action.has_end(), v, counts).map(|r| {
                         own_attentive |= action == Action::ChatAttentive;
                         out.by_action[action.index()] = r;
                     })
@@ -681,6 +695,19 @@ impl Recipes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub fn bundled_actions() -> Vec<PluginAction> {
+        static ACTIONS: std::sync::OnceLock<Vec<PluginAction>> = std::sync::OnceLock::new();
+        let read = || {
+            let all = crate::interactions::manifest::tests::bundled();
+            all.into_iter().flat_map(|m| m.actions).collect()
+        };
+        ACTIONS.get_or_init(read).clone()
+    }
+
+    fn named<'a>(rs: &'a Recipes, name: &str) -> &'a Recipe {
+        rs.named(name).unwrap().0
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -996,9 +1023,9 @@ mod tests {
         // A sheet whose running rows have only 6 drawn frames.
         let counts = [6, 6, 6, 4, 5, 8, 6, 6, 6];
         let rs = Recipes::resolve(false, &counts, &[]);
-        for a in [Action::SlingshotFlightRight, Action::StalkedEscapeLeft] {
-            assert_eq!(rs.get(a).cycle(6), 0, "{a:?}");
-            assert_eq!(rs.get(a).cycle(7), 1, "{a:?}");
+        for a in ["slingshot_flight_right", "stalked_escape_left"] {
+            assert_eq!(named(&rs, a).cycle(6), 0, "{a}");
+            assert_eq!(named(&rs, a).cycle(7), 1, "{a}");
         }
         // Dragging keeps the 8-frame order (the renderer clamps), as before.
         assert_eq!(rs.get(Action::DragRight).cycle(7), 7);
@@ -1129,7 +1156,7 @@ mod tests {
     #[test]
     fn floating_uses_the_airborne_frames_and_can_be_overridden() {
         let cols = |rs: &Recipes| {
-            let rc = rs.get(Action::StalkedThrusters);
+            let rc = named(rs, "stalked_thrusters");
             let at = [0, 180, 440, 620, 880].map(|t| rc.frame(ms(t), None).0);
             (rc.row, at)
         };
@@ -1140,15 +1167,22 @@ mod tests {
         let mut short = COUNTS;
         short[row::JUMPING] = 3;
         assert_eq!(
-            Recipes::resolve(true, &short, &[])
-                .get(Action::StalkedThrusters)
-                .looped,
+            named(&Recipes::resolve(true, &short, &[]), "stalked_thrusters").looped,
             [(1, 180), (2, 260), (2, 260)]
         );
         let own =
             one(r#"{"version":1,"actions":{"stalked_thrusters":{"row":"idle","loop":[[0,300]]}}}"#);
         assert!(own.warnings.is_empty(), "{:?}", own.warnings);
         assert_eq!(cols(&own), (row::IDLE, [0; 5]));
+    }
+
+    #[test]
+    fn the_first_mode_shows_the_last_cell_when_one_is_missing() {
+        // Waving with three frames drawn: the fourth one shows the third.
+        let mut short = COUNTS;
+        short[row::WAVING] = 3;
+        let rs = Recipes::resolve(true, &short, &[]);
+        assert_eq!(named(&rs, "slingshot_aim").looped.len(), 4);
     }
 
     #[test]
@@ -1163,12 +1197,14 @@ mod tests {
     #[test]
     fn defaults_match_the_previous_tables() {
         // Speed-driven actions: the running rows' 8 frames in order.
+        let all = Recipes::defaults(true);
         for a in [
-            Action::DragRight,
-            Action::SlingshotFlightRight,
-            Action::StalkedEscapeRight,
+            "drag_right",
+            "slingshot_flight_right",
+            "stalked_escape_right",
         ] {
-            let d = default_recipe(a, true);
+            let (d, follows_speed) = all.named(a).unwrap();
+            assert!(follows_speed);
             assert_eq!(d.row, row::RUNNING_RIGHT);
             assert_eq!(
                 (0..8).map(|i| d.cycle(i)).collect::<Vec<_>>(),
@@ -1177,8 +1213,8 @@ mod tests {
         }
         // Slingshot aim and stalked annoyed: the waving loop (140, last 280),
         // as `Pet::waving_col` played it.
-        for a in [Action::SlingshotAim, Action::StalkedAnnoyed] {
-            let d = default_recipe(a, true);
+        for a in ["slingshot_aim", "stalked_annoyed"] {
+            let d = named(&all, a);
             let cols: Vec<usize> = [0, 139, 140, 420, 699, 700, 1500]
                 .iter()
                 .map(|t| d.frame(ms(*t), None).0)
@@ -1187,7 +1223,7 @@ mod tests {
         }
         // Slingshot landed: failed col 5, held.
         assert_eq!(
-            default_recipe(Action::SlingshotLanded, true).frame(ms(9999), None),
+            named(&all, "slingshot_landed").frame(ms(9999), None),
             (5, false)
         );
         // Gaze: one step every 50 ms, idle face in the deadzone.

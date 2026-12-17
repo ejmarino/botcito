@@ -6,15 +6,19 @@
 //! `BOTCITO_RECORD=1 cargo test recordings` writes the files again. Only do it
 //! when a mode is meant to change.
 
+use super::guard::Guard;
 use super::view::start_data;
-use super::{Native, Play};
+use super::{Code, Failure, Play};
 use crate::monitors::testing::{mon, owner};
 use crate::monitors::{Layout, PetShape};
 use action_plugin::{Circle, Drawing, End, Input, Interaction, Rng, Settings, Shape, Start, Step};
 use pet_space::FlightRange;
 use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::OnceLock;
 
 const OTTO: PetShape = PetShape {
     body: (30, 25, 163, 202),
@@ -441,12 +445,53 @@ fn check(id: &str, scripts: Vec<Script>, make: &dyn Fn(Start) -> Box<dyn Play>) 
     assert_eq!(old.lines().count(), new.lines().count(), "{id}");
 }
 
+/// An interaction inside this program.
+struct Native<T>(T);
+
+impl<T: Interaction> Play for Native<T> {
+    fn tick(&mut self, input: &Input) -> Result<Step, Failure> {
+        Ok(self.0.tick(input))
+    }
+
+    fn draw(&mut self, time: f64, scale: f32) -> Result<Drawing, Failure> {
+        let mut out = Drawing::default();
+        self.0.draw(time, scale, &mut out);
+        Ok(out)
+    }
+}
+
 fn slingshot(start: Start) -> Box<dyn Play> {
-    Box::new(Native(crate::slingshot::Slingshot::start(start)))
+    Box::new(Native(slingshot::Slingshot::start(start)))
 }
 
 fn catch_me(start: Start) -> Box<dyn Play> {
-    Box::new(Native(crate::stalked::CatchMe::start(start)))
+    Box::new(Native(catch_me::CatchMe::start(start)))
+}
+
+/// The bundled plugins, built now as `scripts/build-plugins.ps1` does.
+fn wasm(id: &str) -> Code {
+    static TARGET: OnceLock<PathBuf> = OnceLock::new();
+    let dir = TARGET.get_or_init(|| {
+        let root = env!("CARGO_MANIFEST_DIR");
+        // Somewhere inside the build folder, whatever it is.
+        let dir = PathBuf::from(env!("OUT_DIR")).join("plugins");
+        let cargo = PathBuf::from(env!("CARGO"));
+        let done = std::process::Command::new(&cargo)
+            .current_dir(root)
+            // The compiler of this program, also without cargo around.
+            .env("RUSTC", cargo.with_file_name("rustc"))
+            .args(["build", "--quiet", "--locked", "--profile", "plugin"])
+            .args(["--target", "wasm32-unknown-unknown"])
+            .args(["-p", "slingshot", "-p", "catch-me"])
+            .arg("--target-dir")
+            .arg(&dir)
+            .status()
+            .unwrap();
+        assert!(done.success(), "the plugins build");
+        dir.join("wasm32-unknown-unknown/plugin")
+    });
+    let file = dir.join(format!("{}.wasm", id.replace('-', "_")));
+    Code::check(&std::fs::read(file).unwrap()).unwrap()
 }
 
 #[test]
@@ -457,6 +502,108 @@ fn recordings_of_the_slingshot() {
 #[test]
 fn recordings_of_catch_me() {
     check("catch-me", catch_me_scripts(), &catch_me);
+}
+
+#[test]
+fn recordings_of_the_slingshot_as_a_plugin() {
+    let code = wasm("slingshot");
+    check("slingshot", slingshot_scripts(), &|s| {
+        Box::new(code.start(&s).unwrap())
+    });
+}
+
+#[test]
+fn recordings_of_catch_me_as_a_plugin() {
+    let code = wasm("catch-me");
+    check("catch-me", catch_me_scripts(), &|s| {
+        Box::new(code.start(&s).unwrap())
+    });
+}
+
+/// The most work of a call, in all the scripts, is far from the limit.
+#[test]
+fn bundled_plugins_use_a_small_part_of_the_limit() {
+    struct Meter(super::runtime::Running, Rc<Cell<[u64; 2]>>);
+    impl Meter {
+        fn note(&self, call: usize) {
+            let mut most = self.1.get();
+            most[call] = most[call].max(self.0.used());
+            self.1.set(most);
+        }
+    }
+    impl Play for Meter {
+        fn tick(&mut self, input: &Input) -> Result<Step, Failure> {
+            let out = self.0.tick(input);
+            self.note(0);
+            out
+        }
+
+        fn draw(&mut self, time: f64, scale: f32) -> Result<Drawing, Failure> {
+            let out = self.0.draw(time, scale);
+            self.note(1);
+            out
+        }
+    }
+    for (id, scripts) in [
+        ("slingshot", slingshot_scripts()),
+        ("catch-me", catch_me_scripts()),
+    ] {
+        let code = wasm(id);
+        let most = Rc::new(Cell::new([0; 2]));
+        for mut s in scripts {
+            let make = |start: Start| -> Box<dyn Play> {
+                Box::new(Meter(code.start(&start).unwrap(), most.clone()))
+            };
+            run(&mut s, &make, |_, _, _| {});
+        }
+        let part = most.get().map(|w| w as f64 / super::runtime::FUEL as f64);
+        println!(
+            "{id}: {:.1}% of the limit in a step, {:.1}% in a drawing",
+            part[0] * 100.,
+            part[1] * 100.
+        );
+        assert!(part.iter().all(|p| *p < 0.5), "{id} {part:?}");
+    }
+}
+
+/// What Botcito checks never changes anything in the bundled interactions.
+#[test]
+fn the_guard_leaves_the_bundled_interactions_alone() {
+    type Make = fn(Start) -> Box<dyn Play>;
+    let known = |action: &str| {
+        let mut all = crate::recipes::plugin_actions().into_iter();
+        all.any(|a| a.name == action)
+    };
+    let modes: [(Vec<Script>, Make); 2] = [
+        (slingshot_scripts(), slingshot),
+        (catch_me_scripts(), catch_me),
+    ];
+    for (scripts, make) in modes {
+        for mut s in scripts {
+            let guard = RefCell::new(None);
+            let make = |start: Start| {
+                *guard.borrow_mut() = Some(Guard::new(&start));
+                make(start)
+            };
+            let name = s.name.clone();
+            run(&mut s, &make, |input, step, drawing| {
+                let mut guard = guard.borrow_mut();
+                let guard = guard.as_mut().unwrap();
+                guard.take(input, step.clone(), known).unwrap();
+                let in_hand = step.in_hand && input.button;
+                let step = Step {
+                    in_hand,
+                    ..step.clone()
+                };
+                assert_eq!(guard.now, step, "{name}");
+                if let Some(d) = drawing {
+                    // Only what is out of the screen may be left out.
+                    let checked = guard.check_drawing(d.clone()).unwrap();
+                    assert!(checked.0.iter().all(|s| d.0.contains(s)), "{name}");
+                }
+            });
+        }
+    }
 }
 
 /// The portable functions move the assistant the same as those of Windows.

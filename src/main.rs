@@ -21,11 +21,9 @@ mod prefs;
 mod problems;
 mod recipe_copy;
 mod recipes;
-mod slingshot;
-mod stalked;
 mod windows_ui;
 
-use pet_space::{flight, monitors};
+use pet_space::monitors;
 
 use gpui::QuitMode;
 use gpui_platform::application;

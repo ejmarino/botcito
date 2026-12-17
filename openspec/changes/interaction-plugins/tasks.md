@@ -14,25 +14,25 @@ Approved by the owner on 2026-12-17, with WebAssembly and without a confirmation
 - [x] 2.1 Add `crates/action-plugin` with the data types, the trait and the exports (design D4). Verify: unit tests that write and read each type, and a minimal plugin that builds for WebAssembly.
 - [x] 2.2 Add `src/interactions/` with loading, calls and limits on `wasmi` (design D1, D4). Verify with small hostile modules: endless loop, crash, too much memory, an import, a missing export, a pointer outside its memory, a list that is too long.
 - [x] 2.3 Check every answer and guarantee the end (design D3). Verify with unit tests for each of the 7 rules, with `NaN`, infinite and very large values, and a random plugin over every monitor layout of the existing tests: the body is never outside the area.
-- [ ] 2.4 One overlay view that draws any plugin's list. Verify: screenshots of both modes next to today's.
+- [x] 2.4 One overlay view that draws any plugin's list. Verify: screenshots of both modes next to today's.
 
 ## 3. The two plugins
 
-- [ ] 3.1 Move the slingshot to `action-plugins/slingshot`. Verify: its recordings are identical as native code and through `wasmi`.
-- [ ] 3.2 Move "Agarrame si podés" to `action-plugins/catch-me`. Verify: the same, plus its existing tests (corners, take-off, distance, range).
-- [ ] 3.3 Remove `src/slingshot.rs` and `src/stalked.rs`, and take the 8 actions from the manifests (design D5). Verify: no plugin id in the app's code except the default and the conversion, and both bundled `animations.json` load with no warnings.
-- [ ] 3.4 Make `BOTCITO_THROW` and `BOTCITO_CATCH` a pretend mouse. Verify: measure the frame rate of a throw and of aiming, over both monitors and over one, before and after. If it is under 55, stop and report.
+- [x] 3.1 Move the slingshot to `action-plugins/slingshot`. Verify: its recordings are identical as native code and through `wasmi`.
+- [x] 3.2 Move "Agarrame si podés" to `action-plugins/catch-me`. Verify: the same, plus its existing tests (corners, take-off, distance, range).
+- [x] 3.3 Remove `src/slingshot.rs` and `src/stalked.rs`, and take the 8 actions from the manifests (design D5). Verify: no plugin id in the app's code except the default and the conversion, and both bundled `animations.json` load with no warnings.
+- [x] 3.4 Make `BOTCITO_THROW` and `BOTCITO_CATCH` a pretend mouse. Verify: measure the frame rate of a throw and of aiming, over both monitors and over one, before and after. If it is under 55, stop and report.
 
 ## 4. Finding
 
-- [ ] 4.1 Read manifests from both folders (design D5, D6). Verify with unit tests for each row of the D6 table, language fallback, every type of setting, and an action name already in use. A test requires every language in the bundled manifests.
-- [ ] 4.2 External plugins available when found (design D7), and files read again when they change (D6). Verify with unit tests: listed as external and usable, the active one unchanged, changed files, and a failure cleared by new files.
-- [ ] 4.3 Actions of plugins in the recipes and in the copy for the user (design D14). Verify with unit tests: overrides by name, shared and repeated names, columns that are not drawn, the copy with and without a plugin, and an existing copy that stays as it was.
+- [x] 4.1 Read manifests from both folders (design D5, D6). Verify with unit tests for each row of the D6 table, language fallback, every type of setting, and an action name already in use. A test requires every language in the bundled manifests.
+- [x] 4.2 External plugins available when found (design D7), and files read again when they change (D6). Verify with unit tests: listed as external and usable, the active one unchanged, changed files, and a failure cleared by new files.
+- [x] 4.3 Actions of plugins in the recipes and in the copy for the user (design D14). Verify with unit tests: overrides by name, shared and repeated names, columns that are not drawn, the copy with and without a plugin, and an existing copy that stays as it was.
 
 ## 5. Choosing
 
-- [ ] 5.1 Add the new settings and convert the old ones (design D8). Verify with unit tests: each row of the proposal's table, every other value kept, and a round trip.
-- [ ] 5.2 One set of keys for the press, and the chat ignoring it (design D9, D11). Verify with unit tests of the rule for each row of the D11 table.
+- [x] 5.1 Add the new settings and convert the old ones (design D8). Verify with unit tests: each row of the proposal's table, every other value kept, and a round trip.
+- [x] 5.2 One set of keys for the press, and the chat ignoring it (design D9, D11). Verify with unit tests of the rule for each row of the D11 table.
 - [ ] 5.3 The list on the right button (design D10). Verify by running it: choose, click outside, Escape, asleep, walking home, on both monitors, and near the edges. The assistant keeps animating while it is open.
 - [ ] 5.4 The Interactions tab, and the old rows out of General. Verify: screenshots in both languages and themes, with a bundled plugin, an external one, a failed one and a duplicate.
 

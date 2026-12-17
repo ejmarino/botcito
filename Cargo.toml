@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "action-plugins/slingshot", "action-plugins/catch-me"]
 
 [package]
 name = "botcito"
@@ -27,8 +27,10 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Credentials", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
+catch-me = { path = "action-plugins/catch-me" }
 action-plugin = { path = "crates/action-plugin", features = ["testing"] }
 pet-space = { path = "crates/pet-space", features = ["testing"] }
+slingshot = { path = "action-plugins/slingshot" }
 wat = "=1.264.0"
 
 # The interpreter of the plugins is far too slow without optimizing.
@@ -42,3 +44,21 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.wasmparser]
 opt-level = 3
+
+# The same for the physics, which the tests run for minutes of play.
+[profile.dev.package.pet-space]
+opt-level = 2
+[profile.dev.package.action-plugin]
+opt-level = 2
+[profile.dev.package.slingshot]
+opt-level = 2
+[profile.dev.package.catch-me]
+opt-level = 2
+
+# How scripts/build-plugins.ps1 builds the plugins.
+[profile.plugin]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

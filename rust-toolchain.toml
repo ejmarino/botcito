@@ -2,3 +2,5 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
+# For the interaction plugins.
+targets = ["wasm32-unknown-unknown"]

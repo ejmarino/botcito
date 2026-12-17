@@ -13,8 +13,8 @@
 //!
 //! The rules are in [`Escape`]; [`CatchMe`] adds the particles and the poses.
 
-use crate::flight::Craft;
-use crate::monitors::Axis;
+use action_plugin::pet_space::flight::Craft;
+use action_plugin::pet_space::monitors::Axis;
 use action_plugin::{Circle, Drawing, End, Input, Interaction, Rng, Start, Step, hsla, math};
 
 /// What pushes it.
@@ -315,6 +315,8 @@ struct Particle {
     seed: f32,
 }
 
+action_plugin::plugin!(CatchMe);
+
 pub struct CatchMe {
     escape: Escape,
     /// Times the normal escape speed.
@@ -613,9 +615,9 @@ impl Interaction for CatchMe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::FlightRange;
-    use crate::monitors::PetShape;
-    use crate::monitors::testing::owner;
+    use pet_space::FlightRange;
+    use pet_space::monitors::PetShape;
+    use pet_space::monitors::testing::owner;
 
     const PET: PetShape = PetShape {
         body: (30, 25, 163, 202),

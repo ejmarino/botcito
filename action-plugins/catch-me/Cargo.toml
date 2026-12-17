@@ -1,0 +1,15 @@
+[package]
+name = "catch-me"
+version = "1.0.0"
+edition = "2024"
+description = "Catch me if you can: the assistant runs from the mouse"
+
+[lib]
+# The plugin, and a library for the tests of Botcito.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+action-plugin = { path = "../../crates/action-plugin" }
+
+[dev-dependencies]
+pet-space = { path = "../../crates/pet-space", features = ["testing"] }

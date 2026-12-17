@@ -26,7 +26,7 @@ use crate::monitors::{Extent, Layout, PetShape};
 use crate::pet::FrameRef;
 use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::pet_view::{
-    Anim, Press, double_click_window, float_lift, frame_at, press_action, sprite,
+    Anim, Button, Place, Press, double_click_window, float_lift, frame_at, press_action, sprite,
 };
 use crate::platform::{self, Handle, Rect};
 use agent::AgentEvent;
@@ -2741,10 +2741,10 @@ impl Render for ChatView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    let cfg = &cx.global::<AppState>().config;
+                    let keys = cx.global::<AppState>().config.interaction_keys;
                     let held = platform::modifiers_down();
-                    if press_action(held, cfg.slingshot_keys, cfg.catch_keys) == Press::CatchMe {
-                        // That mode is for the pet on its own; here the press
+                    if press_action(Button::Left, held, keys, Place::Chat) == Press::Nothing {
+                        // Interactions are for the pet on its own; here the press
                         // must not close the chat.
                         return;
                     }

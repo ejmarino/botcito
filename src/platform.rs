@@ -292,6 +292,23 @@ mod imp {
         }
     }
 
+    /// Shows a menu at the cursor and waits until it closes, with every other
+    /// window going on meanwhile. Call it outside gpui updates. A menu only
+    /// closes with a click elsewhere if its window `h` is in front, so the
+    /// program that was there loses the focus for that moment.
+    pub fn show_menu(menu: &tray_icon::menu::Menu, h: Handle) {
+        use tray_icon::menu::ContextMenu;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        // SAFETY: `h` is the pet window, which lives as long as the program.
+        unsafe {
+            let front = GetForegroundWindow();
+            menu.show_context_menu_for_hwnd(h, None);
+            if GetForegroundWindow() == hwnd(h) && !front.is_invalid() {
+                let _ = SetForegroundWindow(front);
+            }
+        }
+    }
+
     /// Currently held modifier keys.
     pub fn modifiers_down() -> crate::config::Modifiers {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -672,6 +689,7 @@ mod imp {
     pub fn modifiers_down() -> crate::config::Modifiers {
         crate::config::Modifiers::default()
     }
+    pub fn show_menu(_menu: &tray_icon::menu::Menu, _h: Handle) {}
     pub fn set_window_region(_h: Handle, _runs: &[Run], _sx: f32, _sy: f32) {}
     pub fn clear_window_region(_h: Handle) {}
     pub fn set_window_region_rects(_h: Handle, _rects: &[Rect]) {}

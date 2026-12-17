@@ -67,6 +67,11 @@ pub fn set_language(pref: &str) {
     *current().write().unwrap() = resolve(pref);
 }
 
+/// The code of the current language.
+pub fn language() -> String {
+    current().read().unwrap().clone()
+}
+
 /// Translates `key` in the current language, falling back to English and then the key itself.
 pub fn t(key: &str) -> String {
     let lang = current().read().unwrap();
