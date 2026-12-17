@@ -117,7 +117,7 @@ These defaults reproduce today's behaviour; a pinned test checks them against th
 | `stalked_annoyed` | waving | loop 0-3: 140, 140, 140, 280 (guide) | annoyed or escaping slowly |
 | `stalked_escape_right` / `_left` | running-right / running-left | loop 0-7 (speed-driven) | escaping fast |
 
-The chat's idle state uses `rest` and `blink`. Being dragged inside the chat uses `drag_*`, and its double-click uses `wave`.
+The chat's idle state uses `rest` and `blink`. Moving the pet inside the chat is timed, as before recipes, so it plays `walk_*`. Its double-click uses `wave`. With the default recipes, slingshot flight and stalked escape cycle only through the cells the sheet has drawn in that row (as `% count` did before); dragging keeps the 8-frame order and the renderer clamps, as before.
 
 ### D6. Typing recipe (the fix)
 The review row of the v2 art (row 8) shows, for both pets:

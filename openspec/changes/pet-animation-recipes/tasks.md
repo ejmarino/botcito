@@ -29,5 +29,13 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 6. Final check
 
-- [ ] 6.1 `cargo fmt --check`, `cargo clippy --all-targets` with no warnings, `cargo test`, and `openspec validate pet-animation-recipes --strict`. Verify: all pass.
-- [ ] 6.2 Manual checks for the owner, with exact steps: copy a bundled recipe file into `%APPDATA%\botcito\pets\otto\`, slow the `sleep` loop, Reload, and see the slower breathing; break the JSON and see the Options warning with the defaults still in use; type in the chat and check the note-taking loop and the ending.
+- [x] 6.1 `cargo fmt --check`, `cargo clippy --all-targets` with no warnings, `cargo test`, and `openspec validate pet-animation-recipes --strict`. Verify: all pass.
+- [x] 6.2 Manual checks for the owner, with exact steps: copy a bundled recipe file into `%APPDATA%\botcito\pets\otto\`, slow the `sleep` loop, Reload, and see the slower breathing; break the JSON and see the Options warning with the defaults still in use; type in the chat and check the note-taking loop and the ending.
+
+## 7. Manual checks for the owner
+
+Use `E:\Orca-WorkTrees\botcito\pets-v2\target-worker\debug\botcito.exe`. To run it next to the preview Botcito, set `BOTCITO_ALLOW_SECOND_INSTANCE=1` and a separate `APPDATA` folder first. The user recipe file then goes under that folder: `<APPDATA>\botcito\pets\otto\animations.json`.
+
+- [ ] 7.1 Typing loop and ending: open the chat with Otto and type a long sentence slowly. Expected: the pet holds its tablet and loops the note-taking frames (review cols 0, 1, 2, 1), never the thumbs-up. Stop typing. Expected: 3 s after the last key, it plays the ending once (smile, thumbs-up, done) and goes back to idle. Type again during the ending. Expected: back to the note-taking loop. Type and press Enter. Expected: the running row at once.
+- [ ] 7.2 Reload pet: copy `assets/pets/otto/animations.json` to `<APPDATA>\botcito\pets\otto\animations.json` and change `blink` to `{ "row": "idle", "intro": [[0, 600], [2, 600], [0, 600]] }`, a slow blink. In Options, press **Reload pet** (Otto waves). Expected: the next blinks are the slow ones, with no restart. Delete the file and press Reload. Expected: the normal blink is back.
+- [ ] 7.3 Broken recipe: in the same user file, set `sleep`'s loop to `[[3, 1200], [7, 1200]]` (column 7 is not drawn) and add `"dance": { "row": 0, "loop": [[0, 100]] }`. Reload. Expected: Options shows "Animation files: 2 problem(s); those recipes were skipped", with one line for each, and the pet still sleeps with the default breathing. Break the JSON (delete a brace) and Reload. Expected: one "not valid JSON" warning, and all defaults in use.
