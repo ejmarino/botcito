@@ -51,6 +51,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "action-plugin"
+version = "1.0.0"
+dependencies = [
+ "fastrand",
+ "libm",
+ "pet-space",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -504,12 +515,14 @@ dependencies = [
 name = "botcito"
 version = "0.1.0"
 dependencies = [
+ "action-plugin",
  "anyhow",
  "fastrand",
  "futures",
  "gpui",
  "gpui_platform",
  "image",
+ "pet-space",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -3726,6 +3739,14 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "pet-space"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "serde",
+]
 
 [[package]]
 name = "pico-args"

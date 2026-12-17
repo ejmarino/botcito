@@ -4,8 +4,8 @@
 //!
 //! Positions are physical pixels relative to the overlay's corner.
 
+use crate::Rect;
 use crate::monitors::{Area, Axis, Extent, PetShape, Travel};
-use crate::platform::Rect;
 
 const WALL_BOUNCE: f32 = 0.6;
 const FLOOR_BOUNCE: f32 = 0.42;
@@ -165,8 +165,8 @@ impl Craft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::FlightRange;
-    use crate::monitors::tests::owner;
+    use crate::FlightRange;
+    use crate::monitors::testing::owner;
 
     const PET: PetShape = PetShape {
         body: (30, 25, 163, 202),

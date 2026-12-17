@@ -9,8 +9,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const CELL_W: u32 = 192;
-pub const CELL_H: u32 = 208;
+pub use pet_space::{CELL_H, CELL_W};
 pub const MIN_ROWS: u32 = 9;
 /// codex-pet v2: rows 9 and 10 hold 16 look poses (0° up, clockwise, 22.5° steps).
 pub const LOOK_ROW: u32 = 9;

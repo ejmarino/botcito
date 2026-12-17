@@ -1,5 +1,6 @@
 //! User settings, persisted as JSON in `%APPDATA%/botcito/config.json`.
 
+pub use pet_space::FlightRange;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -31,6 +32,14 @@ impl Modifiers {
         !new.is_empty() && new == other
     }
 
+    /// Whether these held keys include all of `keys`.
+    pub fn holds(&self, keys: Modifiers) -> bool {
+        (!keys.ctrl || self.ctrl)
+            && (!keys.alt || self.alt)
+            && (!keys.shift || self.shift)
+            && (!keys.meta || self.meta)
+    }
+
     pub fn is_empty(&self) -> bool {
         !(self.ctrl || self.alt || self.shift || self.meta)
     }
@@ -47,17 +56,6 @@ pub enum Thruster {
     Fire,
     /// ...or as bubbles.
     Bubbles,
-}
-
-/// Which monitors a flying pet may cross.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum FlightRange {
-    /// Every monitor, wherever they touch.
-    #[default]
-    All,
-    /// Only the one it starts on.
-    Monitor,
 }
 
 pub const MIN_STALKED_SPEED: u32 = 25;

@@ -563,6 +563,8 @@ pub fn open_chat_soon(cx: &mut App) {
 ///   after the start.
 #[cfg(debug_assertions)]
 pub fn run_scripted_actions(cx: &mut App) {
+    use crate::interactions::FakeMouse;
+    use crate::pet_view::Press;
     let after = |ms: u64| std::time::Duration::from_millis(ms);
     if let Some((x, y)) = std::env::var("BOTCITO_THROW").ok().and_then(|v| {
         let (x, y) = v.split_once(',')?;
@@ -572,7 +574,9 @@ pub fn run_scripted_actions(cx: &mut App) {
             cx.background_executor().timer(after(1500)).await;
             cx.update(|cx| {
                 if let Some(h) = cx.global::<AppState>().pet_window {
-                    let _ = h.update(cx, |v, _, cx| v.throw((x, y), cx));
+                    let _ = h.update(cx, |v, _, cx| {
+                        v.play(Press::Slingshot, FakeMouse::Pull((x, y)), cx)
+                    });
                 }
             });
         })
@@ -586,7 +590,9 @@ pub fn run_scripted_actions(cx: &mut App) {
             cx.background_executor().timer(after(1500)).await;
             cx.update(|cx| {
                 if let Some(h) = cx.global::<AppState>().pet_window {
-                    let _ = h.update(cx, |v, _, cx| v.catch_me((x, y), cx));
+                    let _ = h.update(cx, |v, _, cx| {
+                        v.play(Press::CatchMe, FakeMouse::Near((x, y)), cx)
+                    });
                 }
             });
         })

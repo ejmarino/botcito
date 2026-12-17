@@ -1,5 +1,4 @@
-//! "Catch me if you can" (called "stalked" in the code): press the pet with the
-//! mode's keys held and it runs away from the mouse.
+//! "Catch me if you can": press the assistant and it runs away from the mouse.
 //!
 //! It takes off upwards, and then floats with inertia and no gravity. Inside its
 //! safe distance it moves away from the cursor, faster the closer the cursor
@@ -12,23 +11,22 @@
 //! The mode ends when the pet has calmly come to a stop, or when the user
 //! manages to grab it.
 //!
-//! The rules are in [`Escape`], which needs no window; [`StalkedView`] draws it
-//! in an overlay (see `overlay.rs`).
+//! The rules are in [`Escape`]; [`CatchMe`] adds the particles and the poses.
 
-use crate::app::AppState;
-use crate::config::Thruster;
 use crate::flight::Craft;
-use crate::monitors::{Axis, PetShape, Travel};
-use crate::overlay::{self, Catcher, Outcome, smoke_puff};
-use crate::pet::Pet;
-use crate::platform::{self, Rect};
-use crate::recipes::Action;
-use gpui::{
-    App, BoxShadow, Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, hsla,
-    img, px,
-};
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use crate::monitors::Axis;
+use action_plugin::{Circle, Drawing, End, Input, Interaction, Rng, Start, Step, hsla, math};
+
+/// What pushes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Thruster {
+    /// Short jets like a satellite's, drifting in between.
+    Gas,
+    /// A continuous push, drawn as a flame...
+    Fire,
+    /// ...or as bubbles.
+    Bubbles,
+}
 
 /// Safe distance from the cursor, as a fraction of the width of the work area
 /// of the monitor the pet is on.
@@ -63,35 +61,11 @@ const BRAKE_PART: f32 = 0.5;
 const EXP_STEEPNESS: f32 = 3.0;
 /// Below this speed (logical px/s) the pet counts as stopped.
 const STILL: f32 = 12.0;
-/// Clicks right after activation are ignored for this long, so an extra click
-/// does not grab it straight away.
-const GRAB_GRACE: Duration = Duration::from_secs(1);
 /// Stopped for this long (and safe) = mode over.
-const CALM_FOR: Duration = Duration::from_millis(800);
-
-pub struct Start {
-    pub pet: Rc<Pet>,
-    pub pet_handle: platform::Handle,
-    /// Pet window rectangle (screen, physical px).
-    pub pet_rect: Rect,
-    /// Debug builds: pretend the mouse stays at this offset from the pet.
-    #[cfg(debug_assertions)]
-    pub fake_mouse: Option<(f32, f32)>,
-}
-
-pub fn start(start: Start, cx: &mut App) {
-    let state = cx.global::<AppState>();
-    let shape = state.pet_shape();
-    let travel = state
-        .layout
-        .travel(state.config.slingshot_range, shape.body_at(start.pet_rect));
-    overlay::open(travel.overlay, cx, move |window, cx| {
-        StalkedView::new(start, shape, travel, window, cx)
-    });
-}
+const CALM_FOR: f64 = 0.8;
 
 fn len(v: (f32, f32)) -> f32 {
-    v.0.hypot(v.1)
+    math::hypot(v.0, v.1)
 }
 
 /// The gas jet: firing with some acceleration, or pausing.
@@ -123,10 +97,11 @@ struct Escape {
     slip: Option<f32>,
     /// Width of the work area under the pet.
     work_w: f32,
+    rng: Rng,
 }
 
 impl Escape {
-    fn new(mut craft: Craft, propulsion: Thruster) -> Self {
+    fn new(mut craft: Craft, propulsion: Thruster, rng: Rng) -> Self {
         // It may rest over the taskbar or partly off the screen.
         craft.follow(craft.free_flyer());
         Self {
@@ -139,6 +114,7 @@ impl Escape {
             intensity: 0.,
             safe: false,
             slip: None,
+            rng,
         }
     }
 
@@ -157,8 +133,8 @@ impl Escape {
         let away = if dist > 0.5 {
             (d.0 / dist, d.1 / dist)
         } else {
-            let a = fastrand::f32() * std::f32::consts::TAU;
-            (a.cos(), a.sin())
+            let a = self.rng.f32() * std::f32::consts::TAU;
+            (math::cos(a), math::sin(a))
         };
         // ...bent by the solid edges, which repel it the closer it gets.
         let margin = EDGE_FRACTION * self.work_w;
@@ -167,7 +143,8 @@ impl Escape {
         for (axis, side) in [(Axis::X, -1.), (Axis::X, 1.), (Axis::Y, -1.), (Axis::Y, 1.)] {
             let gap = self.craft.travel.area.gap(body, axis, side * margin);
             if gap < margin {
-                let k = (1.0 - gap / margin).powi(2) * 2.2 * -side;
+                let near = 1.0 - gap / margin;
+                let k = near * near * 2.2 * -side;
                 match axis {
                     Axis::X => edges.0 += k,
                     Axis::Y => edges.1 += k,
@@ -194,7 +171,8 @@ impl Escape {
         let dir = (dir.0 / dl, dir.1 / dl);
         // Exponential urgency: ~0 at the edge of the safe radius, max at the centre.
         let closeness = 1.0 - dist / safe;
-        let urgency = ((EXP_STEEPNESS * closeness).exp() - 1.0) / (EXP_STEEPNESS.exp() - 1.0);
+        let urgency =
+            (math::exp(EXP_STEEPNESS * closeness) - 1.0) / (math::exp(EXP_STEEPNESS) - 1.0);
         let target = MAX_SPEED * self.craft.sf * speed_mult * urgency.max(0.08);
         Some(((dir.0 * target, dir.1 * target), urgency))
     }
@@ -330,171 +308,30 @@ struct Particle {
     vx: f32,
     vy: f32,
     size: f32,
-    born: Instant,
+    /// Seconds since the press, as every time here.
+    born: f64,
     life: f32,
     /// Random phase for bubble wobble.
     seed: f32,
 }
 
-pub struct StalkedView {
-    pet: Rc<Pet>,
-    pet_handle: platform::Handle,
-    pet_hidden: bool,
+pub struct CatchMe {
     escape: Escape,
-    /// Screen rectangle of the overlay.
-    area: Rect,
-    /// Monitor change the overlay was opened after.
-    layout_gen: u64,
-    started: Instant,
-    calm_since: Option<Instant>,
+    /// Times the normal escape speed.
+    speed: f32,
+    max_fps: u32,
+    calm_since: Option<f64>,
     facing_right: bool,
     run_phase: f32,
-    last_tick: Instant,
-    last_emit: Instant,
+    last_emit: f64,
     particles: Vec<Particle>,
-    catcher: Catcher,
-    finished: bool,
-    #[cfg(debug_assertions)]
-    fake_mouse: Option<(f32, f32)>,
-    _ticker: Task<()>,
 }
 
-fn rand_range(lo: f32, hi: f32) -> f32 {
-    lo + fastrand::f32() * (hi - lo)
+fn rand_range(rng: &mut Rng, lo: f32, hi: f32) -> f32 {
+    lo + rng.f32() * (hi - lo)
 }
 
-impl StalkedView {
-    fn new(
-        start: Start,
-        shape: PetShape,
-        travel: Travel,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let ticker = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(8))
-                    .await;
-                match this.update_in(cx, |this, window, cx| this.tick(window, cx)) {
-                    Ok(true) => {}
-                    _ => break,
-                }
-            }
-        });
-        let now = Instant::now();
-        let state = cx.global::<AppState>();
-        let area = travel.overlay;
-        let craft = Craft::new(travel, shape, start.pet_rect, window.scale_factor());
-        Self {
-            pet_handle: start.pet_handle,
-            pet: start.pet,
-            pet_hidden: false,
-            escape: Escape::new(craft, state.config.catch_propulsion),
-            area,
-            layout_gen: state.layout_gen,
-            started: now,
-            calm_since: None,
-            facing_right: true,
-            run_phase: 0.,
-            last_tick: now,
-            last_emit: now,
-            particles: Vec::new(),
-            catcher: Catcher::new(window),
-            finished: false,
-            #[cfg(debug_assertions)]
-            fake_mouse: start.fake_mouse,
-            _ticker: ticker,
-        }
-    }
-
-    /// The cursor in overlay px.
-    fn cursor(&self) -> (f32, f32) {
-        #[cfg(debug_assertions)]
-        if let Some((dx, dy)) = self.fake_mouse {
-            let c = self.escape.craft.center();
-            return if self.started.elapsed() < Duration::from_secs(3) {
-                (c.0 + dx, c.1 + dy)
-            } else {
-                (-1e6, -1e6)
-            };
-        }
-        let (x, y) = platform::cursor_pos();
-        ((x - self.area.x) as f32, (y - self.area.y) as f32)
-    }
-
-    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.finished {
-            return false;
-        }
-        if cx.global::<AppState>().layout_gen != self.layout_gen {
-            self.finished = true;
-            overlay::finish(Outcome::Interrupted, window, cx);
-            return false;
-        }
-        if !self.pet_hidden {
-            platform::set_visible(self.pet_handle, false);
-            self.pet_hidden = true;
-        }
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
-        self.last_tick = now;
-
-        // Grabbed?
-        let craft = &self.escape.craft;
-        let b = craft.body_at(craft.pos);
-        let body = (b.l, b.t, b.r, b.b);
-        let pad = 4. * craft.sf;
-        let can_grab = now.duration_since(self.started) >= GRAB_GRACE;
-        if let Some(cursor) = self.catcher.check_if(can_grab, self.area, body, pad) {
-            let (x, y) = self.escape.craft.screen_pos();
-            self.finished = true;
-            overlay::finish(Outcome::Caught { x, y, cursor }, window, cx);
-            return false;
-        }
-
-        let cfg = &cx.global::<AppState>().config;
-        let speed_mult = cfg.stalked_speed as f32 / 100.;
-        let fps_limit = cfg.drag_max_fps;
-        let effect = self.escape.propulsion;
-        let cursor = self.cursor();
-        let steps = (dt / 0.004).ceil().max(1.0) as usize;
-        for _ in 0..steps {
-            self.escape.step(dt / steps as f32, cursor, speed_mult);
-        }
-
-        // Pose: run cycle facing the direction of travel when moving fast.
-        let (vel, sf) = (self.escape.craft.vel, self.escape.craft.sf);
-        if vel.0 > 60. * sf {
-            self.facing_right = true;
-        } else if vel.0 < -60. * sf {
-            self.facing_right = false;
-        }
-        let mut fps = (len(vel) / (110. * sf)).clamp(4., 22.);
-        if fps_limit > 0 {
-            fps = fps.min(fps_limit as f32);
-        }
-        self.run_phase += fps * dt;
-
-        self.emit(effect, now);
-        self.update_particles(effect, dt, now);
-
-        // Over when it has calmly stopped away from the cursor.
-        match (self.escape.calm(), self.calm_since) {
-            (true, None) => self.calm_since = Some(now),
-            (true, Some(t)) if now.duration_since(t) > CALM_FOR && self.particles.is_empty() => {
-                let (x, y) = self.escape.craft.screen_pos();
-                self.finished = true;
-                overlay::finish(Outcome::Settled { x, y }, window, cx);
-                return false;
-            }
-            (false, _) => self.calm_since = None,
-            _ => {}
-        }
-        cx.notify();
-        true
-    }
-
+impl CatchMe {
     /// Where the push comes out of the pet, and in which direction it blows.
     fn nozzle(&self) -> ((f32, f32), (f32, f32)) {
         let a = len(self.escape.thrust).max(1e-3);
@@ -510,9 +347,9 @@ impl StalkedView {
     }
 
     /// Spawns flame, bubbles or gas out of the nozzle, opposite to the thrust.
-    fn emit(&mut self, effect: Thruster, now: Instant) {
+    fn emit(&mut self, effect: Thruster, now: f64) {
         let intensity = self.escape.intensity;
-        if intensity < 0.015 || now.duration_since(self.last_emit) < Duration::from_millis(10) {
+        if intensity < 0.015 || now - self.last_emit < 0.01 {
             return;
         }
         self.last_emit = now;
@@ -520,68 +357,69 @@ impl StalkedView {
         let vel = self.escape.craft.vel;
         let (nozzle, exhaust) = self.nozzle();
         let i = intensity.sqrt();
+        let rng = &mut self.escape.rng;
         let (count, spread) = match effect {
             Thruster::Gas => (2 + (i * 3.0) as usize, 0.16),
             Thruster::Fire => (1 + (i * 3.0) as usize, 0.35),
-            Thruster::Bubbles => (usize::from(fastrand::f32() < 0.35 + 0.6 * i), 0.35),
+            Thruster::Bubbles => (usize::from(rng.f32() < 0.35 + 0.6 * i), 0.35),
         };
         for _ in 0..count {
-            let a = rand_range(-spread, spread);
+            let a = rand_range(rng, -spread, spread);
             let dir = (
-                exhaust.0 * a.cos() - exhaust.1 * a.sin(),
-                exhaust.0 * a.sin() + exhaust.1 * a.cos(),
+                exhaust.0 * math::cos(a) - exhaust.1 * math::sin(a),
+                exhaust.0 * math::sin(a) + exhaust.1 * math::cos(a),
             );
             let (speed, size, life) = match effect {
                 Thruster::Gas => (
-                    rand_range(450., 1100.) * sf * (0.35 + 0.65 * i),
-                    rand_range(5., 9.) * sf * (0.6 + 0.6 * i),
-                    rand_range(0.22, 0.5),
+                    rand_range(rng, 450., 1100.) * sf * (0.35 + 0.65 * i),
+                    rand_range(rng, 5., 9.) * sf * (0.6 + 0.6 * i),
+                    rand_range(rng, 0.22, 0.5),
                 ),
                 Thruster::Fire => (
-                    rand_range(250., 650.) * sf * (0.4 + i),
-                    rand_range(10., 18.) * sf * (0.5 + 1.4 * i),
-                    rand_range(0.18, 0.38),
+                    rand_range(rng, 250., 650.) * sf * (0.4 + i),
+                    rand_range(rng, 10., 18.) * sf * (0.5 + 1.4 * i),
+                    rand_range(rng, 0.18, 0.38),
                 ),
                 Thruster::Bubbles => (
-                    rand_range(80., 260.) * sf * (0.4 + i),
-                    rand_range(6., 14.) * sf * (0.6 + 1.0 * i),
-                    rand_range(0.7, 1.3),
+                    rand_range(rng, 80., 260.) * sf * (0.4 + i),
+                    rand_range(rng, 6., 14.) * sf * (0.6 + 1.0 * i),
+                    rand_range(rng, 0.7, 1.3),
                 ),
             };
             self.particles.push(Particle {
-                x: nozzle.0 + rand_range(-3., 3.) * sf,
-                y: nozzle.1 + rand_range(-3., 3.) * sf,
+                x: nozzle.0 + rand_range(rng, -3., 3.) * sf,
+                y: nozzle.1 + rand_range(rng, -3., 3.) * sf,
                 vx: dir.0 * speed + vel.0 * 0.25,
                 vy: dir.1 * speed + vel.1 * 0.25,
                 size,
                 born: now,
                 life,
-                seed: fastrand::f32() * 10.,
+                seed: rng.f32() * 10.,
             });
         }
         // Now and then, a tiny puff out of one side, as if trimming the turn.
-        if effect == Thruster::Gas && fastrand::f32() < 0.10 {
-            let side = if fastrand::bool() { 1. } else { -1. };
+        if effect == Thruster::Gas && rng.f32() < 0.10 {
+            let side = if rng.bool() { 1. } else { -1. };
             let out = (-exhaust.1 * side, exhaust.0 * side);
             let (l, t, r, b) = self.escape.craft.body;
             let c = self.escape.craft.center();
             for _ in 0..4 {
-                let speed = rand_range(120., 320.) * sf;
+                let speed = rand_range(rng, 120., 320.) * sf;
                 self.particles.push(Particle {
                     x: c.0 + out.0 * (r - l) * 0.42,
                     y: c.1 + out.1 * (b - t) * 0.42,
-                    vx: out.0 * speed + rand_range(-30., 30.) * sf + vel.0 * 0.25,
-                    vy: out.1 * speed + rand_range(-30., 30.) * sf + vel.1 * 0.25,
-                    size: rand_range(3., 5.) * sf,
+                    vx: out.0 * speed + rand_range(rng, -30., 30.) * sf + vel.0 * 0.25,
+                    vy: out.1 * speed + rand_range(rng, -30., 30.) * sf + vel.1 * 0.25,
+                    size: rand_range(rng, 3., 5.) * sf,
                     born: now,
-                    life: rand_range(0.15, 0.3),
+                    life: rand_range(rng, 0.15, 0.3),
                     seed: 0.,
                 });
             }
         }
     }
 
-    fn update_particles(&mut self, effect: Thruster, dt: f32, now: Instant) {
+    fn update_particles(&mut self, effect: Thruster, dt: f32, now: f64) {
         let sf = self.escape.craft.sf;
         for p in &mut self.particles {
             match effect {
@@ -598,140 +436,177 @@ impl StalkedView {
                     p.vx *= (1.0 - 2.2 * dt).max(0.);
                     p.vy *= (1.0 - 2.2 * dt).max(0.);
                     p.vy -= 90. * sf * dt; // buoyancy
-                    let t = now.duration_since(p.born).as_secs_f32();
-                    p.vx += (t * 9. + p.seed).sin() * 120. * sf * dt; // wobble
+                    let t = age(now, p.born);
+                    p.vx += math::sin(t * 9. + p.seed) * 120. * sf * dt; // wobble
                 }
             }
             p.x += p.vx * dt;
             p.y += p.vy * dt;
         }
-        self.particles
-            .retain(|p| now.duration_since(p.born).as_secs_f32() < p.life);
+        self.particles.retain(|p| age(now, p.born) < p.life);
     }
 
-    fn face(&self, now: Instant) -> (usize, usize) {
-        let recipes = &self.pet.recipes;
+    /// What it plays: the action, and how far it is.
+    fn pose(&self, now: f64) -> (&'static str, f64) {
         if self.escape.propulsion == Thruster::Gas {
-            let r = recipes.get(Action::StalkedThrusters);
-            return (r.row, r.frame(now.duration_since(self.started), None).0);
+            return ("stalked_thrusters", now);
         }
         if len(self.escape.craft.vel) < 250. * self.escape.craft.sf {
             // Escaping slowly (default: waving).
-            let r = recipes.get(Action::StalkedAnnoyed);
-            return (r.row, r.frame(now.duration_since(self.started), None).0);
+            return ("stalked_annoyed", now);
         }
         // Escaping fast (default: the running rows), cycling with speed.
-        let r = recipes.get(if self.facing_right {
-            Action::StalkedEscapeRight
+        let action = if self.facing_right {
+            "stalked_escape_right"
         } else {
-            Action::StalkedEscapeLeft
-        });
-        (r.row, r.cycle(self.run_phase as usize))
+            "stalked_escape_left"
+        };
+        (action, self.run_phase.into())
+    }
+
+    fn step_at(&self, now: f64, end: Option<End>) -> Step {
+        let (action, progress) = self.pose(now);
+        Step {
+            end,
+            ..Step::at(&self.escape.craft, action, progress)
+        }
     }
 }
 
-impl Render for StalkedView {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let sf = window.scale_factor();
-        let l = |v: f32| v / sf;
-        let now = Instant::now();
-        let effect = self.escape.propulsion;
-        let mut root = div().size_full().relative();
+/// Seconds from `born` to `now`.
+fn age(now: f64, born: f64) -> f32 {
+    (now - born) as f32
+}
 
+impl Interaction for CatchMe {
+    fn start(start: Start) -> Self {
+        let propulsion = match start.settings.choice("propulsion") {
+            "fire" => Thruster::Fire,
+            "bubbles" => Thruster::Bubbles,
+            _ => Thruster::Gas,
+        };
+        Self {
+            escape: Escape::new(start.craft(), propulsion, start.rng()),
+            speed: start.settings.number("speed") / 100.,
+            max_fps: start.max_fps,
+            calm_since: None,
+            facing_right: true,
+            run_phase: 0.,
+            last_emit: 0.,
+            particles: Vec::new(),
+        }
+    }
+
+    fn tick(&mut self, input: &Input) -> Step {
+        let (now, dt) = (input.time, input.dt);
+        let steps = (dt / 0.004).ceil().max(1.0) as usize;
+        for _ in 0..steps {
+            self.escape
+                .step(dt / steps as f32, input.cursor, self.speed);
+        }
+
+        // Pose: run cycle facing the direction of travel when moving fast.
+        let (vel, sf) = (self.escape.craft.vel, self.escape.craft.sf);
+        if vel.0 > 60. * sf {
+            self.facing_right = true;
+        } else if vel.0 < -60. * sf {
+            self.facing_right = false;
+        }
+        let mut fps = (len(vel) / (110. * sf)).clamp(4., 22.);
+        if self.max_fps > 0 {
+            fps = fps.min(self.max_fps as f32);
+        }
+        self.run_phase += fps * dt;
+
+        let effect = self.escape.propulsion;
+        self.emit(effect, now);
+        self.update_particles(effect, dt, now);
+
+        // Over when it has calmly stopped away from the cursor.
+        match (self.escape.calm(), self.calm_since) {
+            (true, None) => self.calm_since = Some(now),
+            (true, Some(t)) if now - t > CALM_FOR && self.particles.is_empty() => {
+                return self.step_at(now, Some(End::Rest));
+            }
+            (false, _) => self.calm_since = None,
+            _ => {}
+        }
+        self.step_at(now, None)
+    }
+
+    fn draw(&self, now: f64, scale: f32, out: &mut Drawing) {
         for p in &self.particles {
-            let t = (now.duration_since(p.born).as_secs_f32() / p.life).clamp(0., 1.);
-            match effect {
+            let t = (age(now, p.born) / p.life).clamp(0., 1.);
+            match self.escape.propulsion {
                 Thruster::Gas => {
                     // Dense and bright at the nozzle, then wide and thin.
                     let size = p.size * (1.0 + 3.6 * t);
                     let alpha = 0.55 * (1.0 - t) * (1.0 - t);
                     let color = hsla(0.56, 0.35, 0.96, alpha);
                     let glow = hsla(0.56, 0.45, 0.88, alpha * 0.7);
-                    root = root.child(smoke_puff(l(p.x), l(p.y), l(size), color, glow));
+                    out.circle(Circle::puff(p.x, p.y, size, color, glow));
                 }
                 Thruster::Fire => {
                     // White-yellow core -> orange -> dark red, shrinking and fading.
                     let size = p.size * (1.0 - 0.55 * t);
                     let hue = 0.15 - 0.15 * t;
                     let light = 0.85 - 0.45 * t;
-                    let alpha = (1.0 - t).powf(1.4);
-                    root = root.child(
-                        div()
-                            .absolute()
-                            .left(px(l(p.x - size / 2.)))
-                            .top(px(l(p.y - size / 2.)))
-                            .size(px(l(size)))
-                            .rounded_full()
-                            .bg(hsla(hue, 1.0, light, alpha * 0.9))
-                            .shadow(vec![
-                                BoxShadow::new(px(0.), px(0.), hsla(0.07, 1.0, 0.55, alpha * 0.8))
-                                    .blur_radius(px(l(size * 0.9)))
-                                    .spread_radius(px(l(size * 0.1))),
-                            ]),
-                    );
+                    let alpha = math::powf(1.0 - t, 1.4);
+                    out.circle(Circle {
+                        x: p.x,
+                        y: p.y,
+                        size,
+                        fill: hsla(hue, 1.0, light, alpha * 0.9),
+                        glow: hsla(0.07, 1.0, 0.55, alpha * 0.8),
+                        blur: size * 0.9,
+                        spread: size * 0.1,
+                        ..Circle::default()
+                    });
                 }
                 Thruster::Bubbles => {
                     let size = p.size * (1.0 + 0.5 * t);
                     // Pop: fade out quickly at the very end.
                     let alpha = if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 };
-                    root = root.child(
-                        div()
-                            .absolute()
-                            .left(px(l(p.x - size / 2.)))
-                            .top(px(l(p.y - size / 2.)))
-                            .size(px(l(size)))
-                            .rounded_full()
-                            .border(px(1.5))
-                            .border_color(hsla(0.55, 0.75, 0.82, 0.85 * alpha))
-                            .bg(hsla(0.55, 0.7, 0.85, 0.12 * alpha))
-                            .child(
-                                // Little highlight.
-                                div()
-                                    .absolute()
-                                    .left(px(l(size) * 0.2))
-                                    .top(px(l(size) * 0.18))
-                                    .size(px((l(size) * 0.22).max(2.)))
-                                    .rounded_full()
-                                    .bg(hsla(0., 0., 1., 0.8 * alpha)),
-                            ),
-                    );
+                    let border = 1.5 * scale;
+                    out.circle(Circle {
+                        x: p.x,
+                        y: p.y,
+                        size,
+                        fill: hsla(0.55, 0.7, 0.85, 0.12 * alpha),
+                        border,
+                        border_color: hsla(0.55, 0.75, 0.82, 0.85 * alpha),
+                        ..Circle::default()
+                    });
+                    // Little highlight, towards the top left.
+                    let shine = (size * 0.22).max(2. * scale);
+                    out.circle(Circle {
+                        x: p.x - size / 2. + border + size * 0.2 + shine / 2.,
+                        y: p.y - size / 2. + border + size * 0.18 + shine / 2.,
+                        size: shine,
+                        fill: hsla(0., 0., 1., 0.8 * alpha),
+                        ..Circle::default()
+                    });
                 }
             }
         }
 
         // Rocket glow at the nozzle, sized by the thrust.
         let intensity = self.escape.intensity;
-        if effect == Thruster::Fire && intensity > 0.02 {
+        if self.escape.propulsion == Thruster::Fire && intensity > 0.02 {
             let (n, _) = self.nozzle();
-            let size = l((14. + 30. * intensity.sqrt()) * sf);
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(px(l(n.0) - size / 2.))
-                    .top(px(l(n.1) - size / 2.))
-                    .size(px(size))
-                    .rounded_full()
-                    .bg(hsla(0.13, 1.0, 0.8, 0.85))
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(0.), hsla(0.08, 1.0, 0.55, 0.9))
-                            .blur_radius(px(size))
-                            .spread_radius(px(size * 0.2)),
-                    ]),
-            );
+            let size = (14. + 30. * intensity.sqrt()) * scale;
+            out.circle(Circle {
+                x: n.0,
+                y: n.1,
+                size,
+                fill: hsla(0.13, 1.0, 0.8, 0.85),
+                glow: hsla(0.08, 1.0, 0.55, 0.9),
+                blur: size,
+                spread: size * 0.2,
+                ..Circle::default()
+            });
         }
-
-        let (r, c) = self.face(now);
-        let craft = &self.escape.craft;
-        let frame = self.pet.frame(r, c);
-        root = root.child(
-            img(frame.image.clone())
-                .absolute()
-                .left(px(l(craft.pos.0)))
-                .top(px(l(craft.pos.1)))
-                .w(px(l(craft.win.0)))
-                .h(px(l(craft.win.1))),
-        );
-        root
+        out.assistant();
     }
 }
 
@@ -739,7 +614,8 @@ impl Render for StalkedView {
 mod tests {
     use super::*;
     use crate::config::FlightRange;
-    use crate::monitors::tests::owner;
+    use crate::monitors::PetShape;
+    use crate::monitors::testing::owner;
 
     const PET: PetShape = PetShape {
         body: (30, 25, 163, 202),
@@ -752,7 +628,11 @@ mod tests {
     fn escape(x: i32, y: i32, range: FlightRange, propulsion: Thruster) -> Escape {
         let rect = owner().pet_rect(&PET, [x, y]);
         let travel = owner().travel(range, PET.body_at(rect));
-        Escape::new(Craft::new(travel, PET, rect, 1.0), propulsion)
+        Escape::new(
+            Craft::new(travel, PET, rect, 1.0),
+            propulsion,
+            Rng::with_seed(3),
+        )
     }
 
     /// Already past the take-off, at rest.
@@ -913,7 +793,7 @@ mod tests {
         for _ in 0..(secs / DT) as usize {
             e.step(DT, mouse, 1.0);
             calm = if e.calm() { calm + DT } else { 0. };
-            if calm > CALM_FOR.as_secs_f32() {
+            if calm > CALM_FOR as f32 {
                 return true;
             }
         }
@@ -922,7 +802,6 @@ mod tests {
 
     #[test]
     fn it_never_stays_stuck_in_a_corner() {
-        fastrand::seed(3);
         let far = 5000;
         for p in ALL {
             for range in [FlightRange::All, FlightRange::Monitor] {

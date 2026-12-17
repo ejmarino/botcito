@@ -6,6 +6,7 @@
 //! of the code stays portable.
 
 pub use imp::*;
+pub use pet_space::Rect;
 
 /// Opens a file or a folder as a double click would, without blocking. If no
 /// program is set for the file, Windows asks which one to use.
@@ -16,15 +17,6 @@ pub async fn open_path(path: std::path::PathBuf) -> Result<(), String> {
         let _ = tx.send(open_path_blocking(&path));
     });
     rx.await.unwrap_or_else(|_| Err("?".into()))
-}
-
-/// Screen rectangle in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
 }
 
 /// Moves and resizes a window so it ends exactly at `r`. Entering a monitor

@@ -4,10 +4,10 @@ Approved by the owner on 2026-12-17, with WebAssembly and without a confirmation
 
 ## 1. Both modes without a window, still inside the app
 
-- [ ] 1.1 Make the workspace and move `monitors.rs` and `flight.rs` to `crates/pet-space` (design D12). Verify: all tests pass, and `cargo build` still builds the app alone.
-- [ ] 1.2 Separate phases, particles and drawing list of both modes from the view, taking the time, the mouse and the random seed as inputs (design D13, step 1). Verify: the existing tests pass unchanged.
-- [ ] 1.3 Use `libm` in `pet-space` and in both modes (step 2). Verify: a test against the Windows functions, with the assistant never more than 0.1 px away in the test scripts.
-- [ ] 1.4 Record the scripts (step 3) into test files. Verify: replaying them twice gives the same result, and changing one constant makes the test fail.
+- [x] 1.1 Make the workspace and move `monitors.rs` and `flight.rs` to `crates/pet-space` (design D12). Verify: all tests pass, and `cargo build` still builds the app alone.
+- [x] 1.2 Separate phases, particles and drawing list of both modes from the view, taking the time, the mouse and the random seed as inputs (design D13, step 1). Verify: the existing tests pass unchanged.
+- [x] 1.3 Use `libm` in `pet-space` and in both modes (step 2). Verify: a test against the Windows functions, with the assistant never more than 0.1 px away in the test scripts.
+- [x] 1.4 Record the scripts (step 3) into test files. Verify: replaying them twice gives the same result, and changing one constant makes the test fail.
 
 ## 2. Running a plugin
 

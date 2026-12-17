@@ -3,6 +3,9 @@
 use crate::app::AppState;
 use crate::config::{IdleMode, Modifiers};
 use crate::gaze::{self, Pose};
+#[cfg(debug_assertions)]
+use crate::interactions::FakeMouse;
+use crate::interactions::{self, Grab, Launch};
 use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
 use crate::prefs::Prefs;
@@ -543,31 +546,16 @@ impl PetView {
             self.click_streak = 0;
             self.last_interaction = Instant::now();
         }
-        if what == Press::CatchMe {
-            crate::stalked::start(
-                crate::stalked::Start {
-                    pet: self.pet.clone(),
-                    pet_handle: h,
-                    pet_rect: r,
-                    #[cfg(debug_assertions)]
-                    fake_mouse: None,
-                },
-                cx,
-            );
-            return;
-        }
-        if what == Press::Slingshot {
-            crate::slingshot::start(
-                crate::slingshot::Launch {
-                    pet: self.pet.clone(),
-                    pet_handle: h,
-                    pet_rect: r,
-                    anchor: cursor,
-                    #[cfg(debug_assertions)]
-                    auto_pull: None,
-                },
-                cx,
-            );
+        if what != Press::Plain {
+            let launch = Launch {
+                pet: self.pet.clone(),
+                pet_handle: h,
+                pet_rect: r,
+                cursor,
+                #[cfg(debug_assertions)]
+                fake_mouse: None,
+            };
+            start_interaction(what, launch, cx);
             return;
         }
         self.drag = Some(Drag {
@@ -583,38 +571,20 @@ impl PetView {
         });
     }
 
-    /// Debug builds: "Catch me if you can" without a mouse (`BOTCITO_CATCH`).
+    /// Debug builds: an interaction without a mouse (`BOTCITO_THROW`, `BOTCITO_CATCH`).
     #[cfg(debug_assertions)]
-    pub fn catch_me(&mut self, mouse: (f32, f32), cx: &mut Context<Self>) {
-        let Some(h) = self.handle else { return };
-        self.in_overlay = true;
-        crate::stalked::start(
-            crate::stalked::Start {
-                pet: self.pet.clone(),
-                pet_handle: h,
-                pet_rect: platform::window_rect(h),
-                fake_mouse: Some(mouse),
-            },
-            cx,
-        );
-    }
-
-    /// Debug builds: a slingshot shot without a mouse (`BOTCITO_THROW`).
-    #[cfg(debug_assertions)]
-    pub fn throw(&mut self, pull: (f32, f32), cx: &mut Context<Self>) {
+    pub fn play(&mut self, what: Press, fake_mouse: FakeMouse, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
         let r = platform::window_rect(h);
         self.in_overlay = true;
-        crate::slingshot::start(
-            crate::slingshot::Launch {
-                pet: self.pet.clone(),
-                pet_handle: h,
-                pet_rect: r,
-                anchor: (r.x + r.w / 2, r.y + r.h / 2),
-                auto_pull: Some(pull),
-            },
-            cx,
-        );
+        let launch = Launch {
+            pet: self.pet.clone(),
+            pet_handle: h,
+            pet_rect: r,
+            cursor: (r.x + r.w / 2, r.y + r.h / 2),
+            fake_mouse: Some(fake_mouse),
+        };
+        start_interaction(what, launch, cx);
     }
 
     /// Advances the running cycle in proportion to the distance dragged, but never
@@ -683,7 +653,7 @@ impl PetView {
         if let crate::overlay::Outcome::Landed { x, y, home } = outcome {
             // "Gets up" with a jump first, then maybe walks back to where it was released.
             self.set_anim(Anim::Wake);
-            if cx.global::<AppState>().config.slingshot_return_home {
+            if let Some(home) = home {
                 let r = self.rect_at((x, y), cx);
                 platform::move_window(h, x, y);
                 self.place(r, window, cx);
@@ -1110,6 +1080,40 @@ pub(crate) fn press_action(held: Modifiers, slingshot: Modifiers, catch_me: Modi
     } else {
         Press::Plain
     }
+}
+
+fn start_interaction(what: Press, launch: Launch, cx: &mut App) {
+    use action_plugin::{Interaction, Settings};
+    let cfg = &cx.global::<AppState>().config;
+    let (grab, settings) = if what == Press::Slingshot {
+        (
+            Grab {
+                after: Duration::ZERO,
+                margin: 8.,
+            },
+            serde_json::json!({
+                "return_home": cfg.slingshot_return_home,
+                "trajectory": cfg.slingshot_trajectory,
+            }),
+        )
+    } else {
+        (
+            Grab {
+                after: Duration::from_secs(1),
+                margin: 4.,
+            },
+            serde_json::json!({
+                "speed": cfg.stalked_speed,
+                "propulsion": cfg.catch_propulsion,
+            }),
+        )
+    };
+    let settings = Settings(settings.as_object().cloned().unwrap_or_default());
+    let make: fn(action_plugin::Start) -> Box<dyn interactions::Play> = match what {
+        Press::Slingshot => |s| Box::new(crate::slingshot::Slingshot::start(s)),
+        _ => |s| Box::new(crate::stalked::CatchMe::start(s)),
+    };
+    interactions::open(launch, grab, settings, make, cx);
 }
 
 /// What decides whether the pet may follow the mouse at all.

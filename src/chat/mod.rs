@@ -2814,7 +2814,7 @@ impl Render for ChatView {
 mod placement_tests {
     use super::*;
     use crate::monitors::PetShape;
-    use crate::monitors::tests::owner;
+    use crate::monitors::testing::owner;
 
     const PET: PetShape = PetShape {
         body: (30, 25, 163, 202),

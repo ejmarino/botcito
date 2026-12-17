@@ -9,10 +9,9 @@ mod assistants;
 mod chat;
 mod claude;
 mod config;
-mod flight;
 mod gaze;
 mod i18n;
-mod monitors;
+mod interactions;
 mod overlay;
 mod pet;
 mod pet_data;
@@ -25,6 +24,8 @@ mod recipes;
 mod slingshot;
 mod stalked;
 mod windows_ui;
+
+use pet_space::{flight, monitors};
 
 use gpui::QuitMode;
 use gpui_platform::application;

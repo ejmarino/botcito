@@ -4,9 +4,8 @@
 //! starts at (0, 0); others may have negative coordinates). Nothing here knows
 //! about gpui or Win32, so every rule is tested with plain lists of rectangles.
 
-use crate::config::FlightRange;
-use crate::pet::{CELL_H, CELL_W};
-use crate::platform::Rect;
+use crate::{CELL_H, CELL_W, FlightRange, Rect};
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Share of the pet's body that must be on some monitor for its position to be
@@ -20,7 +19,7 @@ const EPS: f32 = 0.05;
 pub const MAX_OVERLAY: i32 = 16384;
 
 /// A box with sub-pixel coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Extent {
     pub l: f32,
     pub t: f32,
@@ -342,7 +341,7 @@ impl Layout {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct TravelMonitor {
     full: Extent,
     work_w: f32,
@@ -350,7 +349,7 @@ struct TravelMonitor {
 }
 
 /// Where a flying pet may be, relative to the corner of `overlay`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Travel {
     /// Screen rectangle the overlay window must cover.
     pub overlay: Rect,
@@ -398,7 +397,7 @@ pub struct Contact {
 }
 
 /// A union of rectangles. Everything outside it is solid.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Area {
     pub rects: Vec<Extent>,
 }
@@ -675,11 +674,12 @@ impl Settler {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// Monitor layouts for tests.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
 
-    fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect {
+    pub fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect {
         Rect {
             x: l,
             y: t,
@@ -689,7 +689,7 @@ pub(crate) mod tests {
     }
 
     /// A monitor with a 48 px taskbar at the bottom.
-    pub(crate) fn mon(l: i32, t: i32, r: i32, b: i32) -> Monitor {
+    pub fn mon(l: i32, t: i32, r: i32, b: i32) -> Monitor {
         Monitor {
             full: rect(l, t, r, b),
             work: rect(l, t, r, b - 48),
@@ -700,20 +700,20 @@ pub(crate) mod tests {
 
     /// The owner's computer: a landscape primary and a portrait monitor to its
     /// right that starts higher and ends lower.
-    pub(crate) fn owner() -> Layout {
+    pub fn owner() -> Layout {
         Layout(vec![mon(0, 0, 1920, 1080), mon(1920, -615, 3000, 1305)])
     }
 
-    fn one() -> Layout {
+    pub fn one() -> Layout {
         Layout(vec![mon(0, 0, 1920, 1080)])
     }
 
-    fn stacked() -> Layout {
+    pub fn stacked() -> Layout {
         Layout(vec![mon(0, 0, 1920, 1080), mon(200, -1080, 1700, 0)])
     }
 
     /// Primary, one to its right, one below that one.
-    fn l_shape() -> Layout {
+    pub fn l_shape() -> Layout {
         Layout(vec![
             mon(0, 0, 1920, 1080),
             mon(1920, 0, 3840, 1080),
@@ -721,14 +721,14 @@ pub(crate) mod tests {
         ])
     }
 
-    fn gap(px: i32) -> Layout {
+    pub fn gap(px: i32) -> Layout {
         Layout(vec![
             mon(0, 0, 1920, 1080),
             mon(1920 + px, 0, 3840 + px, 1080),
         ])
     }
 
-    fn left_and_above() -> Layout {
+    pub fn left_and_above() -> Layout {
         Layout(vec![
             mon(0, 0, 1920, 1080),
             mon(-1280, 200, 0, 1224),
@@ -736,9 +736,15 @@ pub(crate) mod tests {
         ])
     }
 
-    fn corner() -> Layout {
+    pub fn corner() -> Layout {
         Layout(vec![mon(0, 0, 1920, 1080), mon(1920, 1080, 3840, 2160)])
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
 
     /// Body 100 x 100 at (40, 20) of a 192 x 208 window.
     const PET: PetShape = PetShape {
