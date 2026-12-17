@@ -24,9 +24,9 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 - [ ] 4.2 Make `update_region` and `sprite()` take `FrameRef`, so the hit area follows the shown pose. Verify by running the app: while following, clicks land only on the visible pet, and the area outside it clicks through.
 - [ ] 4.3 Check that a v1 pet never samples the cursor for gaze. Verify with a test or a debug counter on the sampling path that stays at 0 with a v1 pet and with the option off, and by running the app with a v1 copy of Otto from git history: behaviour is unchanged.
 
-## 5. Gaze in the chat window
+## 5. No gaze while a chat window exists
 
-- [ ] 5.1 Give the chat view its own tracker, allowed only at `Rest` with no gesture. Reset both trackers on `open_chat`, `end_chat` and `resume_chat`. Verify by running the app: the chat pet follows the mouse at rest, and the scenario "Reply in progress" holds (working, waiting, review and failed are never replaced by a pose).
+- [ ] 5.1 In `PetView`, treat `in_chat` or `AppState.chat_window.is_some()` as "gaze not allowed" (reset the tracker, no cursor sampling); the chat renderer passes `FrameRef::Cell`. Verify with a unit test of the allow rule, and by running the app: the "Chat open", "Chat minimized" and "Chat closed" scenarios of "No gaze while a chat window exists".
 
 ## 6. Auto-wake and activity
 

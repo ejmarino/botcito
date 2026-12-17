@@ -13,12 +13,12 @@ See `proposal.md` for the motivation and `docs/explore/pets-v2-gaze.md` for the 
 ## Goals / Non-Goals
 
 **Goals:**
-- One gaze implementation, pure and unit-tested, shared by the pet window and the chat window.
+- One gaze implementation, pure and unit-tested, used by the floating pet window only.
 - Zero extra cost for v1 pets, for sleeping pets and when the option is off.
 - Keep every existing animation, timing and interaction unchanged when gaze is not active.
 
 **Non-Goals:**
-- Gaze in the slingshot and stalked overlays, or while walking home.
+- Gaze in the chat window, or while any chat window exists (open or minimized), in the slingshot and stalked overlays, or while walking home.
 - Using look poses for anything other than following the mouse and the optional look-around after auto-wake. Looking at the chat input or at notifications is out of scope.
 - Writing v2 packages, or converting v1 pets to v2.
 - Per-pet gaze or auto-wake settings. Both are app-wide.
@@ -31,17 +31,17 @@ See `proposal.md` for the motivation and `docs/explore/pets-v2-gaze.md` for the 
 *Alternative*: trust `spriteVersionNumber`. Rejected: Botcito never refuses a pet with a usable idle row, and the guide itself warns that the JSON field alone does not make a v2 pet.
 
 ### D2. Rendering a pose: `Frame` source instead of `(row, col)` everywhere
-Today `PetView.shown` and `sprite()` take `(row, col)`. Add a small `FrameRef` enum, `Cell(row, col) | Look(dir)`, with `Pet::frame_ref(FrameRef) -> &PetFrame`. `sprite()`, `update_region()` and the chat renderer take a `FrameRef`. Change detection keeps working because `FrameRef` is `Copy + Eq`.
+Today `PetView.shown` and `sprite()` take `(row, col)`. Add a small `FrameRef` enum, `Cell(row, col) | Look(dir)`, with `Pet::frame_ref(FrameRef) -> &PetFrame`. `sprite()` and `update_region()` take a `FrameRef`; the chat renderer passes `FrameRef::Cell`, since it never shows a look pose. Change detection keeps working because `FrameRef` is `Copy + Eq`.
 *Alternative*: encode look poses as fake rows 9/10. Rejected for the same reason as D1, and because the 16 directions are one index, not two.
 
 ### D3. Gaze is an overlay state, not an `Anim`
-Gaze is not a timed sequence, so it does not fit `seq`. `PetView` (and the chat view) owns a `gaze::Tracker`. Each tick:
+Gaze is not a timed sequence, so it does not fit `seq`. `PetView` owns a `gaze::Tracker`. Each tick:
 
-1. If gaze is allowed (awake, `anim` is `Rest` or `Blink`, no drag, no overlay, no walk, pet has look poses, option on), read `cursor_pos()` and call `tracker.update(now, cursor, eye_point, deadzone_rect)`. Otherwise call `tracker.reset()` (or `tracker.pause()`, see below) and do not read the cursor.
+1. If gaze is allowed (awake, `anim` is `Rest` or `Blink`, no drag, no overlay, no walk, no chat window (`AppState.chat_window` is `None` and the pet is not in the chat), pet has look poses, option on), read `cursor_pos()` and call `tracker.update(now, cursor, eye_point, deadzone_rect)`. Otherwise call `tracker.reset()` (or `tracker.pause()`, see below) and do not read the cursor.
 2. `tracker.pose()` returns `None` (not following), `Some(Idle)` (deadzone) or `Some(Dir(n))`.
 3. While `anim == Rest` and the pose is `Some`, the shown frame is the pose (`Idle` is idle col 0, which is the same as Rest). A `Blink` that is playing finishes first. Blinks are not started while following, and `next_blink` is rescheduled when following ends.
 
-`reset()` clears everything, so a new 0.6 s streak is needed. It is used for sleep, falling asleep, drag, overlay, walk, option off and pet change. `pause()` keeps the "following" flag and the last-movement time but stops sampling. It is used for one-shot animations (Wave, Wake, Stir, Review in chat). When the one-shot ends, sampling resumes and the 2 s stillness rule decides whether following continues. This matches the "click while following" scenario.
+`reset()` clears everything, so a new 0.6 s streak is needed. It is used for sleep, falling asleep, drag, overlay, walk, a chat window existing, option off and pet change. `pause()` keeps the "following" flag and the last-movement time but stops sampling. It is used for one-shot animations (Wave, Wake, Stir). When the one-shot ends, sampling resumes and the 2 s stillness rule decides whether following continues. This matches the "click while following" scenario.
 
 ### D4. Tracker rules (`src/gaze.rs`, no gpui or Win32 types)
 - Constants: `START_AFTER = 600 ms`, `STOP_AFTER = 2000 ms`, `MOVE_EPS = 3 px` (Chebyshev distance between samples), `STREAK_GAP = 150 ms`, `HYSTERESIS = 4°`, `STEP_EVERY = 50 ms`.
@@ -55,8 +55,9 @@ Gaze is not a timed sequence, so it does not fit `seq`. `PetView` (and the chat 
 ### D5. Pointer source: poll `GetCursorPos` on the existing tick
 There is no new thread, timer or hook (see explore §4.6). `WH_MOUSE_LL` would put Botcito's UI thread in the path of every mouse event in the system, so a gpui stall would lag the whole desktop. Windows also silently drops hooks that time out. Raw input gives deltas, not positions. The poll is skipped whenever gaze is not allowed, so a sleeping pet, a v1 pet or the option off do not read the cursor at all.
 
-### D6. Gaze in the chat window
-The chat view gets its own `gaze::Tracker`. It is allowed only while its `anim` is `Rest` (or a `Blink` that is finishing) and no gesture (move or resize) is active. The eye point comes from where the chat draws the pet. Working, Waiting, Review and Failed reset the tracker. `RenderedPet`/`sprite()` take a `FrameRef` (D2). Handing the pet between the windows (`open_chat`, `end_chat`, `resume_chat`) resets both trackers, so neither window inherits a half-finished streak.
+### D6. No gaze while a chat window exists (owner decision)
+The owner decided that gaze runs only when there is no chat window. The chat view gets no tracker and keeps drawing rows exactly as today. `PetView` treats "a chat window exists" as not allowed: `in_chat` (pet inside the open chat, `tick` already returns early) or `AppState.chat_window.is_some()` (covers the minimized chat, where the pet is back in its own window). Both reset the tracker, so after the chat closes a new 0.6 s streak is needed. The cursor is not sampled while a chat window exists.
+*Alternative considered in the proposal*: gaze in the chat while the chat pet is at rest. Dropped by the owner.
 
 ### D7. Auto-wake
 - `Config.auto_wake_minutes: u32`, `#[serde(default)]` to 15. 0 = off. Choices are in `config::AUTO_WAKE_CHOICES = &[0, 5, 10, 15, 20, 30, 45, 60]`.
@@ -87,7 +88,6 @@ Copy `pet.json` and `spritesheet.webp` from the owner's two packages into `asset
 - [The pose changes the hit region often while following (SetWindowRgn per step)] → At most 20 changes per second, and the runs are precomputed. Today's drag already changes the region at up to 30 fps.
 - [Gaze makes the pet "busy" in a way the user did not ask for] → It can be turned off in Options, and it stops after 2 s of stillness.
 - [A pet that wakes on its own while the user is in a full-screen app or presenting] → The pet is already always visible when awake. The interval is long and can be set to Off. A "do not wake in full-screen" rule could be added later.
-- [The chat's 33 ms tick and the pet's tick both reading the cursor] → Only one of the two windows shows the pet at a time, and the hidden one returns early.
 - [Third-party v2 pets whose look poses are drawn with a different 0° or direction] → The guide defines it. Wrong art is the package's problem, and the option can be turned off.
 
 ## Migration Plan
@@ -105,4 +105,4 @@ These have defaults in the specs and tasks. Changing any of them changes only co
 - Whether the 7th idle frame is used in the blink (default: no).
 - Accepting the lossless v2 sheets (+3 MB) instead of re-encoding.
 
-The owner must confirm before apply: mouse movement elsewhere does **not** count as activity, the gaze option exists, and gaze runs in the chat window. Each of these changes a spec requirement.
+Decided by the owner before apply: mouse movement elsewhere does **not** count as activity; the gaze option exists, on by default; gaze does **not** run while a chat window exists (D6); auto-wake 15 min ±25% with Off; lossless v2 sheets; idle column 6 unused; no look-around after auto-wake.

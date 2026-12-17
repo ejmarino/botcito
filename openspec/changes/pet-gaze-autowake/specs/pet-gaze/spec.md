@@ -62,12 +62,20 @@ Gaze SHALL NOT run while the pet is asleep or falling asleep, being dragged, in 
 - **WHEN** the user keeps moving the mouse away from the pet with no other activity until the "Fall asleep after" time passes
 - **THEN** the pet stops following and falls asleep
 
-### Requirement: Gaze in the chat window
-While the chat window shows the pet at rest, the pet SHALL follow the mouse with the same rules. While the chat pet is working (running), waiting for an answer, reviewing or showing a failure, it SHALL show those animations instead of the gaze.
+### Requirement: No gaze while a chat window exists
+Gaze SHALL run only when there is no chat window. While a chat window exists, whether open or minimized to the taskbar, the pet SHALL NOT follow the mouse, neither inside the chat nor in its own window. The pointer SHALL NOT be sampled for gaze during that time. When the chat window closes, following SHALL resume only after a new 0.6 seconds of movement.
 
-#### Scenario: Reply in progress
-- **WHEN** the chat pet is showing the working animation and the user moves the mouse
-- **THEN** the working animation continues and the pet does not turn
+#### Scenario: Chat open
+- **WHEN** the chat window is open with the pet at rest and the user moves the mouse for 5 seconds
+- **THEN** the pet in the chat does not turn
+
+#### Scenario: Chat minimized
+- **WHEN** the chat window is minimized, the pet is back on the desktop and the user moves the mouse for 5 seconds
+- **THEN** the pet does not turn
+
+#### Scenario: Chat closed
+- **WHEN** the user closes the chat window and then moves the mouse for 0.7 seconds
+- **THEN** the pet turns towards the pointer
 
 ### Requirement: Gaze option
 Options SHALL have a "Follow the mouse with its eyes" setting, on by default, with its text in every locale. When it is off, the pet SHALL never follow the mouse and the pointer SHALL NOT be sampled for gaze.
