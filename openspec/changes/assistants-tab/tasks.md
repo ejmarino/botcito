@@ -45,12 +45,12 @@ Approved by the owner, with "Choose folder..." replaced by importing a zip, and 
 
 Its own commit, because the owner may still adjust it.
 
-- [ ] 7.1 Read `settings` with the limits of Options, in the order of design D14, with typed problems. Verify with unit tests: each setting at and past its limits, `null`, missing, unknown, names with `_`, a file with only settings, the three sources, and an unedited value that follows the original.
-- [ ] 7.2 `Prefs`: everything that uses the eight settings reads them from there. Verify: no other place but Options reads them from the saved settings, and a unit test that the saved ones don't change.
-- [ ] 7.3 The settings and their help in the file that Botcito creates. Verify with unit tests: all `null`, no problems, an assistant's own values kept, and help for each setting in every locale.
-- [ ] 7.4 Show in the tab where a value comes from, with its control not available. Verify with a screenshot.
-- [ ] 7.5 Apply on save, also the size of the assistant on the screen and with the chat open. Verify: unit tests of the place after a size change in a corner, and by running it at rest and with the chat open.
-- [ ] 7.6 Document it in `docs/pet-recipes.md`. Verify: a test loads the example of the document without problems.
+- [x] 7.1 Read `settings` with the limits of Options, in the order of design D14, with typed problems. Verify with unit tests: each setting at and past its limits, `null`, missing, unknown, names with `_`, a file with only settings, the three sources, and an unedited value that follows the original.
+- [x] 7.2 `Prefs`: everything that uses the eight settings reads them from there. Verify: no other place but Options reads them from the saved settings, and a unit test that the saved ones don't change.
+- [x] 7.3 The settings and their help in the file that Botcito creates. Verify with unit tests: all `null`, no problems, an assistant's own values kept, and help for each setting in every locale.
+- [x] 7.4 Show in the tab where a value comes from, with its control not available. Verify with a screenshot.
+- [x] 7.5 Apply on save, also the size of the assistant on the screen and with the chat open. Verify: unit tests of the place after a size change in a corner, and by running it at rest and with the chat open.
+- [x] 7.6 Document it in `docs/pet-recipes.md`. Verify: a test loads the example of the document without problems.
 
 ## 8. Final check
 

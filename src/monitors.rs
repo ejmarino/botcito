@@ -256,6 +256,23 @@ impl Layout {
         }
     }
 
+    /// The window of a pet that takes the size `(w, h)` while it is at `old`.
+    /// The feet stay where they are, unless that hides some of a pet that was
+    /// whole on the screen.
+    pub fn resized(&self, old: Rect, (w, h): (i32, i32), pet: &PetShape) -> Rect {
+        let new = Rect {
+            x: old.x + (old.w - w) / 2,
+            y: old.y + old.h - h,
+            w,
+            h,
+        };
+        let whole = |r: Rect| self.visible_share(pet.body_at(r)) > 0.999;
+        if whole(old) && !whole(new) {
+            return self.nearest_inside(new, pet).unwrap_or(new);
+        }
+        self.user_place(new, pet)
+    }
+
     /// Where a flying pet may be, starting from `body`.
     pub fn travel(&self, range: FlightRange, body: Extent) -> Travel {
         let one = |l: &Layout| {
@@ -728,6 +745,42 @@ pub(crate) mod tests {
         body: (40, 20, 140, 120),
         size: 1.0,
     };
+
+    #[test]
+    fn a_pet_that_changes_size_can_always_be_seen() {
+        for layout in [one(), owner(), stacked(), left_and_above()] {
+            for m in &layout.0 {
+                let w = m.work;
+                for (from, to) in [(0.3, 2.0), (2.0, 0.3), (0.7, 1.2)] {
+                    let old = PetShape { size: from, ..PET };
+                    let new = PetShape { size: to, ..PET };
+                    let (ow, oh) = old.window(m.scale);
+                    for x in [w.x, w.x + w.w / 2, w.x + w.w - ow] {
+                        for y in [w.y, w.y + w.h / 2, w.y + w.h - oh] {
+                            let at = Rect { x, y, w: ow, h: oh };
+                            let r = layout.resized(at, new.window(m.scale), &new);
+                            let seen = layout.visible_share(new.body_at(r));
+                            assert!(seen > 0.999, "{at:?} to {to}: {r:?} {seen}");
+                            assert_eq!((r.w, r.h), new.window(m.scale));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn with_room_around_the_feet_do_not_move() {
+        let big = PetShape { size: 1.5, ..PET };
+        let at = rect(800, 500, 992, 708);
+        let r = one().resized(at, big.window(1.0), &big);
+        assert_eq!((r.x + r.w / 2, r.y + r.h), (896, 708));
+        // Half hidden by the user on purpose: it stays so, but not more lost.
+        let at = rect(-90, 500, 102, 708);
+        let r = one().resized(at, big.window(1.0), &big);
+        assert!(one().is_valid(big.body_at(r)));
+        assert_eq!(r.y + r.h, 708);
+    }
 
     /// Saved position that puts the body's corner at `(x, y)`.
     fn saved(x: i32, y: i32) -> [i32; 2] {

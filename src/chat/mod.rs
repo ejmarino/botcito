@@ -22,7 +22,7 @@ mod typing;
 
 use crate::app::AppState;
 use crate::claude::setup::{self, SetupProblem};
-use crate::monitors::{Extent, Layout};
+use crate::monitors::{Extent, Layout, PetShape};
 use crate::pet::FrameRef;
 use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::pet_view::{
@@ -419,6 +419,8 @@ pub struct ChatView {
     /// The last `AppState::layout_gen` and `recall_gen` this window reacted to.
     layout_gen: u64,
     recall_gen: u64,
+    /// The pet size this window was fitted to.
+    size: f32,
     anim: Anim,
     anim_start: Instant,
     born: Instant,
@@ -571,8 +573,10 @@ impl ChatView {
                             cx.notify();
                         });
                     }
-                    if out.show {
+                    if out.show && crate::app::takes_focus() {
                         platform::show_and_activate(h);
+                    } else if out.show {
+                        platform::set_visible(h, true);
                     }
                     if out.minimize {
                         platform::minimize(h);
@@ -604,6 +608,7 @@ impl ChatView {
             ],
             Status::Done,
         );
+        let pet_size = cx.global::<AppState>().prefs_of(&req.pet).scale;
         let view = Self {
             pet: req.pet,
             pet_handle: req.pet_handle,
@@ -619,6 +624,7 @@ impl ChatView {
             moved: false,
             layout_gen: cx.global::<AppState>().layout_gen,
             recall_gen: cx.global::<AppState>().recall_gen,
+            size: pet_size,
             anim: req.anim,
             anim_start: req.anim_start,
             pet_activity_noted: None,
@@ -728,6 +734,7 @@ impl ChatView {
             .monitor_at(Extent::from(pet).center())
             .map_or(self.scale_factor, |m| m.scale);
         let geo = geometry(&state.layout, pet, panel, scale);
+        self.size = self.shape(cx).size;
         self.scale_factor = scale;
         self.shadow = geo.shadow;
         self.overhang = geo.overhang;
@@ -750,7 +757,7 @@ impl ChatView {
         self.layout_gen = state.layout_gen;
         let recalled = state.recall_gen != self.recall_gen;
         self.recall_gen = state.recall_gen;
-        let shape = state.pet_shape();
+        let shape = self.shape(cx);
         if !recalled
             && reachable(
                 &state.layout,
@@ -762,6 +769,38 @@ impl ChatView {
         }
         let pet = state.layout.resting_place(state.config.position, &shape)?;
         self.moved = false;
+        Some((self.fit_around(pet, cx), pet))
+    }
+
+    /// The pet as the geometry sees it. Another one may have been chosen while
+    /// this chat is open, so it is not always the one of `AppState`.
+    fn shape(&self, cx: &App) -> PetShape {
+        PetShape {
+            body: self.pet.body,
+            size: cx.global::<AppState>().prefs_of(&self.pet).scale,
+        }
+    }
+
+    /// After the size of the pet changed: fits the chat around the new size.
+    /// Returns the new rectangles of this window and the pet's.
+    fn follow_size(&mut self, cx: &App) -> Option<(Rect, Rect)> {
+        let shape = self.shape(cx);
+        if shape.size == self.size || self.gesture.is_some() {
+            return None;
+        }
+        let state = cx.global::<AppState>();
+        let old = self.pet_rect();
+        let size = shape.window(self.scale_factor);
+        let pet = state.layout.resized(old, size, &shape);
+        let saved = state.config.position;
+        if saved.is_some_and(|p| {
+            let at = state.layout.pet_rect(&shape, p);
+            state.layout.is_valid(shape.body_at(at))
+        }) {
+            // The pet stays here when the chat closes, instead of going back
+            // to a place that was for another size.
+            self.moved = true;
+        }
         Some((self.fit_around(pet, cx), pet))
     }
 
@@ -1351,7 +1390,8 @@ impl ChatView {
             self.pet = current.clone();
         }
 
-        if let Some((chat, pet)) = self.follow_monitors(cx) {
+        let refit = self.follow_monitors(cx).or_else(|| self.follow_size(cx));
+        if let Some((chat, pet)) = refit {
             out.set_rect = Some(chat);
             out.set_pet = Some(pet);
             out.delay = Duration::from_millis(8);
@@ -1486,7 +1526,7 @@ impl ChatView {
                 None,
             );
         }
-        let (w, hgt) = state.pet_shape().window(scale);
+        let (w, hgt) = self.shape(cx).window(scale);
         let pet = Rect {
             x: old.x + old.w - w,
             y: old.y + old.h - hgt,
@@ -2566,7 +2606,8 @@ impl Render for ChatView {
         // The pet window is `pw_p` x `ph_p` physical pixels and draws the sprite at
         // `window_size(scale)` from its top-left corner; reproduce exactly that.
         let (pw_p, ph_p) = self.pet_size();
-        let scale = cx.global::<AppState>().config.scale;
+        let prefs = cx.global::<AppState>().prefs_of(&self.pet);
+        let scale = prefs.scale;
         let cell = crate::pet_view::window_size(scale);
         let pet_left = vp.width - px(pw_p as f32 / f);
         let pet_top = vp.height - px(ph_p as f32 / f);
@@ -2591,9 +2632,8 @@ impl Render for ChatView {
             window.request_animation_frame();
         }
 
-        let cfg = &cx.global::<AppState>().config;
-        let shadow_on = cfg.shadow;
-        let lift = float_lift(self.born, now, cx);
+        let shadow_on = prefs.shadow;
+        let lift = float_lift(self.born, now, prefs.idle_mode);
         let (frame, _) = self.pet_frame(now);
 
         let count = self.messages.len();

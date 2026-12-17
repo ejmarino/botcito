@@ -5,6 +5,7 @@ use crate::config::{IdleMode, Modifiers};
 use crate::gaze::{self, Pose};
 use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
+use crate::prefs::Prefs;
 use crate::recipes::Action;
 use gpui::{
     App, Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Size,
@@ -87,8 +88,8 @@ pub(crate) fn frame_at(
 
 /// Height (cell pixels) the sprite floats at in the "Floating" idle mode,
 /// measured from `born`. Always >= 0; 0 in "Still" mode.
-pub(crate) fn float_lift(born: Instant, now: Instant, cx: &App) -> f32 {
-    if cx.global::<AppState>().config.idle_mode != IdleMode::Floating {
+pub(crate) fn float_lift(born: Instant, now: Instant, mode: IdleMode) -> f32 {
+    if mode != IdleMode::Floating {
         return 0.0;
     }
     let t = now.duration_since(born).as_secs_f32();
@@ -221,9 +222,14 @@ impl AutoWake {
     }
 }
 
+/// The settings in use.
+fn prefs(cx: &App) -> Prefs {
+    cx.global::<AppState>().prefs()
+}
+
 /// Random delay around the configured average (0.5x to 1.5x).
 fn random_blink_delay(cx: &App) -> Duration {
-    let avg_ms = cx.global::<AppState>().config.blink_every_secs * 1000;
+    let avg_ms = prefs(cx).blink_every_secs * 1000;
     Duration::from_millis(fastrand::u64(avg_ms / 2..=avg_ms * 3 / 2))
 }
 
@@ -353,7 +359,7 @@ impl PetView {
     }
 
     fn physical_size(&self, window: &Window, cx: &App) -> (i32, i32) {
-        let scale = cx.global::<AppState>().config.scale;
+        let scale = prefs(cx).scale;
         let s = window_size(scale);
         let f = window.scale_factor();
         (
@@ -389,23 +395,17 @@ impl PetView {
             let cfg = cx.global::<AppState>().config.clone();
             let old = platform::window_rect(h);
             let (w, hh) = self.physical_size(window, cx);
-            if (w, hh) != (old.w, old.h) {
-                // Keep the feet where they were: anchor bottom-center.
-                let mut rect = platform::Rect {
-                    x: old.x + (old.w - w) / 2,
-                    y: old.y + old.h - hh,
-                    w,
-                    h: hh,
-                };
-                if !self.in_chat && !self.in_overlay {
-                    let state = cx.global::<AppState>();
-                    let shape = state.pet_shape();
+            // With the chat open, the chat does it (see `ChatView::follow_size`).
+            if (w, hh) != (old.w, old.h) && !self.in_chat {
+                let state = cx.global::<AppState>();
+                let shape = state.pet_shape();
+                let mut rect = state.layout.resized(old, (w, hh), &shape);
+                if !self.in_overlay {
                     let own_place = cfg.position.is_some_and(|p| {
                         let at = state.layout.pet_rect(&shape, p);
                         state.layout.is_valid(shape.body_at(at))
                     });
                     if own_place {
-                        rect = state.layout.user_place(rect, &shape);
                         crate::app::update_config(cx, |c| c.position = Some([rect.x, rect.y]));
                     } else if let Some(r) = self.resting_rect(cx) {
                         rect = r;
@@ -424,7 +424,7 @@ impl PetView {
         }
         if self.anim == Anim::Sleep {
             // The auto-wake setting may have changed: count again from now.
-            let minutes = cx.global::<AppState>().config.auto_wake_minutes;
+            let minutes = prefs(cx).auto_wake_minutes;
             self.auto_wake.arm(Instant::now(), minutes, fastrand::f64());
         }
         self.force_redraw(cx);
@@ -483,7 +483,7 @@ impl PetView {
         let state = cx.global::<AppState>();
         let allowed = gaze_allowed(GazeGate {
             has_look: self.pet.has_look(),
-            option_on: state.config.gaze_follow,
+            option_on: state.prefs().gaze_follow,
             chat_window: self.in_chat || state.chat_window.is_some(),
             busy: self.in_overlay || self.drag.is_some() || !self.walk_path.is_empty(),
             asleep: self.is_asleep(),
@@ -515,7 +515,7 @@ impl PetView {
     /// How far up (in cell pixels) the sprite is lifted right now. Always >= 0 so
     /// the feet never go below the window; 0 in "still" mode.
     fn float_offset(&self, now: Instant, cx: &App) -> f32 {
-        float_lift(self.born, now, cx)
+        float_lift(self.born, now, prefs(cx).idle_mode)
     }
 
     fn is_asleep(&self) -> bool {
@@ -626,7 +626,7 @@ impl PetView {
         if steps <= drag.consumed_steps {
             return;
         }
-        let max_fps = cx.global::<AppState>().config.drag_max_fps;
+        let max_fps = prefs(cx).drag_max_fps;
         if max_fps == 0 {
             drag.frame += steps - drag.consumed_steps;
         } else {
@@ -888,7 +888,7 @@ impl PetView {
             }
             self.go_to_rest(window, cx);
         }
-        self.stride_scale = cx.global::<AppState>().config.scale * window.scale_factor();
+        self.stride_scale = prefs(cx).scale * window.scale_factor();
         if let Some(mut drag) = self.drag {
             let cursor = platform::cursor_pos();
             if !platform::primary_button_down() {
@@ -940,7 +940,7 @@ impl PetView {
                 self.drag = Some(drag);
             }
         } else {
-            let sleep_after = Duration::from_secs(cx.global::<AppState>().config.sleep_after_secs);
+            let sleep_after = Duration::from_secs(prefs(cx).sleep_after_secs);
             if self.anim == Anim::Sleep && self.auto_wake.due(now) {
                 self.set_anim(Anim::Stir);
                 self.last_interaction = now;
@@ -956,7 +956,7 @@ impl PetView {
                 match self.anim {
                     Anim::FallAsleep => {
                         self.set_anim(Anim::Sleep);
-                        let minutes = cx.global::<AppState>().config.auto_wake_minutes;
+                        let minutes = prefs(cx).auto_wake_minutes;
                         self.auto_wake.arm(now, minutes, fastrand::f64());
                     }
                     _ => {
@@ -1009,7 +1009,7 @@ impl PetView {
         let (Some(h), Some(which)) = (self.handle, self.shown) else {
             return;
         };
-        let shadow = cx.global::<AppState>().config.shadow;
+        let shadow = prefs(cx).shadow;
         let frame = self.pet.frame_ref(which);
         let runs = if shadow {
             &frame.runs_with_shadow
@@ -1050,7 +1050,7 @@ impl Render for PetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         let frame = self.shown_frame(now);
-        let cfg = &cx.global::<AppState>().config;
+        let cfg = prefs(cx);
         let sz = window_size(cfg.scale);
         let lift = self.float_offset(now, cx);
 

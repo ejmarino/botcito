@@ -14,7 +14,9 @@ use crate::config::{
     MIN_SLEEP_MINUTES,
 };
 use crate::i18n::{Message, t, tf};
+use crate::prefs::Setting;
 use crate::recipe_copy;
+use crate::recipes::Which;
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
     ParentElement, ScrollHandle, Styled, Window, div, prelude::*, px,
@@ -676,13 +678,28 @@ fn confirm(
         .into_any_element()
 }
 
-/// The settings with one value for every assistant.
+/// The settings for every assistant. One that comes from the files of the
+/// current assistant shows the value in use, and can't be changed here.
 fn shared_rows(cx: &App) -> Vec<AnyElement> {
     let state = cx.global::<AppState>();
-    let cfg = &state.config;
-    let mut out = vec![heading(t("shared.title"))];
-    let mut add = |label: String, control: AnyElement| {
-        out.push(row(label, control).into_any_element());
+    let own = &state.pet.recipes.settings;
+    let cfg = state.prefs();
+    let mut out = vec![
+        heading(t("shared.title")),
+        note(t("shared.help")).into_any_element(),
+    ];
+    let mut add = |setting: Setting, control: AnyElement| {
+        let label = setting.label().text();
+        let why = match own.source(setting) {
+            // Following the mouse needs the look poses of codex-pet v2.
+            _ if setting == Setting::FollowMouse && !state.pet.has_look() => {
+                "options.gaze_needs_v2"
+            }
+            Some(Which::User) => "shared.from_user_file",
+            Some(Which::Assistant) => "shared.from_assistant_file",
+            None => return out.push(row(label, control).into_any_element()),
+        };
+        out.push(locked_row(label, t(why), control));
     };
 
     let set_scale = |delta: f32| {
@@ -694,7 +711,7 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
         }
     };
     add(
-        t("options.size"),
+        Setting::Size,
         stepper(
             "scale",
             format!("{:.0}%", cfg.scale * 100.),
@@ -714,7 +731,7 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
         }
     };
     add(
-        t("options.sleep_after"),
+        Setting::SleepAfter,
         stepper(
             "sleep",
             minutes(cfg.sleep_after_secs / 60),
@@ -736,27 +753,15 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
         }
     };
     add(
-        t("options.auto_wake"),
+        Setting::AutoWake,
         stepper("autowake", wake, set_wake(-1), set_wake(1)).into_any_element(),
     );
 
-    // Following the mouse needs the look poses of codex-pet v2.
-    let has_look = state.pet.has_look();
-    let gaze = toggle("gaze", cfg.gaze_follow && has_look, |c, v| {
-        c.gaze_follow = v
-    });
-    if has_look {
-        add(t("options.gaze_follow"), gaze.into_any_element());
-    } else {
-        out.push(locked_row(
-            t("options.gaze_follow"),
-            t("options.gaze_needs_v2"),
-            gaze,
-        ));
-    }
-    let mut add = |label: String, control: AnyElement| {
-        out.push(row(label, control).into_any_element());
-    };
+    let gaze = cfg.gaze_follow && state.pet.has_look();
+    add(
+        Setting::FollowMouse,
+        toggle("gaze", gaze, |c, v| c.gaze_follow = v).into_any_element(),
+    );
 
     let set_blink = |delta: i64| {
         move |cx: &mut App| {
@@ -767,7 +772,7 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
         }
     };
     add(
-        t("options.blink_every"),
+        Setting::BlinkEvery,
         stepper(
             "blink",
             tf(
@@ -786,7 +791,7 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
         })
     };
     add(
-        t("options.idle_mode"),
+        Setting::IdleMode,
         div()
             .flex()
             .gap_1()
@@ -813,13 +818,13 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
         }
     };
     add(
-        t("options.drag_max_fps"),
+        Setting::DragMaxFps,
         stepper("dragfps", fps, set_fps(-1), set_fps(1)).into_any_element(),
     );
 
     let shadow: fn(&mut Config, bool) = |c, v| c.shadow = v;
     add(
-        t("options.shadow"),
+        Setting::Shadow,
         toggle("shadow", cfg.shadow, shadow).into_any_element(),
     );
     out

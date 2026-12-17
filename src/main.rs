@@ -18,6 +18,7 @@ mod pet;
 mod pet_data;
 mod pet_view;
 mod platform;
+mod prefs;
 mod problems;
 mod recipe_copy;
 mod recipes;

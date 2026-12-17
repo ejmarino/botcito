@@ -5,6 +5,7 @@
 //! (see `docs/pet-recipes.md`).
 
 use crate::pet::row;
+use crate::prefs::{OwnSettings, Setting};
 pub use crate::problems::{Problem, What, Which, Why};
 use serde_json::Value;
 use std::time::Duration;
@@ -333,6 +334,8 @@ pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
 pub struct Recipes {
     by_action: Vec<Recipe>,
     pub gaze: Gaze,
+    /// The settings that the files say for this pet alone.
+    pub settings: OwnSettings,
     /// Problems found in the pet's recipe files, for Options.
     pub warnings: Vec<Problem>,
 }
@@ -345,6 +348,7 @@ impl Recipes {
                 .map(|a| default_recipe(*a, has_look))
                 .collect(),
             gaze: Gaze::default(),
+            settings: OwnSettings::default(),
             warnings: Vec::new(),
         }
     }
@@ -373,14 +377,16 @@ pub struct Source {
     pub base: Option<String>,
 }
 
-/// The `actions` of a recipe file, if it is one.
-fn actions_of(text: &str) -> Option<serde_json::Map<String, Value>> {
-    match serde_json::from_str(text).ok()? {
-        Value::Object(mut root) => match root.remove("actions")? {
-            Value::Object(actions) => Some(actions),
-            _ => None,
-        },
+/// `actions` or `settings` of a recipe file, empty if it has none.
+fn part_of(text: Option<&str>, name: &str) -> serde_json::Map<String, Value> {
+    let root = text.and_then(|t| serde_json::from_str(t).ok());
+    let part = match root {
+        Some(Value::Object(mut root)) => root.remove(name),
         _ => None,
+    };
+    match part {
+        Some(Value::Object(part)) => part,
+        _ => Default::default(),
     }
 }
 
@@ -600,15 +606,43 @@ impl Recipes {
             }
             for k in root
                 .keys()
-                .filter(|k| !["version", "actions"].contains(&k.as_str()))
+                .filter(|k| !["version", "actions", "settings"].contains(&k.as_str()))
             {
                 warn(What::UnknownField(k.clone()));
             }
-            let Some(actions) = root.get("actions").and_then(|a| a.as_object()) else {
-                warn(What::Actions);
-                continue;
+            let none = serde_json::Map::new();
+            let settings = match root.get("settings") {
+                None => &none,
+                Some(Value::Object(settings)) => settings,
+                Some(_) => {
+                    warn(What::Settings);
+                    &none
+                }
             };
-            let base = src.base.as_deref().and_then(actions_of).unwrap_or_default();
+            let base = part_of(src.base.as_deref(), "settings");
+            for (name, v) in settings {
+                // Notes, what the next source decides, and what was not edited.
+                if name.starts_with('_') || v.is_null() || base.get(name) == Some(v) {
+                    continue;
+                }
+                match Setting::from_name(name) {
+                    None => warn(What::UnknownSetting(name.clone())),
+                    Some(setting) => {
+                        if !out.settings.set(setting, src.file, v) {
+                            warn(What::Setting(setting));
+                        }
+                    }
+                }
+            }
+            let actions = match root.get("actions") {
+                None => &none,
+                Some(Value::Object(actions)) => actions,
+                Some(_) => {
+                    warn(What::Actions);
+                    continue;
+                }
+            };
+            let base = part_of(src.base.as_deref(), "actions");
             for (name, v) in actions.iter().filter(|(k, v)| base.get(*k) != Some(v)) {
                 let why = if name == "gaze" {
                     parse_gaze(v, counts).map(|g| out.gaze = g)
@@ -865,6 +899,76 @@ mod tests {
         let none = r#"{"version":1,"actions":{}}"#;
         let default = default_recipe(Action::Sleep, true).looped[0].1;
         assert_eq!(play(none, edited(Some(&was), &was)).0, default);
+    }
+
+    #[test]
+    fn settings_come_from_the_user_then_the_assistant() {
+        let file = |settings: &str| format!(r#"{{"version":1,"settings":{{{settings}}}}}"#);
+        let resolve = |own: &str, user: Source| {
+            Recipes::resolve(true, &COUNTS, &[src(Which::Assistant, &file(own)), user])
+        };
+        let own = r#""size":90,"shadow":false,"idle_mode":"floating""#;
+        let user = file(
+            r#""_help":["x"],"size":120,"shadow":null,"idle_mode":"up","speed":1,
+               "blink_every_seconds":0,"drag_max_fps":8"#,
+        );
+        let rs = resolve(own, edited(None, &user));
+        let says = |s| (rs.settings.value(s).cloned(), rs.settings.source(s));
+        let (mine, its) = (Some(Which::User), Some(Which::Assistant));
+        assert_eq!(says(Setting::Size), (Some(120.into()), mine));
+        // Missing, null or wrong: the next source.
+        assert_eq!(says(Setting::Shadow), (Some(false.into()), its));
+        assert_eq!(says(Setting::IdleMode), (Some("floating".into()), its));
+        assert_eq!(says(Setting::BlinkEvery), (None, None));
+        assert_eq!(says(Setting::DragMaxFps), (Some(8.into()), mine));
+        assert_eq!(says(Setting::FollowMouse), (None, None));
+        // Each wrong one is listed, and only those.
+        let mut wrong: Vec<What> = rs.warnings.iter().map(|w| w.what.clone()).collect();
+        wrong.sort_by_key(|w| format!("{w:?}"));
+        assert_eq!(
+            wrong,
+            [
+                What::Setting(Setting::BlinkEvery),
+                What::Setting(Setting::IdleMode),
+                What::UnknownSetting("speed".into()),
+            ]
+        );
+        assert_eq!(rs.get(Action::Rest), &default_recipe(Action::Rest, true));
+
+        // Not edited: it follows the assistant, also when it has none any more.
+        let base = file(r#""size":90,"shadow":null"#);
+        for (own, size) in [(r#""size":100"#, Some(100.into())), ("", None)] {
+            let rs = resolve(own, edited(Some(&base), &base));
+            assert!(rs.warnings.is_empty());
+            assert_eq!(rs.settings.value(Setting::Size), size.as_ref());
+        }
+        // Not even an object: the actions still apply.
+        let rs = one(
+            r#"{"version":1,"settings":[],"actions":{"blink":{"row":"idle","intro":[[0,400]]}}}"#,
+        );
+        assert_eq!(rs.warnings[0].what, What::Settings);
+        assert_eq!(rs.get(Action::Blink).intro, [(0, 400)]);
+    }
+
+    #[test]
+    fn the_examples_of_the_document_load_without_problems() {
+        let doc = include_str!("../docs/pet-recipes.md").replace("\r\n", "\n");
+        let blocks = doc.split("```json\n").skip(1);
+        let files: Vec<&str> = blocks
+            .map(|b| b.split("```").next().unwrap())
+            .filter(|b| b.starts_with('{'))
+            .collect();
+        assert!(files.len() >= 4);
+        let mut sizes = Vec::new();
+        for text in files {
+            let rs = one(text);
+            assert!(rs.warnings.is_empty(), "{:?}\n{text}", rs.warnings);
+            sizes.extend(rs.settings.value(Setting::Size).cloned());
+        }
+        assert_eq!(sizes, [Value::from(120)]);
+        for s in Setting::ALL {
+            assert!(doc.contains(&format!("| `{}` |", s.name())));
+        }
     }
 
     #[test]

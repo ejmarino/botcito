@@ -262,7 +262,12 @@ impl Pet {
         self.original().recipes.warnings.iter().any(|w| {
             !matches!(
                 w.what,
-                What::UnknownField(_) | What::UnknownAction(_) | What::Action { .. }
+                What::UnknownField(_)
+                    | What::UnknownAction(_)
+                    | What::Action { .. }
+                    | What::Settings
+                    | What::UnknownSetting(_)
+                    | What::Setting(_)
             )
         })
     }

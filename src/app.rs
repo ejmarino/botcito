@@ -7,6 +7,7 @@ use crate::monitors::{self, Layout, PetShape};
 use crate::pet::{self, Pet, PetError};
 use crate::pet_view::{PetView, window_size};
 use crate::platform;
+use crate::prefs::Prefs;
 use crate::recipe_copy;
 use crate::windows_ui::{AboutView, OptionsView, Tab};
 use futures::StreamExt;
@@ -54,8 +55,18 @@ impl AppState {
     pub fn pet_shape(&self) -> PetShape {
         PetShape {
             body: self.pet.body,
-            size: self.config.scale,
+            size: self.prefs().scale,
         }
+    }
+
+    /// The settings in use for the assistant on the screen.
+    pub fn prefs(&self) -> Prefs {
+        self.prefs_of(&self.pet)
+    }
+
+    /// The ones in Options, with what the files of `pet` say on top.
+    pub fn prefs_of(&self, pet: &Pet) -> Prefs {
+        pet.recipes.settings.over(Prefs::from(&self.config))
     }
 }
 
@@ -156,9 +167,17 @@ pub fn refresh_recipes(cx: &mut App) -> bool {
     let pet = Rc::new(old.with_user_recipes());
     if pet.recipes != old.recipes {
         log_problems(&pet);
-        cx.global_mut::<AppState>().pet = pet.clone();
+        let state = cx.global_mut::<AppState>();
+        let before = state.prefs();
+        state.pet = pet.clone();
+        let same_prefs = state.prefs() == before;
         if let Some(h) = window {
-            let _ = h.update(cx, |v, _, cx| v.set_recipes(pet, cx));
+            let _ = h.update(cx, |v, window, cx| {
+                v.set_recipes(pet, cx);
+                if !same_prefs {
+                    v.apply_config(None, window, cx);
+                }
+            });
         }
     }
     cx.refresh_windows();
@@ -195,7 +214,7 @@ pub fn bring_back(cx: &mut App) {
 fn open_pet_window(cx: &mut App) {
     let state = cx.global::<AppState>();
     let pet = state.pet.clone();
-    let sz = window_size(state.config.scale);
+    let sz = window_size(state.prefs().scale);
     let task = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -439,6 +458,12 @@ fn switch_pet(cx: &mut App, pet: Pet, stand_in: Option<StandIn>, update: impl Fn
     cx.refresh_windows();
 }
 
+/// Debug builds can be tried without taking the keyboard from anyone, with
+/// `BOTCITO_NO_FOCUS`.
+pub fn takes_focus() -> bool {
+    !(cfg!(debug_assertions) && std::env::var_os("BOTCITO_NO_FOCUS").is_some())
+}
+
 fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -452,8 +477,7 @@ fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
             traffic_light_position: None,
         }),
         kind: WindowKind::Normal,
-        // Debug builds can be tried without taking the keyboard from anyone.
-        focus: !(cfg!(debug_assertions) && std::env::var_os("BOTCITO_NO_FOCUS").is_some()),
+        focus: takes_focus(),
         show: true,
         is_resizable: false,
         is_minimizable: false,

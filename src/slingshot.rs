@@ -444,7 +444,7 @@ impl SlingshotView {
         let speed =
             (self.craft.vel.0 * self.craft.vel.0 + self.craft.vel.1 * self.craft.vel.1).sqrt();
         let mut fps = (speed / (120. * sf)).clamp(6., 24.);
-        let limit = cx.global::<AppState>().config.drag_max_fps;
+        let limit = cx.global::<AppState>().prefs().drag_max_fps;
         if limit > 0 {
             fps = fps.min(limit as f32);
         }

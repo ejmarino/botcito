@@ -2,8 +2,10 @@
 //! plays, together with a note of how the original was, so that only what the
 //! user really changes overrides it. See `openspec/changes/assistants-tab`.
 
+use crate::i18n::{Message, t};
 use crate::pet::{Pet, read_optional, row};
 use crate::pet_data::{self, PetData};
+use crate::prefs::{OwnSettings, Setting};
 use crate::recipes::{Action, FILE, Frame, Gaze, Recipe, Source, Which, row_name};
 use serde_json::{Value, json};
 use std::io;
@@ -55,9 +57,13 @@ pub fn state(data: &PetData, pet: &Pet) -> State {
     }
 }
 
-/// The contents of a file, to tell whether two say the same.
+/// The contents of a file without its notes, to tell whether two say the same.
 fn comparable(text: &str) -> Option<Value> {
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+    let mut file: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    if let Some(settings) = file.get_mut("settings").and_then(Value::as_object_mut) {
+        settings.retain(|name, _| !name.starts_with('_'));
+    }
+    Some(file)
 }
 
 /// The user's file, made now if there is none. A copy that was never edited is
@@ -104,8 +110,9 @@ const GROUP_ENDS: [Action; 5] = [
     Action::SlingshotLanded,
 ];
 
-/// Everything the assistant plays without the user's file, as a recipe file
-/// with one action per line.
+/// What the assistant plays without the user's file, and every setting, as a
+/// recipe file with one action per line. A setting is `null` unless the
+/// assistant has its own: today's values of Options must not end up here.
 pub fn original_text(pet: &Pet) -> String {
     let pet = pet.original();
     let counts = pet.row_counts();
@@ -118,7 +125,9 @@ pub fn original_text(pet: &Pet) -> String {
         }
     }
     let last = lines.len() - 1;
-    let mut out = String::from("{\n  \"version\": 1,\n\n  \"actions\": {\n");
+    let mut out = String::from("{\n  \"version\": 1,\n\n");
+    out.push_str(&settings_text(&pet.recipes.settings));
+    out.push_str("  \"actions\": {\n");
     for (i, (name, value, gap)) in lines.into_iter().enumerate() {
         let comma = if i == last { "" } else { "," };
         let gap = if gap && i != last { "\n" } else { "" };
@@ -126,6 +135,26 @@ pub fn original_text(pet: &Pet) -> String {
     }
     out.push_str("  }\n}\n");
     out
+}
+
+/// The `settings` part, with a note about each one.
+fn settings_text(own: &OwnSettings) -> String {
+    let mut help = vec![t("settings.help")];
+    help.extend(Setting::ALL.map(|s| setting_help(s).text()));
+    let help: Vec<String> = help.iter().map(|h| format!("      {}", json!(h))).collect();
+    let mut lines = vec![format!("    \"_help\": [\n{}\n    ]", help.join(",\n"))];
+    for s in Setting::ALL {
+        let value = own.value(s).unwrap_or(&Value::Null);
+        lines.push(format!("    \"{}\": {value}", s.name()));
+    }
+    format!("  \"settings\": {{\n{}\n  }},\n\n", lines.join(",\n"))
+}
+
+fn setting_help(s: Setting) -> Message {
+    Message::new("settings.help_line")
+        .arg("name", s.name())
+        .nested("label", s.label())
+        .nested("values", s.values())
 }
 
 /// The recipe with only cells that exist: what is really seen, because a
@@ -298,6 +327,56 @@ mod tests {
                 assert_eq!(rs.get(a), &default_recipe(a, has_look), "{a:?}");
             }
             assert_eq!(rs.gaze, Gaze::default());
+        }
+    }
+
+    #[test]
+    fn the_copy_shows_every_setting_and_pins_none() {
+        let root = temp_root("settings");
+        let data = PetData::new(&root, "x");
+        let file = |size: &str| format!(r#"{{"version":1,"settings":{{{size}}}}}"#);
+        let plain = Pet::for_tests(None, true);
+        let path = ensure(&data, &plain).unwrap();
+        let copy: Value = serde_json::from_str(&read(&path)).unwrap();
+        for s in Setting::ALL {
+            assert_eq!(copy["settings"][s.name()], Value::Null);
+            let help = copy["settings"]["_help"].as_array().unwrap();
+            let start = format!("{} ", s.name());
+            let about = |h: &&Value| h.as_str().unwrap().starts_with(&start);
+            assert_eq!(help.iter().filter(about).count(), 1, "{start}");
+        }
+        assert_eq!(resolve(&plain, &data), plain.recipes);
+        assert_eq!(plain.recipes.settings, OwnSettings::default());
+
+        // The assistant's own value is shown, and followed while not edited.
+        restore(&data).unwrap();
+        let before = Pet::for_tests(Some(&file("\"size\": 90")), true);
+        let after = Pet::for_tests(Some(&file("\"size\": 100")), true);
+        ensure(&data, &before).unwrap();
+        assert!(read(&path).contains("\"size\": 90,"));
+        let edited = read(&path).replace("[[0, 1000]]", "[[0, 500]]");
+        std::fs::write(&path, &edited).unwrap();
+        let size = |pet: &Pet| {
+            let own = resolve(pet, &data).settings;
+            (own.value(Setting::Size).cloned(), own.source(Setting::Size))
+        };
+        assert_eq!(size(&after), (Some(json!(100)), Some(Which::Assistant)));
+        std::fs::write(&path, edited.replace("\"size\": 90", "\"size\": 150")).unwrap();
+        assert_eq!(size(&after), (Some(json!(150)), Some(Which::User)));
+        // Notes are not changes.
+        restore(&data).unwrap();
+        ensure(&data, &before).unwrap();
+        let notes = read(&path).replace("\"_help\"", "\"_mine\"");
+        std::fs::write(&path, notes).unwrap();
+        assert_eq!(state(&data, &before), State::Unedited);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn every_setting_has_help_in_every_language() {
+        Message::new("settings.help").check_in_every_language();
+        for s in Setting::ALL {
+            setting_help(s).check_in_every_language();
         }
     }
 

@@ -2,6 +2,7 @@
 //! in the language of the UI.
 
 use crate::i18n::Message;
+use crate::prefs::Setting;
 
 /// Which of the two files of an assistant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,9 @@ pub enum What {
     UnknownField(String),
     UnknownAction(String),
     Action { name: String, why: Why },
+    Settings,
+    UnknownSetting(String),
+    Setting(Setting),
 }
 
 /// Why one action is rejected.
@@ -111,6 +115,11 @@ impl Problem {
             What::Action { name, why } => m("problem.action")
                 .arg("name", name)
                 .nested("why", why.message()),
+            What::Settings => m("problem.settings"),
+            What::UnknownSetting(name) => m("problem.unknown_setting").arg("name", name),
+            What::Setting(setting) => m("problem.setting")
+                .arg("name", setting.name())
+                .nested("values", setting.values()),
         };
         m(match self.file {
             Which::Assistant => "problem.in_assistant_file",
@@ -167,7 +176,10 @@ mod tests {
             What::Actions,
             What::UnknownField(s()),
             What::UnknownAction(s()),
+            What::Settings,
+            What::UnknownSetting(s()),
         ];
+        all.extend(Setting::ALL.map(What::Setting));
         all.extend(whys.map(|why| What::Action { name: s(), why }));
         for what in all {
             for file in [Which::Assistant, Which::User] {
