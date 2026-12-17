@@ -354,7 +354,7 @@ mod tests {
     fn outro_plays_after_the_end_request_then_finishes() {
         let rc = r(&[], &[(0, 150), (1, 150)], &[(3, 100), (4, 100)], false);
         // End requested 1 s in: the outro starts there.
-        assert_eq!(rc.frame(ms(999), Some(ms(1000))), (1, false));
+        assert_eq!(rc.frame(ms(999), Some(ms(1000))), (0, false));
         assert_eq!(rc.frame(ms(1000), Some(ms(1000))), (3, false));
         assert_eq!(rc.frame(ms(1150), Some(ms(1000))), (4, false));
         assert_eq!(rc.frame(ms(1200), Some(ms(1000))), (4, true));
