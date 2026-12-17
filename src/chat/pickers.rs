@@ -222,11 +222,24 @@ impl ChatView {
         Some(list.into_any_element())
     }
 
+    /// The "/" list: Botcito's memory commands first, then Claude Code's
+    /// (a Claude Code command with the same name as Botcito's is hidden).
+    pub(super) fn slash_commands(&self) -> Vec<CommandInfo> {
+        let mut all = super::memory_commands::list(&self.pet.display_name);
+        all.extend(
+            self.commands
+                .iter()
+                .filter(|c| !super::memory_commands::is_local(&c.name))
+                .cloned(),
+        );
+        all
+    }
+
     /// The "/" query being typed, when the command list should show.
     pub(super) fn slash_query(&self, cx: &gpui::App) -> Option<String> {
         let text = self.input.read(cx).text();
         let q = text.strip_prefix('/')?;
-        if q.chars().any(char::is_whitespace) || self.commands.is_empty() {
+        if q.chars().any(char::is_whitespace) {
             return None;
         }
         if self.slash_dismissed.as_deref() == Some(text) {
@@ -236,7 +249,7 @@ impl ChatView {
     }
 
     fn pick_slash(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = self.commands.get(index) else {
+        let Some(c) = self.slash_commands().into_iter().nth(index) else {
             return;
         };
         let text = format!("/{} ", c.name);
@@ -255,7 +268,7 @@ impl ChatView {
         let Some(q) = self.slash_query(cx) else {
             return;
         };
-        let hits = filter_commands(&self.commands, &q);
+        let hits = filter_commands(&self.slash_commands(), &q);
         if hits.is_empty() {
             return;
         }
@@ -273,7 +286,8 @@ impl ChatView {
     /// The "/" list, if it should show.
     pub(super) fn slash_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let q = self.slash_query(cx)?;
-        let hits = filter_commands(&self.commands, &q);
+        let commands = self.slash_commands();
+        let hits = filter_commands(&commands, &q);
         let mut list = popover();
         if hits.is_empty() {
             return Some(
@@ -291,7 +305,7 @@ impl ChatView {
         // Keep the selected row in the visible window.
         let first = sel.saturating_sub(SLASH_ROWS - 1);
         for (n, &i) in hits.iter().enumerate().skip(first).take(SLASH_ROWS) {
-            let c = &self.commands[i];
+            let c = &commands[i];
             let desc = c.description.lines().next().unwrap_or("").to_string();
             list = list.child(
                 row(SharedString::from(format!("slash-{i}")), n == sel)

@@ -139,6 +139,8 @@ pub struct TextInput {
     /// Set by the owner while a suggestion menu is shown: Up, Down, Enter and
     /// Tab then go to the menu instead of the text.
     pub menu_open: bool,
+    /// Enter adds a line break instead of submitting (Options text fields).
+    pub enter_is_newline: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -156,6 +158,7 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             menu_open: false,
+            enter_is_newline: false,
         }
     }
 
@@ -188,6 +191,13 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.enter_is_newline {
+            self.replace_text_in_range(
+                None, "
+", window, cx,
+            );
+            return;
+        }
         if self.menu_open && self.marked_range.is_none() {
             cx.emit(InputEvent::Menu(MenuKey::Pick));
             return;
@@ -952,6 +962,7 @@ impl Element for TextElement {
             last_bounds: None,
             is_selecting: false,
             menu_open: false,
+            enter_is_newline: false,
         };
         let lh = px(LINE_HEIGHT);
         let at = |p: Point<Pixels>| point(bounds.left() + p.x, bounds.top() + p.y);

@@ -9,8 +9,10 @@ pub mod agent;
 pub mod backend;
 mod cards;
 mod history;
-mod input;
+pub(crate) mod input;
 mod markdown;
+mod memory_commands;
+mod memory_notice;
 mod pickers;
 mod select;
 mod sessions_ui;
@@ -262,6 +264,8 @@ enum Piece {
     Card(Box<cards::CardPiece>),
     /// A short muted note from Botcito (not from Claude).
     Note(String),
+    /// A memory line saved or forgotten, with Undo.
+    Memory(memory_notice::MemoryNotice),
 }
 
 #[derive(Clone)]
@@ -676,6 +680,8 @@ impl ChatView {
             let c = &cx.global::<AppState>().config.claude;
             SessionConfig {
                 pet_name: self.pet.display_name.clone(),
+                pet_id: self.pet.data_id(),
+                personality_seed: self.pet.personality_seed(),
                 cwd: self.cwd.clone(),
                 session_id: self.current.id.clone(),
                 resume: self.current.started,
@@ -819,6 +825,10 @@ impl ChatView {
         }
         for m in &mut self.messages {
             m.options.clear();
+        }
+        if let Some(cmd) = memory_commands::parse(&text) {
+            self.run_memory_command(&cmd, text, cx);
+            return;
         }
         self.messages.push(Message::user(text.clone()));
         self.last_user = Some(text.clone());
@@ -965,6 +975,9 @@ impl ChatView {
                 self.open_card(ev, cx)
             }
             AgentEvent::CardCancelled(id) => self.cancel_card(&id, cx),
+            AgentEvent::Memory(change) => {
+                self.push_memory_notice(memory_notice::MemoryNotice::new(change))
+            }
             AgentEvent::Options(o) => {
                 if let Some(m) = self.streaming() {
                     m.options = o;
@@ -1578,6 +1591,7 @@ impl ChatView {
                             .text_color(theme::muted())
                             .child(n.clone())
                             .into_any_element(),
+                        Piece::Memory(n) => self.memory_notice(ix, pi, n, cx),
                     });
                 }
                 let has_text = m.pieces.iter().any(|p| matches!(p, Piece::Text(_)));
@@ -1703,6 +1717,111 @@ impl ChatView {
 
     /// A compact card for one tool use: status, tool, what it works on.
     /// Clicking it shows or hides the output.
+    /// `/recordar`, `/olvidar` and their English names: handled here, never
+    /// sent to Claude, so there is no Claude turn.
+    fn run_memory_command(
+        &mut self,
+        cmd: &memory_commands::MemoryCommand,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.messages.push(Message::user(text));
+        let pet = crate::pet_data::PetData::open(&self.pet.data_id());
+        let today = crate::pet_data::today();
+        match memory_commands::run(cmd, &pet, self.current.temporary, &today) {
+            memory_commands::Outcome::Changed(change) => {
+                self.push_memory_notice(memory_notice::MemoryNotice::new(change))
+            }
+            memory_commands::Outcome::Note(note) => {
+                let mut m = Message::pet(String::new(), Vec::new(), Status::Done);
+                m.pieces.push(Piece::Note(note));
+                self.messages.push(m);
+            }
+        }
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// Adds a memory notice to the reply being written, or as its own message.
+    fn push_memory_notice(&mut self, notice: memory_notice::MemoryNotice) {
+        match self.streaming() {
+            Some(m) => m.pieces.push(Piece::Memory(notice)),
+            None => {
+                let mut m = Message::pet(String::new(), Vec::new(), Status::Done);
+                m.pieces.push(Piece::Memory(notice));
+                self.messages.push(m);
+            }
+        }
+    }
+
+    fn undo_memory(&mut self, ix: usize, pi: usize, cx: &mut Context<Self>) {
+        if let Some(Piece::Memory(n)) = self.messages.get_mut(ix).and_then(|m| m.pieces.get_mut(pi))
+        {
+            let pet = crate::pet_data::PetData::open(&n.change.pet);
+            n.undo_in(&pet);
+            cx.notify();
+        }
+    }
+
+    fn memory_notice(
+        &self,
+        ix: usize,
+        pi: usize,
+        n: &memory_notice::MemoryNotice,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use memory_notice::NoticeState;
+        let undone = n.state == NoticeState::Undone;
+        let row = div()
+            .id(SharedString::from(format!("memory-{ix}-{pi}")))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .text_size(px(12.5))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(if undone { theme::muted() } else { theme::ink() })
+                    .when(undone, |d| d.line_through())
+                    .child(n.text()),
+            );
+        match &n.state {
+            NoticeState::Active => row.child(
+                text_button(
+                    SharedString::from(format!("memory-undo-{ix}-{pi}")),
+                    crate::i18n::t("chat.memory.undo"),
+                )
+                .flex_none()
+                .tab_index(5)
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.undo_memory(ix, pi, cx)),
+                ),
+            ),
+            NoticeState::Undone => row.child(
+                div()
+                    .flex_none()
+                    .text_color(theme::muted())
+                    .child(crate::i18n::t("chat.memory.undone")),
+            ),
+            NoticeState::UndoFailed(e) => row.child(
+                div()
+                    .flex_none()
+                    .text_color(theme::error())
+                    .child(crate::i18n::tf("chat.memory.undo_failed", &[("error", e)])),
+            ),
+            NoticeState::Past => row,
+        }
+        .into_any_element()
+    }
+
     fn tool_card(&self, ix: usize, pi: usize, t: &ToolPiece, cx: &mut Context<Self>) -> AnyElement {
         let (mark, color) = match t.state {
             ToolState::Running => ("…", theme::muted()),

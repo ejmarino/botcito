@@ -2,6 +2,7 @@
 //! [`AgentEvent`]s for the chat window and builds the lines we send back.
 //! Pure (no I/O), so it can be tested by replaying the recorded fixtures.
 
+use super::memory_tool::{self, MemoryServer};
 use super::protocol::{self, Block, ControlRequest, Incoming, StreamEvent, ToolRequest};
 use crate::chat::agent::{
     AgentEvent, CardAnswer, CardId, PermissionCard, PlanCard, Question, QuestionCard, tool_summary,
@@ -54,6 +55,9 @@ pub struct SessionState {
     /// Current permission mode, and the last one that was not `plan`.
     mode: String,
     build_mode: String,
+    /// The pet's memory tools; `None` in temporary conversations (the CLI is
+    /// not told about the server then, and any message for it is refused).
+    memory: Option<MemoryServer>,
 }
 
 impl SessionState {
@@ -65,6 +69,12 @@ impl SessionState {
             build_mode: "default".into(),
             ..Default::default()
         }
+    }
+
+    /// Serves the `botcito` MCP server (memory tools) for this pet.
+    pub fn with_memory(mut self, server: MemoryServer) -> Self {
+        self.memory = Some(server);
+        self
     }
 
     /// The `initialize` request, sent right after start.
@@ -250,8 +260,11 @@ impl SessionState {
                                 continue;
                             }
                             self.tool_since_text = true;
-                            // Questions and plans get their own cards, not a tool row.
-                            if matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode") {
+                            // Questions and plans get their own cards, not a tool row;
+                            // memory tools show as memory notices (from the tool call).
+                            if matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode")
+                                || name.starts_with(memory_tool::TOOL_PREFIX)
+                            {
                                 continue;
                             }
                             if self.open_tools.insert(id.clone()) {
@@ -291,6 +304,23 @@ impl SessionState {
                 request,
             } => match request {
                 ControlRequest::CanUseTool(req) => self.open_card(request_id, *req, &mut out),
+                ControlRequest::McpMessage {
+                    server_name,
+                    message,
+                } => match &self.memory {
+                    Some(server) if server_name == memory_tool::SERVER => {
+                        let (response, change) = server.handle(&message);
+                        out.replies
+                            .push(protocol::mcp_response(&request_id, response));
+                        if let Some(change) = change {
+                            out.events.push(AgentEvent::Memory(change));
+                        }
+                    }
+                    _ => out.replies.push(protocol::error_response(
+                        &request_id,
+                        &format!("Botcito has no MCP server named {server_name}"),
+                    )),
+                },
                 ControlRequest::Other { subtype } => out.replies.push(protocol::error_response(
                     &request_id,
                     &format!("Botcito does not support the {subtype} request"),
@@ -870,6 +900,109 @@ mod tests {
         let v: Value = serde_json::from_str(&out.replies[0]).unwrap();
         assert_eq!(v["response"]["subtype"], "error");
         assert_eq!(v["response"]["request_id"], "x9");
+    }
+
+    fn memory_server(name: &str) -> (MemoryServer, PathBuf) {
+        let root = crate::pet_data::tests::temp_root(name);
+        let server = MemoryServer {
+            pet: crate::pet_data::PetData::new(&root, "otto"),
+            today: || "2026-12-17".into(),
+        };
+        (server, root)
+    }
+
+    /// Replays a fixture, answering its MCP messages with `server`.
+    fn replay_with(fixture: &str, server: MemoryServer) -> (Vec<AgentEvent>, Vec<String>) {
+        let mut s =
+            SessionState::new(Some("C:\\Users\\user\\work".into()), None).with_memory(server);
+        let mut events = Vec::new();
+        let mut replies = Vec::new();
+        for line in claude_lines(fixture) {
+            let out = s.feed(parse_line(line).unwrap());
+            events.extend(out.events);
+            replies.extend(out.replies);
+        }
+        (events, replies)
+    }
+
+    #[test]
+    fn memory_fixture_saves_through_pet_data() {
+        let fixture = include_str!("fixtures/mcp-remember.ndjson");
+        let (server, root) = memory_server("fixture");
+        let pet = server.pet.clone();
+        let (events, replies) = replay_with(fixture, server);
+        // One answer per mcp_message, with the same ids and shapes we recorded.
+        let recorded: Vec<Value> = fixture
+            .lines()
+            .filter_map(|l| l.strip_prefix(">> "))
+            .filter(|l| l.contains("mcp_response"))
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect();
+        assert_eq!(replies.len(), recorded.len());
+        for (ours, theirs) in replies.iter().zip(&recorded) {
+            let ours: Value = serde_json::from_str(ours).unwrap();
+            assert_eq!(
+                ours["response"]["request_id"],
+                theirs["response"]["request_id"]
+            );
+            assert_eq!(ours["response"]["subtype"], "success");
+            let (a, b) = (
+                &ours["response"]["response"]["mcp_response"],
+                &theirs["response"]["response"]["mcp_response"],
+            );
+            assert_eq!(a["id"], b["id"]);
+            assert_eq!(a.get("error").is_some(), b.get("error").is_some());
+        }
+        let tools_list: Value = serde_json::from_str(&replies[2]).unwrap();
+        let tools = &tools_list["response"]["response"]["mcp_response"]["result"]["tools"];
+        assert_eq!(tools[0]["name"], "remember");
+        assert_eq!(tools[1]["name"], "forget");
+        // The save is a memory event, not a tool card.
+        let changes: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Memory(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].kind, crate::pet_data::MemoryChangeKind::Saved);
+        assert_eq!(changes[0].line.date, "2026-12-17");
+        assert!(changes[0].line.text.contains("Toto"));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ToolStarted { .. }))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ToolFinished { .. }))
+        );
+        assert_eq!(events.last(), Some(&AgentEvent::TurnDone));
+        assert!(pet.memory().memory().lines[0].text.contains("Toto"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn memory_messages_are_refused_without_a_server() {
+        // A temporary conversation has no memory server.
+        let (_, events, replies) = replay(include_str!("fixtures/mcp-remember.ndjson"));
+        assert_eq!(replies.len(), 4);
+        for r in &replies {
+            let v: Value = serde_json::from_str(r).unwrap();
+            assert_eq!(v["response"]["subtype"], "error");
+        }
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::Memory(_))));
+        // Another server name is refused too.
+        let (server, _) = memory_server("other");
+        let mut s = SessionState::new(None, None).with_memory(server);
+        let out = s.feed(
+            parse_line(r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"other","message":{"jsonrpc":"2.0","id":0,"method":"initialize"}}}"#)
+                .unwrap(),
+        );
+        let v: Value = serde_json::from_str(&out.replies[0]).unwrap();
+        assert_eq!(v["response"]["subtype"], "error");
     }
 
     #[test]

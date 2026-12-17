@@ -42,6 +42,8 @@ struct Tray {
 pub fn run(cx: &mut App) {
     let mut config = Config::load();
     i18n::set_language(&config.language);
+    // Prompt files of a run that did not end cleanly.
+    crate::claude::prompt::clean_stale(&crate::claude::prompt::default_run_dir());
 
     let (pet, pet_error) = match &config.pet_dir {
         Some(dir) => match Pet::load_dir(dir) {
@@ -307,7 +309,7 @@ pub fn open_options(cx: &mut App) {
                 // Follow Windows light/dark changes live.
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
-                OptionsView::new()
+                OptionsView::new(window, cx)
             })
         },
     );

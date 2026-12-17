@@ -111,6 +111,8 @@ pub enum AgentEvent {
     PermissionMode(String),
     /// The command the user sent only works in Claude Code's terminal UI.
     TerminalOnly,
+    /// The pet's memory changed (its memory tool); shown as a notice with Undo.
+    Memory(crate::pet_data::MemoryChange),
     /// Suggested answers (the stub's buttons); the label is sent as a message.
     Options(Vec<String>),
     TurnDone,
@@ -170,6 +172,7 @@ pub fn tool_summary(name: &str, input: &Value, cwd: Option<&std::path::Path>) ->
         "WebFetch" => get("url"),
         "WebSearch" => get("query"),
         "Task" | "Agent" => get("description"),
+        n if n.starts_with(crate::claude::memory_tool::TOOL_PREFIX) => get("fact"),
         _ => String::new(),
     };
     truncate(&text, 120)

@@ -8,6 +8,8 @@ use crate::config::{
     MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
 use crate::i18n::{self, t, tf};
+
+mod pet_section;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
     Render, SharedString, Styled, Window, div, img, prelude::*, px, rgb,
@@ -161,6 +163,8 @@ fn step_fps(current: u32, delta: i32) -> u32 {
 pub struct OptionsView {
     /// The saved API key, masked; `None` when there is none.
     masked_key: Option<String>,
+    /// Personality, "what to remember" and memory of each pet.
+    pets: pet_section::PetSection,
     /// Result of the last key action: (text, is error).
     notice: Option<(String, bool)>,
 }
@@ -169,10 +173,11 @@ pub struct OptionsView {
 const TERMS_URL: &str = "https://code.claude.com/docs/en/legal-and-compliance";
 
 impl OptionsView {
-    pub fn new() -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut v = Self {
             masked_key: None,
             notice: None,
+            pets: pet_section::PetSection::new(window, cx),
         };
         v.refresh_key();
         v
@@ -482,6 +487,10 @@ impl Render for OptionsView {
         // Claude (payment mode, key, program)
         let claude = self.claude_section(&cfg, cx);
         children.extend(claude);
+
+        // Personality, what to remember and memory, per pet
+        let pets = self.pets.render(cx, |v: &mut OptionsView| &mut v.pets);
+        children.extend(pets);
         children.push(div().pt_3().into_any_element());
 
         // Size

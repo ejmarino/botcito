@@ -20,6 +20,11 @@ pub struct SavedSession {
     /// Unix seconds.
     pub created: u64,
     pub last_active: u64,
+    /// Data id of the pet it was held with. Older entries have none; they
+    /// open with the current pet. The prompt is always built from the
+    /// current pet's files, so a resumed session gets the current texts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pet: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -85,16 +90,21 @@ impl Store {
         self.sessions.iter().find(|s| s.id == id)
     }
 
-    /// A message was sent in `id`: add it (titled by `first_text`) or bump it.
-    pub fn touch(&mut self, id: &str, first_text: &str, folder: &Path, at: u64) {
+    /// A message was sent in `id` with pet `pet`: add it (titled by
+    /// `first_text`) or bump it.
+    pub fn touch(&mut self, id: &str, first_text: &str, folder: &Path, pet: &str, at: u64) {
         match self.sessions.iter_mut().find(|s| s.id == id) {
-            Some(s) => s.last_active = at,
+            Some(s) => {
+                s.last_active = at;
+                s.pet = Some(pet.to_string());
+            }
             None => self.sessions.push(SavedSession {
                 id: id.to_string(),
                 title: title_from(first_text),
                 folder: folder.to_path_buf(),
                 created: at,
                 last_active: at,
+                pet: Some(pet.to_string()),
             }),
         }
         self.save();
@@ -277,11 +287,25 @@ mod tests {
     #[test]
     fn touch_rename_remove_and_reload() {
         let mut s = temp_store("store");
-        s.touch("a", "First question\nmore", Path::new("C:\\work"), 100);
-        s.touch("b", "Second", Path::new("C:\\other"), 200);
-        s.touch("a", "ignored, already titled", Path::new("C:\\work"), 300);
+        s.touch(
+            "a",
+            "First question\nmore",
+            Path::new("C:\\work"),
+            "otto",
+            100,
+        );
+        s.touch("b", "Second", Path::new("C:\\other"), "gesia", 200);
+        s.touch(
+            "a",
+            "ignored, already titled",
+            Path::new("C:\\work"),
+            "otto",
+            300,
+        );
         let list = s.list();
         assert_eq!(list[0].id, "a");
+        assert_eq!(list[0].pet.as_deref(), Some("otto"));
+        assert_eq!(list[1].pet.as_deref(), Some("gesia"));
         assert_eq!(list[0].title, "First question");
         assert_eq!(list[0].created, 100);
         assert_eq!(list[0].last_active, 300);
@@ -299,13 +323,29 @@ mod tests {
     #[test]
     fn default_session_only_if_recent() {
         let mut s = temp_store("default");
-        s.touch("old", "x", Path::new("C:\\w"), 1_000);
-        s.touch("new", "y", Path::new("C:\\w"), 2_000);
+        s.touch("old", "x", Path::new("C:\\w"), "otto", 1_000);
+        s.touch("new", "y", Path::new("C:\\w"), "otto", 2_000);
         assert_eq!(s.default_session(2_000 + 60).unwrap().id, "new");
         let hours8 = CONTINUE_WITHIN.as_secs();
         assert_eq!(s.default_session(2_000 + hours8).unwrap().id, "new");
         assert!(s.default_session(2_000 + hours8 + 1).is_none());
         assert!(temp_store("empty").default_session(5).is_none());
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn old_sessions_without_pet_still_load() {
+        let s = temp_store("old");
+        std::fs::create_dir_all(s.path.parent().unwrap()).unwrap();
+        let old = r#"[{"id":"x","title":"T","folder":"C:\\w","created":1,"last_active":2}]"#;
+        std::fs::write(&s.path, old).unwrap();
+        let mut s = Store::load(s.path.clone());
+        assert_eq!(s.get("x").unwrap().pet, None);
+        assert_eq!(s.list().len(), 1);
+        // The next message records the current pet.
+        s.touch("x", "y", Path::new("C:\\w"), "gesia", 3);
+        let s = Store::load(s.path.clone());
+        assert_eq!(s.get("x").unwrap().pet.as_deref(), Some("gesia"));
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 

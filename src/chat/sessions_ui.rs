@@ -148,8 +148,9 @@ impl ChatView {
             return;
         }
         if !self.current.forgotten {
+            let pet = self.pet.data_id();
             self.store
-                .touch(&self.current.id, text, &self.cwd, history::now());
+                .touch(&self.current.id, text, &self.cwd, &pet, history::now());
         }
         self.current.started = true;
     }
@@ -453,6 +454,31 @@ fn past_message(m: history::PastMessage) -> Message {
     for (n, item) in m.items.into_iter().enumerate() {
         msg.pieces.push(match item {
             PastItem::Text(t) => Piece::Text(t),
+            // Memory tool uses show as notices (without Undo); refused ones not at all.
+            PastItem::Tool { name, summary, ok }
+                if name.starts_with(crate::claude::memory_tool::TOOL_PREFIX) =>
+            {
+                if !ok {
+                    continue;
+                }
+                let kind = if name.ends_with(crate::claude::memory_tool::FORGET) {
+                    crate::pet_data::MemoryChangeKind::Forgotten
+                } else {
+                    crate::pet_data::MemoryChangeKind::Saved
+                };
+                Piece::Memory(super::memory_notice::MemoryNotice {
+                    change: crate::pet_data::MemoryChange {
+                        pet: String::new(),
+                        kind,
+                        line: crate::pet_data::MemoryLine {
+                            date: String::new(),
+                            text: summary,
+                        },
+                        position: 0,
+                    },
+                    state: super::memory_notice::NoticeState::Past,
+                })
+            }
             PastItem::Tool { name, summary, ok } => Piece::Tool(ToolPiece {
                 id: format!("past-{n}"),
                 name,
@@ -481,5 +507,36 @@ mod tests {
         assert!(ago(0, 125).contains('2'));
         assert!(ago(0, 7200).contains('2'));
         assert!(ago(0, 3 * 86_400).contains('3'));
+    }
+
+    #[test]
+    fn past_memory_tool_uses_become_notices_without_undo() {
+        let text = [
+            r#"{"type":"user","message":{"role":"user","content":"remember my dog"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__botcito__remember","input":{"fact":"Dog is Toto"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Saved"}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"mcp__botcito__remember","input":{"fact":"password: x"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"Not saved"}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
+        ]
+        .join("
+");
+        let past = history::read_transcript(&text, None).unwrap();
+        let msg = past_message(past.into_iter().nth(1).unwrap());
+        let notices: Vec<_> = msg
+            .pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Memory(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].change.line.text, "Dog is Toto");
+        assert_eq!(
+            notices[0].state,
+            super::super::memory_notice::NoticeState::Past
+        );
+        assert!(!msg.pieces.iter().any(|p| matches!(p, Piece::Tool(_))));
     }
 }
