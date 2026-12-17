@@ -4,8 +4,8 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 1. Recipe model
 
-- [ ] 1.1 Add `src/recipes.rs` with `Action`, `Recipe` (row, intro, loop, outro, hold), the gaze settings, and a pure `Player` (`frame(recipe, started, now, end_requested) -> ((row, col), finished)`, `frame_cycle(i)` for speed-driven actions). Verify with unit tests for intro-then-loop, one-shot end, hold, an outro after an end request, going back to the loop when asked to continue during the outro, and the cycle wrap.
-- [ ] 1.2 Built-in defaults for every action in design D5, including the v1/v2 choice for `fall_asleep`, `sleep` and `stir`. Verify with a pinned test that compares every default with the current tables (`seq`, `seq_for`, `sleep_timing`, `waving_col`, slingshot landed col 5, gaze 50 ms), before removing them.
+- [x] 1.1 Add `src/recipes.rs` with `Action`, `Recipe` (row, intro, loop, outro, hold), the gaze settings, and a pure `Player` (`frame(recipe, started, now, end_requested) -> ((row, col), finished)`, `frame_cycle(i)` for speed-driven actions). Verify with unit tests for intro-then-loop, one-shot end, hold, an outro after an end request, going back to the loop when asked to continue during the outro, and the cycle wrap.
+- [x] 1.2 Built-in defaults for every action in design D5, including the v1/v2 choice for `fall_asleep`, `sleep` and `stir`. Verify with a pinned test that compares every default with the current tables (`seq`, `seq_for`, `sleep_timing`, `waving_col`, slingshot landed col 5, gaze 50 ms), before removing them.
 
 ## 2. Loading, layering and validation
 

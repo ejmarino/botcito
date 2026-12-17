@@ -14,6 +14,7 @@ mod pet;
 mod pet_data;
 mod pet_view;
 mod platform;
+mod recipes;
 mod slingshot;
 mod stalked;
 mod windows_ui;
