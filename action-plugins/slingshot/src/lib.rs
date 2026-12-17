@@ -108,6 +108,8 @@ pub struct Slingshot {
     smoke: Vec<Smoke>,
     sparks: Vec<Spark>,
     rings: Vec<Ring>,
+    /// It slammed into something in this flight, hard enough for sparks.
+    hit_hard: bool,
 }
 
 fn rand_range(rng: &mut Rng, lo: f32, hi: f32) -> f32 {
@@ -165,6 +167,7 @@ impl Slingshot {
         let sf = self.craft.sf;
         let threshold = SPARK_SPEED * sf;
         if speed > threshold {
+            self.hit_hard = true;
             let power = speed / threshold;
             let count = (8.0 + (power - 1.0) * 18.0).min(42.0) as usize;
             for _ in 0..count {
@@ -278,9 +281,18 @@ impl Slingshot {
                 };
                 (action, self.flail_phase.into())
             }
-            // Knocked out on the floor (default: failed col 5, held).
-            Phase::Landed(since) => ("slingshot_landed", now - since),
-            _ => ("slingshot_landed", 0.),
+            // Knocked out on the floor if it slammed into something (default:
+            // failed col 5, held); otherwise just resting (idle).
+            Phase::Landed(since) => (self.landed(), now - since),
+            _ => (self.landed(), 0.),
+        }
+    }
+
+    fn landed(&self) -> &'static str {
+        if self.hit_hard {
+            "slingshot_landed"
+        } else {
+            "slingshot_landed_soft"
         }
     }
 
@@ -325,6 +337,7 @@ impl Interaction for Slingshot {
             smoke: Vec::new(),
             sparks: Vec::new(),
             rings: Vec::new(),
+            hit_hard: false,
         }
     }
 

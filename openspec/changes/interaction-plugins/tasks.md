@@ -53,6 +53,7 @@ Use `E:\Orca-WorkTrees\botcito\interaction-plugins\target-worker\release\botcito
 
 - [ ] 8.1 Start it and open Options, **Interacciones**. Expected: the keys you had for the slingshot, the slingshot active, and the speed, propulsion, reach and trajectory you had.
 - [ ] 8.2 Hold Ctrl, press the assistant, pull and let go. Do it on both monitors, also to a side, up and against the floor. Expected: the slingshot of always, with the same feeling. Let go of Ctrl while pulling. Expected: cancelled.
+- [ ] 8.2b Throw it gently so that it lands without hitting an edge hard (no sparks). Expected: it lands with its normal face, not the sad one. Throw it hard against a wall. Expected: sparks, and the sad face when it lands.
 - [ ] 8.3 Press it in the air. Expected: it follows the mouse like a normal drag.
 - [ ] 8.4 Hold Alt and press the assistant. Expected: a plain click or drag, nothing else.
 - [ ] 8.5 Hold Ctrl and press the **right** button on the assistant. Expected: the list, with the slingshot marked. Click outside, and then open it again and press Escape. Expected: it closes and nothing changes. Say if it bothers you that the program in front loses the focus while the list is open.

@@ -26,6 +26,7 @@
     "slingshot_flight_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
     "slingshot_flight_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
     "slingshot_landed":       { "row": "failed", "intro": [[5, 700]], "hold": true },
+    "slingshot_landed_soft":  { "row": "idle", "intro": [[0, 700]], "hold": true },
 
     "stalked_annoyed":      { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
     "stalked_escape_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },

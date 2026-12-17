@@ -288,12 +288,12 @@
 261 1420.8151 668.7885 x1.0 slingshot_flight_left 15.82 shapes 21 d2d8d5fa2ad1983e
 281 1408.0364 668.7885 x1.0 slingshot_flight_left 16.87 shapes 14 bb6b703ef8c12e2c
 301 1400.3242 668.7885 x1.0 slingshot_flight_left 17.97 shapes 10 43b2bf7ace243ceb
-321 1396.1425 668.7885 x1.0 slingshot_landed 0.00 shapes 2 3977af1384a5c3a6
-341 1394.7084 668.7885 x1.0 slingshot_landed 0.09 shapes 1 80f57669236aa797
-361 1394.7084 668.7885 x1.0 slingshot_landed 0.26 shapes 1 9789a56a6011aaaa
-381 1394.7084 668.7885 x1.0 slingshot_landed 0.45 shapes 1 8f801b0ca485bdaa
-401 1394.7084 668.7885 x1.0 slingshot_landed 0.62 shapes 1 a1bf6fdd151f53f0
-409 1394.7084 668.7885 x1.0 slingshot_landed 0.70 shapes 1 f5b1cc865ad3fb02 WalkTo(340.0, 668.78845)
+321 1396.1425 668.7885 x1.0 slingshot_landed_soft 0.00 shapes 2 2b6b5f2eb4a70dbf
+341 1394.7084 668.7885 x1.0 slingshot_landed_soft 0.09 shapes 1 2a217cc133dde73a
+361 1394.7084 668.7885 x1.0 slingshot_landed_soft 0.26 shapes 1 01317ee4054de913
+381 1394.7084 668.7885 x1.0 slingshot_landed_soft 0.45 shapes 1 b424fe5b18931837
+401 1394.7084 668.7885 x1.0 slingshot_landed_soft 0.62 shapes 1 57bc01b455dce705
+409 1394.7084 668.7885 x1.0 slingshot_landed_soft 0.70 shapes 1 1ecc6503413abf87 WalkTo(340.0, 668.78845)
 # small-no-preview
 1 898.0287 1497.1355 x1.0 slingshot_aim 0.01 shapes 0 60f40cef89ddca0b
 21 856.4215 1542.2101 x1.0 slingshot_aim 0.18 shapes 6 2f3079b115051e74

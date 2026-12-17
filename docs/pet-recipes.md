@@ -141,7 +141,8 @@ A new size applies when you save, also with the assistant on the screen or the c
 | `chat_failed` | failed | intro 0-7: 140 ×7, 240 (guide) | a turn error, a crash, a setup card |
 | `slingshot_aim` | waving | loop 0-3: 140, 140, 140, 280 (guide) | being pulled back |
 | `slingshot_flight_right`, `slingshot_flight_left` | running-right, running-left | loop 0-7 (speed-driven) | flying |
-| `slingshot_landed` | failed | intro `[5, 700]`, hold | knocked out after landing |
+| `slingshot_landed` | failed | intro `[5, 700]`, hold | knocked out after landing, if it slammed into an edge in that flight |
+| `slingshot_landed_soft` | idle | intro `[0, 700]`, hold | after landing without slamming into anything |
 | `stalked_annoyed` | waving | loop 0-3: 140, 140, 140, 280 (guide) | "Catch me if you can" with fire or bubbles: escaping slowly |
 | `stalked_escape_right`, `stalked_escape_left` | running-right, running-left | loop 0-7 (speed-driven) | "Catch me if you can" with fire or bubbles: escaping fast |
 | `stalked_thrusters` | jumping | loop 1, 2, 3, 2: 180, 260, 180, 260 | "Catch me if you can" with the gas jets: floating, the whole time |
@@ -216,6 +217,7 @@ The bundled Otto's `animations.json`. It spells out every action. All of them ha
     "slingshot_flight_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
     "slingshot_flight_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
     "slingshot_landed":       { "row": "failed", "intro": [[5, 700]], "hold": true },
+    "slingshot_landed_soft":  { "row": "idle", "intro": [[0, 700]], "hold": true },
 
     "stalked_annoyed":      { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
     "stalked_escape_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
