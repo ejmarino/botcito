@@ -36,4 +36,4 @@
 ## 7. Release check
 
 - [ ] 7.1 End-to-end run with Otto and Gesia: each keeps its own personality and memory; the pet saves a preference on its own and the notice shows; asking in chat to change personality is refused and points to Options; a temporary conversation reads memory and saves nothing. Verify: all scenarios in both spec files pass by hand, and `cargo test` and `cargo clippy` are clean.
-- [ ] 7.2 Update README (user section: personality and memory, where files live, how to delete them) and `docs/codex-pet-format.md` (optional `personality.md`). Verify: both files describe the shipped behaviour.
+- [x] 7.2 Update README (user section: personality and memory, where files live, how to delete them) and `docs/codex-pet-format.md` (optional `personality.md`). Verify: both files describe the shipped behaviour.

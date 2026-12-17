@@ -7,12 +7,13 @@ its own behaviour.
 
 ## Package layout
 
-A pet is a folder with two files:
+A pet is a folder with two files, plus one optional file that only Botcito reads:
 
 ```
 otto/
 ├── pet.json
-└── spritesheet.webp
+├── spritesheet.webp
+└── personality.md     optional (Botcito only)
 ```
 
 `pet.json`:
@@ -36,6 +37,24 @@ otto/
 
 Codex itself installs pets to `${CODEX_HOME:-~/.codex}/pets/<id>/`, so any folder
 from there can be loaded in Botcito via **Options → Choose folder...**.
+
+### `personality.md` (optional, Botcito only)
+
+Plain text (Markdown is fine) with the pet's default personality: how it is and
+how it talks in Botcito's chat. Botcito uses it only as the starting text of
+**Options → Personality and memory → Personality** while the user has not saved
+a personality of their own; without the file, the `description` from `pet.json`
+is used instead. Botcito never writes into the pet folder: the user's own text
+is saved in `%APPDATA%\botcito\pets\<id>\PERSONALITY.md`.
+
+The file does not change the format for Codex, which ignores files it does not
+know, and a package without it loads in Botcito exactly as before. The bundled
+Otto and Gesia ship one (`assets/pets/<id>/personality.md`), embedded in the
+binary like their `pet.json`.
+
+`id` also names the pet's data folder in Botcito (`%APPDATA%\botcito\pets\<id>`,
+reduced to `[a-z0-9-]`; the folder name is used when `id` is missing), so two
+packages with the same `id` share personality and memory.
 
 ## Spritesheet
 

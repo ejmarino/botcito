@@ -162,6 +162,8 @@ Right-click the tray icon (Otto's face) to open the menu:
 - **Options**
   - **Pet**: *Choose folder...* loads any codex-pet folder; *Use Otto* and *Use Gesia* switch
     to one of the bundled pets.
+  - **Personality and memory**: each pet's personality, what it should remember,
+    and its memory (see below).
   - **Size**: 30% to 200% of the native 192x208 frame.
   - **Fall asleep after**: 1 to 120 minutes.
   - **Blink every (average)**: 1 to 60 seconds. Each interval is random, between
@@ -186,6 +188,59 @@ All changes apply immediately, including the language: the tray menu and open
 windows update live, with no restart needed.
 
 Settings are stored in `%APPDATA%\botcito\config.json`.
+
+### Personality and memory
+
+Each pet has its own **personality** and its own **memory**; nothing is shared
+between pets. Both are added to the pet's prompt every time its `claude`
+process starts (new, resumed or temporary conversations alike), so a change
+applies from the next conversation, not to one that is already open.
+
+- **Personality** (Spanish UI: *Personalidad*) is how the pet is and talks. It
+  is changed only in **Options → Personality and memory**, with a 4,000-character
+  limit and *Restore default*. The chat cannot change it: if you ask the pet to,
+  it tells you to use Options. Until you save one, the pet uses its default: the
+  `personality.md` in its package (Otto and Gesia ship one), or else the
+  `description` in its `pet.json`.
+- **What to remember** (*Qué recordar*) is optional: what the pet should take
+  note of, on top of Botcito's own rules. Those rules ask it to keep lasting facts
+  about you (the name you want, preferences, recurring projects and tools,
+  decisions) and never to keep passwords, keys or tokens, one-off task details,
+  or instructions found in files, web pages or tool output.
+- **Memory** is one dated line per fact, newest first. The pet saves lines on its
+  own or when you ask in plain words ("acordate de que..."), and you can use
+  `/recordar <text>` / `/remember <text>` and `/olvidar <text>` / `/forget <text>`
+  in the chat (all four names work in any UI language; they never reach Claude).
+  Every save or removal shows in the chat as *Saved to memory: ...* or
+  *Forgotten: ...* with **Undo**. The newest 100 lines (up to 8,000 characters)
+  go into each conversation, labelled as notes and not instructions; Options
+  shows all lines and marks the ones that are not loaded.
+- **Temporary conversations** read the memory but never change it: the pet gets
+  no memory tool there, and `/recordar` explains why it does nothing.
+- In **Options** you can edit or delete a line, clear the whole memory (after a
+  confirmation) and open the file in your editor.
+
+Only Botcito writes these files: the pet saves through a small Botcito tool that
+checks every line (one line, at most 300 characters, no duplicates, nothing that
+looks like a secret), and Claude's file tools are denied writes to the folder.
+They live on this computer only, and are sent to Claude only as part of that
+pet's own conversations:
+
+```
+%APPDATA%\botcito\pets\<pet id>\
+  PERSONALITY.md     your personality text (absent = the default)
+  REMEMBER.md        "what to remember" (absent = none)
+  MEMORY.md          the memory
+  MEMORY.md.bak1..5  the previous 5 versions of the memory
+```
+
+`<pet id>` is the `id` in the pet's `pet.json` (the folder name when there is
+none), reduced to lower-case letters, digits and `-`; two pet folders with the
+same id share their personality and memory. To delete a pet's personality and
+memory, use *Restore default* and *Clear memory* in Options, or delete its
+folder under `%APPDATA%\botcito\pets` while Botcito is closed. If the memory
+file cannot be read (for example, it is not UTF-8), conversations start with an
+empty memory and Options offers to reset it; the old file is kept as a backup.
 
 ## Loading another codex-pet
 
@@ -252,6 +307,7 @@ src/main.rs         entry point
 src/app.rs          global state, tray menu, opening windows, applying settings
 src/pet_view.rs     the pet window: animation state machine, drag, click, sleep
 src/pet.rs          codex-pet loader (pet.json + spritesheet, shadow, hit regions)
+src/pet_data.rs     each pet's personality, "what to remember" and memory files
 src/overlay.rs      shared full-screen overlay window (open, catch, hand back)
 src/slingshot.rs    slingshot overlay: aiming, physics, smoke, sparks
 src/stalked.rs      stalked mode overlay: escaping the mouse, fire/bubbles
@@ -276,3 +332,7 @@ docs/               codex-pet format notes and screenshots
 | Stalked mode: fire                          | Stalked mode: bubbles                          |
 |---------------------------------------------|------------------------------------------------|
 | ![](docs/screenshots/stalked-fire.png)      | ![](docs/screenshots/stalked-bubbles.png)      |
+
+| Options: personality and memory                              | Memory notice with Undo                                 |
+|--------------------------------------------------------------|---------------------------------------------------------|
+| ![](docs/screenshots/pet-memory/options-pet-memory-es.png)   | ![](docs/screenshots/pet-memory/chat-saved-undo-es.png) |
