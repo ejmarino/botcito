@@ -170,12 +170,8 @@ pub(crate) fn seq_for(anim: Anim, sleeps_on_waiting: bool) -> Seq {
 }
 
 /// Frame `(row, col)` of `anim` started at `start`, and whether a non-looping
-/// animation has finished.
-pub(crate) fn frame_at(anim: Anim, start: Instant, now: Instant) -> ((usize, usize), bool) {
-    frame_at_for(anim, false, start, now)
-}
-
-/// `frame_at` for a pet that may sleep on its waiting row (see `seq_for`).
+/// animation has finished, for a pet that may sleep on its waiting row (see
+/// `seq_for`).
 pub(crate) fn frame_at_for(
     anim: Anim,
     sleeps_on_waiting: bool,
