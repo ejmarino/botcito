@@ -3,8 +3,9 @@
 use crate::app::AppState;
 use crate::config::IdleMode;
 use crate::gaze::{self, Pose};
-use crate::pet::{CELL_H, CELL_W, FrameRef, Pet, row};
+use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
+use crate::recipes::Action;
 use gpui::{
     App, Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Size,
     Styled, Task, Window, div, img, prelude::*, px, size,
@@ -34,8 +35,8 @@ pub enum Anim {
     Wave,
     /// Jump (clicked while asleep).
     Wake,
-    /// Falling asleep: the waiting row's drowsy frames for v2 pets, the
-    /// failed row slowed down for v1 pets (see `seq_for`).
+    /// Falling asleep (recipe `fall_asleep`: by default the waiting row's
+    /// drowsy frames for v2 pets, the failed row slowed down for v1 pets).
     FallAsleep,
     /// Looping eyes-closed frames.
     Sleep,
@@ -51,179 +52,42 @@ pub enum Anim {
     Failed,
 }
 
-pub(crate) struct Seq {
-    pub(crate) row: usize,
-    pub(crate) frames: &'static [(usize, u64)],
-    pub(crate) looping: bool,
-}
-
-pub(crate) fn seq(anim: Anim) -> Seq {
-    // Frame timings follow the codex-pet guide (see docs/codex-pet-format.md).
+/// The recipe an `Anim` plays. `DragRight`/`DragLeft` as a timed animation
+/// (walking home, being moved in the chat) play `walk_*`; while the pet is
+/// dragged, `current_frame` picks `drag_*` frames by distance instead.
+pub(crate) fn action_of(anim: Anim) -> Action {
     match anim {
-        Anim::Rest => Seq {
-            row: row::IDLE,
-            frames: &[(0, 1000)],
-            looping: true,
-        },
-        Anim::Blink => Seq {
-            row: row::IDLE,
-            frames: &[(0, 280), (1, 110), (2, 110), (3, 140), (4, 140), (5, 320)],
-            looping: false,
-        },
-        Anim::Wave => Seq {
-            row: row::WAVING,
-            frames: &[
-                (0, 140),
-                (1, 140),
-                (2, 140),
-                (3, 280),
-                (0, 140),
-                (1, 140),
-                (2, 140),
-                (3, 280),
-            ],
-            looping: false,
-        },
-        Anim::Wake => Seq {
-            row: row::JUMPING,
-            frames: &[(0, 140), (1, 140), (2, 140), (3, 140), (4, 280)],
-            looping: false,
-        },
-        Anim::FallAsleep => Seq {
-            row: row::FAILED,
-            frames: &[(0, 260), (1, 260), (2, 300), (3, 360), (4, 500)],
-            looping: false,
-        },
-        Anim::Sleep => Seq {
-            row: row::FAILED,
-            frames: &[(4, 1200), (5, 1200)],
-            looping: true,
-        },
-        Anim::Stir => Seq {
-            row: row::FAILED,
-            frames: &[(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
-            looping: false,
-        },
-        Anim::DragRight => Seq {
-            row: row::RUNNING_RIGHT,
-            frames: &[
-                (0, 120),
-                (1, 120),
-                (2, 120),
-                (3, 120),
-                (4, 120),
-                (5, 120),
-                (6, 120),
-                (7, 220),
-            ],
-            looping: true,
-        },
-        Anim::DragLeft => Seq {
-            row: row::RUNNING_LEFT,
-            ..seq(Anim::DragRight)
-        },
-        Anim::Working => Seq {
-            row: row::RUNNING,
-            frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 220)],
-            looping: true,
-        },
-        Anim::Review => Seq {
-            row: row::REVIEW,
-            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 280)],
-            looping: true,
-        },
-        Anim::Failed => Seq {
-            row: row::FAILED,
-            frames: &[
-                (0, 140),
-                (1, 140),
-                (2, 140),
-                (3, 140),
-                (4, 140),
-                (5, 140),
-                (6, 140),
-                (7, 240),
-            ],
-            looping: false,
-        },
+        Anim::Rest => Action::Rest,
+        Anim::Blink => Action::Blink,
+        Anim::Wave => Action::Wave,
+        Anim::Wake => Action::Wake,
+        Anim::FallAsleep => Action::FallAsleep,
+        Anim::Sleep => Action::Sleep,
+        Anim::Stir => Action::Stir,
+        Anim::DragRight => Action::WalkRight,
+        Anim::DragLeft => Action::WalkLeft,
+        Anim::Working => Action::ChatRunning,
+        Anim::Review => Action::ChatTyping,
+        Anim::Failed => Action::ChatFailed,
     }
 }
 
-/// Sleep timings (ms) for pets that sleep on their waiting row (v2 pets).
-/// Botcito's own, much slower than the guide's waiting-row timings so sleep
-/// reads as slow breathing. Tune here.
-pub(crate) mod sleep_timing {
-    /// Waiting cols 0, 1, 2 once: eyes open, drowsy, drowsier.
-    pub const FALL_ASLEEP: [u64; 3] = [500, 500, 500];
-    /// Waiting cols 3, 4, 5 looping: one breath (about 4 s).
-    pub const BREATH: [u64; 3] = [1200, 1200, 1600];
-    /// Waiting cols 2, 1, 0 once when waking up on its own.
-    pub const STIR: [u64; 3] = [250, 250, 250];
-}
-
-const V2_FALL_ASLEEP: &[(usize, u64)] = &[
-    (0, sleep_timing::FALL_ASLEEP[0]),
-    (1, sleep_timing::FALL_ASLEEP[1]),
-    (2, sleep_timing::FALL_ASLEEP[2]),
-];
-const V2_SLEEP: &[(usize, u64)] = &[
-    (3, sleep_timing::BREATH[0]),
-    (4, sleep_timing::BREATH[1]),
-    (5, sleep_timing::BREATH[2]),
-];
-const V2_STIR: &[(usize, u64)] = &[
-    (2, sleep_timing::STIR[0]),
-    (1, sleep_timing::STIR[1]),
-    (0, sleep_timing::STIR[2]),
-];
-
-/// Like `seq`, for a pet that sleeps on its waiting row. The bundled v2 pets
-/// draw row 6 from eyes open (col 0) through drowsy (1-2) to eyes closed
-/// (3-5), so pets with v2 look poses fall asleep on cols 0-2, sleep looping
-/// cols 3-5 and stir on cols 2-0, with the slow `sleep_timing` values. The
-/// chat's waiting state keeps the guide's waiting timings (`seq`).
-/// v1 pets keep the failed-row sleep of `seq`.
-pub(crate) fn seq_for(anim: Anim, sleeps_on_waiting: bool) -> Seq {
-    if sleeps_on_waiting {
-        let frames: &'static [(usize, u64)] = match anim {
-            Anim::FallAsleep => V2_FALL_ASLEEP,
-            Anim::Sleep => V2_SLEEP,
-            Anim::Stir => V2_STIR,
-            _ => return seq(anim),
-        };
-        return Seq {
-            row: row::WAITING,
-            frames,
-            looping: anim == Anim::Sleep,
-        };
-    }
-    seq(anim)
-}
-
-/// Frame `(row, col)` of `anim` started at `start`, and whether a non-looping
-/// animation has finished, for a pet that may sleep on its waiting row (see
-/// `seq_for`).
-pub(crate) fn frame_at_for(
+/// Frame `(row, col)` of `anim` started at `start` with the pet's recipes,
+/// and whether a one-shot animation has finished. `end` is when the
+/// animation was asked to end (its outro then plays), if it was.
+pub(crate) fn frame_at(
+    pet: &Pet,
     anim: Anim,
-    sleeps_on_waiting: bool,
     start: Instant,
     now: Instant,
+    end: Option<Instant>,
 ) -> ((usize, usize), bool) {
-    let s = seq_for(anim, sleeps_on_waiting);
-    let total: u64 = s.frames.iter().map(|f| f.1).sum();
-    let mut t = now.duration_since(start).as_millis() as u64;
-    if s.looping {
-        t %= total.max(1);
-    } else if t >= total {
-        return ((s.row, s.frames.last().unwrap().0), true);
-    }
-    for (col, ms) in s.frames {
-        if t < *ms {
-            return ((s.row, *col), false);
-        }
-        t -= ms;
-    }
-    ((s.row, s.frames.last().unwrap().0), !s.looping)
+    let recipe = pet.recipes.get(action_of(anim));
+    let (col, finished) = recipe.frame(
+        now.saturating_duration_since(start),
+        end.map(|e| e.saturating_duration_since(start)),
+    );
+    ((recipe.row, col), finished)
 }
 
 /// Height (cell pixels) the sprite floats at in the "Floating" idle mode,
@@ -504,11 +368,16 @@ impl PetView {
 
     /// Current `(row, col)` and whether a non-looping animation finished.
     fn current_frame(&self, now: Instant) -> ((usize, usize), bool) {
-        let s = seq(self.anim);
         if let (Some(drag), Anim::DragLeft | Anim::DragRight) = (self.drag, self.anim) {
-            return ((s.row, s.frames[drag.frame % s.frames.len()].0), false);
+            let action = if self.anim == Anim::DragLeft {
+                Action::DragLeft
+            } else {
+                Action::DragRight
+            };
+            let recipe = self.pet.recipes.get(action);
+            return ((recipe.row, recipe.cycle(drag.frame)), false);
         }
-        frame_at_for(self.anim, self.pet.has_look(), self.anim_start, now)
+        frame_at(&self.pet, self.anim, self.anim_start, now, None)
     }
 
     /// The frame to draw: the animation's cell, or a look pose while the
@@ -1066,6 +935,7 @@ fn gaze_allowed(g: GazeGate) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pet::row;
 
     #[test]
     fn gaze_runs_only_for_an_awake_free_v2_pet_with_the_option_on() {
@@ -1122,7 +992,13 @@ mod tests {
             }
             Anim::Wake => (row::JUMPING, guide(5, 140, 280), false),
             Anim::Working => (row::RUNNING, guide(6, 120, 220), true),
-            Anim::Review => (row::REVIEW, guide(6, 150, 280), true),
+            // The user typing: taking notes (review cols 0-2, ping-pong); its
+            // ending (cols 3-5) is the recipe's outro.
+            Anim::Review => (
+                row::REVIEW,
+                vec![(0, 150), (1, 150), (2, 150), (1, 150)],
+                true,
+            ),
             Anim::Failed => (row::FAILED, guide(8, 140, 240), false),
             // Botcito-only partial uses, not timed by the guide.
             Anim::Rest => (row::IDLE, vec![(0, 1000)], true),
@@ -1137,6 +1013,17 @@ mod tests {
                 vec![(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
                 false,
             ),
+        }
+    }
+
+    /// The default recipe an animation plays (v1 pet: no look poses).
+    fn played(anim: Anim, has_look: bool) -> (usize, Vec<(usize, u64)>, bool) {
+        let r = crate::recipes::default_recipe(action_of(anim), has_look);
+        if r.looped.is_empty() {
+            (r.row, r.intro, false)
+        } else {
+            assert!(r.intro.is_empty(), "{anim:?}");
+            (r.row, r.looped, true)
         }
     }
 
@@ -1156,34 +1043,31 @@ mod tests {
             Anim::Review,
             Anim::Failed,
         ] {
-            let s = seq(anim);
-            let (row, frames, looping) = expected(anim);
-            assert_eq!(s.row, row, "{anim:?} row");
-            assert_eq!(s.frames, frames.as_slice(), "{anim:?} frames");
-            assert_eq!(s.looping, looping, "{anim:?} looping");
+            assert_eq!(played(anim, false), expected(anim), "{anim:?}");
         }
     }
 
     #[test]
     fn v2_pets_sleep_on_the_waiting_row_with_slow_timings() {
         let check = |anim, frames: &[(usize, u64)], looping| {
-            let s = seq_for(anim, true);
-            assert_eq!(s.row, row::WAITING, "{anim:?}");
-            assert_eq!(s.frames, frames, "{anim:?}");
-            assert_eq!(s.looping, looping, "{anim:?}");
+            assert_eq!(
+                played(anim, true),
+                (row::WAITING, frames.to_vec(), looping),
+                "{anim:?}"
+            );
         };
         check(Anim::FallAsleep, &[(0, 500), (1, 500), (2, 500)], false);
         check(Anim::Sleep, &[(3, 1200), (4, 1200), (5, 1600)], true);
         check(Anim::Stir, &[(2, 250), (1, 250), (0, 250)], false);
         // One breath takes about 4 s.
-        let breath: u64 = seq_for(Anim::Sleep, true).frames.iter().map(|f| f.1).sum();
+        let breath: u64 = played(Anim::Sleep, true).1.iter().map(|f| f.1).sum();
         assert_eq!(breath, 4000);
         // Everything else is the same as for v1 pets.
         for anim in [Anim::Rest, Anim::Blink, Anim::Review, Anim::Failed] {
-            assert_eq!(seq_for(anim, true).frames, seq(anim).frames, "{anim:?}");
+            assert_eq!(played(anim, true), played(anim, false), "{anim:?}");
         }
         // v1 pets keep the failed-row sleep.
-        assert_eq!(seq_for(Anim::Sleep, false).row, row::FAILED);
+        assert_eq!(played(Anim::Sleep, false).0, row::FAILED);
     }
 
     #[test]

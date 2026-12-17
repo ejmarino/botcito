@@ -819,30 +819,6 @@ mod tests {
     /// Defaults equal the tables Botcito used before recipes.
     #[test]
     fn defaults_match_the_previous_tables() {
-        use crate::pet_view::{Anim, seq_for};
-        let pairs = [
-            (Anim::Rest, Action::Rest),
-            (Anim::Blink, Action::Blink),
-            (Anim::Wave, Action::Wave),
-            (Anim::Wake, Action::Wake),
-            (Anim::FallAsleep, Action::FallAsleep),
-            (Anim::Sleep, Action::Sleep),
-            (Anim::Stir, Action::Stir),
-            (Anim::DragRight, Action::WalkRight),
-            (Anim::DragLeft, Action::WalkLeft),
-            (Anim::Working, Action::ChatRunning),
-            (Anim::Failed, Action::ChatFailed),
-        ];
-        for has_look in [false, true] {
-            for (anim, action) in pairs {
-                let s = seq_for(anim, has_look);
-                let d = default_recipe(action, has_look);
-                let frames = if s.looping { &d.looped } else { &d.intro };
-                assert_eq!(d.row, s.row, "{action:?} {has_look}");
-                assert_eq!(frames.as_slice(), s.frames, "{action:?} {has_look}");
-                assert!(d.outro.is_empty() && !d.hold, "{action:?}");
-            }
-        }
         // Speed-driven actions: the running rows' 8 frames in order.
         for a in [
             Action::DragRight,

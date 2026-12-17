@@ -23,7 +23,7 @@ use crate::app::AppState;
 use crate::claude::setup::{self, SetupProblem};
 use crate::pet::FrameRef;
 use crate::pet::{CELL_H, CELL_W, Pet};
-use crate::pet_view::{Anim, double_click_window, float_lift, frame_at_for, sprite};
+use crate::pet_view::{Anim, double_click_window, float_lift, frame_at, sprite};
 use crate::platform::{self, Handle, Rect};
 use agent::AgentEvent;
 use backend::{ChatBackend, Command, Role, Session, SessionConfig};
@@ -1221,7 +1221,7 @@ impl ChatView {
             out.delay = Duration::from_millis(8);
             out.set_rect = self.track_gesture(g, now, cx);
         } else {
-            let (_, finished) = frame_at_for(self.anim, self.pet.has_look(), self.anim_start, now);
+            let (_, finished) = frame_at(&self.pet, self.anim, self.anim_start, now, None);
             match self.anim {
                 Anim::Working | Anim::Review | Anim::Rest | Anim::Blink => {
                     let want = chat_anim(self.typing(now), self.turn_active, self.open_cards());
@@ -2432,7 +2432,7 @@ impl Render for ChatView {
         let cfg = &cx.global::<AppState>().config;
         let shadow_on = cfg.shadow;
         let lift = float_lift(self.born, now, cx);
-        let (frame, _) = frame_at_for(self.anim, self.pet.has_look(), self.anim_start, now);
+        let (frame, _) = frame_at(&self.pet, self.anim, self.anim_start, now, None);
 
         let count = self.messages.len();
         // Room for popovers: from under the top bar down to the composer.

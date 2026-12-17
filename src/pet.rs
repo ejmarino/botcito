@@ -640,9 +640,9 @@ mod tests {
             .unwrap();
         let pet = Pet::from_parts(r#"{"id":"t"}"#, &bytes, "t").unwrap();
         assert_eq!(pet.frame_count(row::IDLE), 7);
-        let blink = crate::pet_view::seq(crate::pet_view::Anim::Blink);
+        let blink = pet.recipes.get(crate::recipes::Action::Blink);
         assert_eq!(blink.row, row::IDLE);
-        assert_eq!(blink.frames.iter().map(|f| f.0).max(), Some(5));
+        assert_eq!(blink.intro.iter().map(|f| f.0).max(), Some(5));
     }
 
     #[test]

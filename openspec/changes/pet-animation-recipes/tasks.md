@@ -14,7 +14,7 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 3. Play recipes everywhere
 
-- [ ] 3.1 Pet window and chat: replace `seq`/`seq_for`/`sleep_timing`/`frame_at_for` with recipe playback through `Anim` → `Action`. Verify: the pinned test from 1.2 still passes against the new playback, and `cargo test` is green.
+- [x] 3.1 Pet window and chat: replace `seq`/`seq_for`/`sleep_timing`/`frame_at_for` with recipe playback through `Anim` → `Action`. Verify: the pinned test from 1.2 still passes against the new playback, and `cargo test` is green.
 - [ ] 3.2 Drag, walk home, slingshot (aim, flight, landed), stalked (annoyed, escape) and gaze (step time, deadzone frame) read their recipes. Remove `Pet::waving_col` and `gaze::STEP_EVERY` as hard-coded values. Verify with unit tests for the frame choice of the speed-driven actions, and by running the app: drag, slingshot and stalked look as before.
 
 ## 4. Typing recipe
