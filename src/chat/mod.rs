@@ -228,7 +228,7 @@ enum Edge {
     BottomLeft,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Gesture {
     Move {
         cursor: (i32, i32),
@@ -239,13 +239,27 @@ enum Gesture {
         cursor: (i32, i32),
         rect: Rect,
     },
-    /// Pressed on the pet: a drag moves the window, a click closes the chat.
+    /// Pressed on the pet: a click closes the chat, a drag becomes a `Move`.
     Pet {
         cursor: (i32, i32),
         rect: Rect,
-        moved: bool,
-        last_x: i32,
     },
+}
+
+impl Gesture {
+    /// A press on the pet dragged past the click threshold is the same gesture
+    /// as dragging the title bar, so the pet keeps what it is showing.
+    fn past_click(self, cursor: (i32, i32)) -> Gesture {
+        match self {
+            Gesture::Pet { cursor: c0, rect }
+                if (cursor.0 - c0.0).abs() > DRAG_THRESHOLD
+                    || (cursor.1 - c0.1).abs() > DRAG_THRESHOLD =>
+            {
+                Gesture::Move { cursor: c0, rect }
+            }
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1283,6 +1297,12 @@ impl ChatView {
         let h = self.handle?;
         let cursor = platform::cursor_pos();
         let released = !platform::primary_button_down();
+        let before = g;
+        let g = if released { g } else { g.past_click(cursor) };
+        if g != before {
+            self.gesture = Some(g);
+            self.pending_click = None;
+        }
         match g {
             Gesture::Move { cursor: c0, rect } => {
                 if released {
@@ -1316,52 +1336,17 @@ impl ChatView {
                 }
                 None
             }
-            Gesture::Pet {
-                cursor: c0,
-                rect,
-                mut moved,
-                last_x,
-            } => {
-                let (dx, dy) = (cursor.0 - c0.0, cursor.1 - c0.1);
+            // A press on the pet that is still a click (see `past_click`).
+            Gesture::Pet { .. } => {
                 if released {
                     self.gesture = None;
-                    if moved {
-                        self.set_anim(Anim::Rest);
-                        self.next_blink = now + blink_delay();
-                    } else if self.pending_click.take().is_some() {
+                    if self.pending_click.take().is_some() {
                         // Double click: wave instead of closing.
                         self.set_anim(Anim::Wave);
                     } else {
                         self.pending_click = Some(now);
                     }
-                    return None;
                 }
-                if !moved && (dx.abs() > DRAG_THRESHOLD || dy.abs() > DRAG_THRESHOLD) {
-                    moved = true;
-                    self.pending_click = None;
-                }
-                let mut last_x = last_x;
-                if moved {
-                    self.rect.x = rect.x + dx;
-                    self.rect.y = rect.y + dy;
-                    platform::move_window(h, self.rect.x, self.rect.y);
-                    let step = cursor.0 - last_x;
-                    if step > 1 {
-                        self.set_anim(Anim::DragRight);
-                        last_x = cursor.0;
-                    } else if step < -1 {
-                        self.set_anim(Anim::DragLeft);
-                        last_x = cursor.0;
-                    } else if !matches!(self.anim, Anim::DragLeft | Anim::DragRight) {
-                        self.set_anim(Anim::DragRight);
-                    }
-                }
-                self.gesture = Some(Gesture::Pet {
-                    cursor: c0,
-                    rect,
-                    moved,
-                    last_x,
-                });
                 None
             }
         }
@@ -2571,12 +2556,9 @@ impl Render for ChatView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    let c = platform::cursor_pos();
                     this.begin(Gesture::Pet {
-                        cursor: c,
+                        cursor: platform::cursor_pos(),
                         rect: this.rect,
-                        moved: false,
-                        last_x: c.0,
                     });
                 }),
             );
@@ -2639,6 +2621,29 @@ impl Render for ChatView {
 #[cfg(test)]
 mod pet_state_tests {
     use super::*;
+
+    #[test]
+    fn dragging_the_pet_is_the_same_gesture_as_the_title_bar() {
+        let cursor = (500, 400);
+        let rect = Rect {
+            x: 10,
+            y: 20,
+            w: 600,
+            h: 700,
+        };
+        let pet = Gesture::Pet { cursor, rect };
+        let title_bar = Gesture::Move { cursor, rect };
+        // Up to the threshold it is still a click.
+        for c in [(500, 400), (504, 396), (496, 404)] {
+            assert_eq!(pet.past_click(c), pet);
+        }
+        // Past it, in any direction, it is a plain move from the same origin:
+        // nothing in it changes what the pet shows.
+        for c in [(505, 400), (495, 400), (500, 405), (500, 395)] {
+            assert_eq!(pet.past_click(c), title_bar);
+        }
+        assert_eq!(title_bar.past_click((900, 900)), title_bar);
+    }
 
     #[test]
     fn chat_pet_state_follows_typing_claude_and_idle() {

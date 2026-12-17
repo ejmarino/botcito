@@ -141,7 +141,8 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Resting                         | Row 0, frame 0 held (Botcito timing)                           |
 | Blink (random, around the configured average) | Row 0 columns 0-5 played once with the guide timings |
 | Following the mouse (v2 pets, awake, no chat window, option on) | Rows 9/10, the pose closest to the pointer's direction, turning one 22.5° step at most every 50 ms; row 0 frame 0 when the pointer is on or near the pet. Starts after 0.6 s of mouse movement, stops after 2 s still. |
-| Dragging to the right / left    | Row 1 / row 2; one frame per ~14 px dragged, capped by the max fps setting |
+| Dragging to the right / left (no chat window open) | Row 1 / row 2; one frame per ~14 px dragged, capped by the max fps setting |
+| Dragging the pet with the chat open | Nothing of its own: it moves the chat window, and the pet keeps what it is showing |
 | Clicked while awake             | Row 3 (waving) played twice                                    |
 | Falling asleep (v2 pets)        | Row 6 (waiting) columns 0-2 once, 500 ms each (Botcito timing) |
 | Sleeping (v2 pets)              | Row 6 columns 3-5 looped, 1200/1200/1600 ms, one slow breath (Botcito timing), plus floating "z"s |

@@ -53,7 +53,7 @@ pub enum Anim {
 }
 
 /// The recipe an `Anim` plays. `DragRight`/`DragLeft` as a timed animation
-/// (walking home, being moved in the chat) play `walk_*`; while the pet is
+/// (walking home) play `walk_*`; while the pet is
 /// dragged, `current_frame` picks `drag_*` frames by distance instead.
 pub(crate) fn action_of(anim: Anim) -> Action {
     match anim {

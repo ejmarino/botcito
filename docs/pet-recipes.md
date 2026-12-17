@@ -83,8 +83,8 @@ The 16 look poses themselves are rows 9-10 of the format and cannot be remapped.
 | `fall_asleep` | v2: waiting, v1: failed | v2: intro 0, 1, 2, 500 each. v1: intro 0-4: 260, 260, 300, 360, 500 | falling asleep |
 | `sleep` | v2: waiting, v1: failed | v2: loop 3, 4, 5: 1200, 1200, 1600. v1: loop 4, 5: 1200 each | asleep, with the floating "z"s |
 | `stir` | v2: waiting, v1: failed | v2: intro 2, 1, 0, 250 each. v1: intro 4-0: 500, 360, 300, 260, 260 | waking up on its own |
-| `drag_right`, `drag_left` | running-right, running-left | loop 0-7 (speed-driven) | being dragged |
-| `walk_right`, `walk_left` | running-right, running-left | loop 0-7: 120 ×7, 220 (guide) | walking back home after a slingshot, being moved in the chat |
+| `drag_right`, `drag_left` | running-right, running-left | loop 0-7 (speed-driven) | being dragged with no chat window open (with the chat open, the pet keeps what it is showing) |
+| `walk_right`, `walk_left` | running-right, running-left | loop 0-7: 120 ×7, 220 (guide) | walking back home after a slingshot |
 | `gaze` | rows 9-10 | `step_ms` 50, `deadzone` `["idle", 0]` | following the mouse (v2 pets) |
 | `chat_typing` | review | loop 0, 1, 2, 1: 150 each; outro 3, 4, 5: 150, 150, 280 (guide) | the user writing in the chat; the outro plays once when they stop (3 s after the last key) |
 | `chat_attentive` | as `chat_typing` | the pet's own `chat_typing`, without its outro | the user paused while writing (0.7 s to 3 s after the last key) |

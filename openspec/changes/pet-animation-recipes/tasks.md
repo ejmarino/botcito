@@ -38,6 +38,10 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 - [x] 6b.2 `chat::typing`: writing, attentive after `TYPING_ATTENTIVE_AFTER` (0.7 s) and the ending after `TYPING_REVIEW_HOLD` (3 s), changing only at the end of a pass. Verify with unit tests: no interruption in either direction, changing back before the pass ends, the ending from both states, writing again during the ending.
 - [x] 6b.3 Bundled `animations.json`: Otto writes on cols 1, 2 and Gesia on cols 0, 1; both are attentive on col 0. Verify with a unit test that plays both bundled pets.
 
+## 6c. Dragging the pet with the chat open (owner request)
+
+- [x] 6c.1 With the chat open, a drag that starts on the pet is the same gesture as one on the title bar: the pet keeps its state, with no drag rows. Verify with a unit test that the press becomes the title bar's move past the click threshold. Without a chat window, the drag rows stay.
+
 ## 7. Manual checks for the owner
 
 Use `E:\Orca-WorkTrees\botcito\pets-v2\target-worker\debug\botcito.exe`. To run it next to the preview Botcito, set `BOTCITO_ALLOW_SECOND_INSTANCE=1` and a separate `APPDATA` folder first. The user recipe file then goes under that folder: `<APPDATA>\botcito\pets\otto\animations.json`.
@@ -46,3 +50,4 @@ Use `E:\Orca-WorkTrees\botcito\pets-v2\target-worker\debug\botcito.exe`. To run 
 - [ ] 7.1b The same with Gesia. Expected: writing alternates facing you and tilting her head (cols 0, 1); in a pause she stays facing you (col 0).
 - [ ] 7.2 Reload pet: copy `assets/pets/otto/animations.json` to `<APPDATA>\botcito\pets\otto\animations.json` and change `blink` to `{ "row": "idle", "intro": [[0, 600], [2, 600], [0, 600]] }`, a slow blink. In Options, press **Reload pet** (Otto waves). Expected: the next blinks are the slow ones, with no restart. Delete the file and press Reload. Expected: the normal blink is back.
 - [ ] 7.3 Broken recipe: in the same user file, set `sleep`'s loop to `[[3, 1200], [7, 1200]]` (column 7 is not drawn) and add `"dance": { "row": 0, "loop": [[0, 100]] }`. Reload. Expected: Options shows "Animation files: 2 problem(s); those recipes were skipped", with one line for each, and the pet still sleeps with the default breathing. Break the JSON (delete a brace) and Reload. Expected: one "not valid JSON" warning, and all defaults in use.
+- [ ] 7.4 Dragging with the chat open: open the chat and drag the pet left and right. Expected: the window follows and the pet stays idle, without running, the same as dragging the title bar. Repeat while Claude is writing a reply (expected: it keeps the running row of "working") and within 3 s of typing (expected: it stays attentive or ends normally). A single click still closes the chat and a double click still waves. Close the chat and drag the pet. Expected: it runs left and right as always.

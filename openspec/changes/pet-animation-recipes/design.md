@@ -105,7 +105,7 @@ These defaults reproduce today's behaviour; a pinned test checks them against th
 | `fall_asleep` | v2: waiting / v1: failed | v2: intro 0-2, 500 each. v1: intro 0-4: 260, 260, 300, 360, 500 | falling asleep |
 | `sleep` | v2: waiting / v1: failed | v2: loop 3, 4, 5: 1200, 1200, 1600. v1: loop 4, 5: 1200, 1200 | asleep, with the "z"s |
 | `stir` | v2: waiting / v1: failed | v2: intro 2, 1, 0, 250 each. v1: intro 4-0: 500, 360, 300, 260, 260 | waking up on its own |
-| `drag_right` / `drag_left` | running-right / running-left | loop 0-7 (speed-driven) | being dragged |
+| `drag_right` / `drag_left` | running-right / running-left | loop 0-7 (speed-driven) | being dragged with no chat window open |
 | `walk_right` / `walk_left` | running-right / running-left | loop 0-7: 120 ×7, 220 (guide) | walking back home |
 | `gaze` | rows 9-10 | `step_ms` 50, deadzone `["idle", 0]` | following the mouse |
 | `chat_typing` | review | loop 0, 1, 2, 1, 150 each; outro 3, 4, 5: 150, 150, 280 (guide) | the user writing in the chat (new, D6) |
@@ -118,7 +118,7 @@ These defaults reproduce today's behaviour; a pinned test checks them against th
 | `stalked_annoyed` | waving | loop 0-3: 140, 140, 140, 280 (guide) | annoyed or escaping slowly |
 | `stalked_escape_right` / `_left` | running-right / running-left | loop 0-7 (speed-driven) | escaping fast |
 
-The chat's idle state uses `rest` and `blink`. Moving the pet inside the chat is timed, as before recipes, so it plays `walk_*`. Its double-click uses `wave`. With the default recipes, slingshot flight and stalked escape cycle only through the cells the sheet has drawn in that row (as `% count` did before); dragging keeps the 8-frame order and the renderer clamps, as before.
+The chat's idle state uses `rest` and `blink`. Dragging the pet in the open chat plays no action of its own (owner decision, see D13 in `pet-gaze-autowake`). Its double-click uses `wave`. With the default recipes, slingshot flight and stalked escape cycle only through the cells the sheet has drawn in that row (as `% count` did before); dragging keeps the 8-frame order and the renderer clamps, as before.
 
 ### D6. Typing recipe (the fix)
 The review row of the v2 art (row 8) shows, for both pets:

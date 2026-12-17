@@ -49,3 +49,18 @@ When something fails in the chat, the pet SHALL play the whole failed row (row 5
 #### Scenario: Setup problem
 - **WHEN** the chat shows a setup card because Claude Code is missing or not signed in
 - **THEN** the pet plays the failed row once and then shows idle
+
+### Requirement: Dragging the pet keeps its state
+While the chat window is open, dragging the pet SHALL move the window exactly as dragging its title bar does, and the pet SHALL keep showing what it was showing: idle, or the current chat state. It SHALL NOT play the drag left/right animation. With no chat window open, dragging the pet SHALL still play the drag left/right animation.
+
+#### Scenario: Drag while idle
+- **WHEN** the chat is open, nothing is happening, and the user drags the pet to the left
+- **THEN** the chat window moves with the pet, which stays idle during and after the drag
+
+#### Scenario: Drag while Claude works
+- **WHEN** Claude is writing a reply and the user drags the pet
+- **THEN** the pet keeps looping the running row during and after the drag
+
+#### Scenario: Drag without the chat
+- **WHEN** no chat window is open and the user drags the pet to the left
+- **THEN** the pet plays the drag left animation
