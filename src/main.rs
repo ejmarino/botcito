@@ -7,8 +7,10 @@ mod assets;
 mod chat;
 mod claude;
 mod config;
+mod flight;
 mod gaze;
 mod i18n;
+mod monitors;
 mod overlay;
 mod pet;
 mod pet_data;
@@ -34,6 +36,8 @@ fn main() {
     application().with_assets(assets::Assets).run(move |cx| {
         cx.set_quit_mode(QuitMode::Explicit);
         app::run(cx);
+        #[cfg(debug_assertions)]
+        app::run_scripted_actions(cx);
         // Optional flags, handy for testing and screenshots.
         if args.iter().any(|a| a == "--options") {
             app::open_options(cx);

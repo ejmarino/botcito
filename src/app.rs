@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::i18n::{self, t, tf};
+use crate::monitors::{self, Layout, PetShape};
 use crate::pet::Pet;
 use crate::pet_view::{PetView, window_size};
 use crate::platform;
@@ -25,6 +26,13 @@ pub struct AppState {
     pub pet_error: Option<String>,
     /// The chat window, while it exists (open or minimized).
     pub chat_window: Option<platform::Handle>,
+    /// The monitors, as of the last settled change.
+    pub layout: Layout,
+    /// Counts the times the pet may have to move: monitor changes and
+    /// "Bring the pet back". Whoever owns the pet compares it on every tick.
+    pub layout_gen: u64,
+    /// Counts the uses of "Bring the pet back".
+    pub recall_gen: u64,
     options_window: Option<WindowHandle<OptionsView>>,
     about_window: Option<WindowHandle<AboutView>>,
     tray: Option<Tray>,
@@ -32,10 +40,21 @@ pub struct AppState {
 
 impl Global for AppState {}
 
+impl AppState {
+    /// The pet as the geometry sees it.
+    pub fn pet_shape(&self) -> PetShape {
+        PetShape {
+            body: self.pet.body,
+            size: self.config.scale,
+        }
+    }
+}
+
 struct Tray {
     icon: TrayIcon,
     options: MenuItem,
     about: MenuItem,
+    bring_back: MenuItem,
     quit: MenuItem,
 }
 
@@ -60,12 +79,19 @@ pub fn run(cx: &mut App) {
         platform::set_autostart(true);
     }
 
+    let mut layout = platform::monitors();
+    if layout.0.is_empty() {
+        layout = Layout::fallback();
+    }
     cx.set_global(AppState {
         config,
         pet_window: None,
         pet: Rc::new(pet),
         pet_error,
         chat_window: None,
+        layout,
+        layout_gen: 0,
+        recall_gen: 0,
         options_window: None,
         about_window: None,
         tray: None,
@@ -74,6 +100,34 @@ pub fn run(cx: &mut App) {
     crate::chat::init(cx);
     open_pet_window(cx);
     create_tray(cx);
+    watch_monitors(cx);
+}
+
+/// Reads the monitors periodically. A settled change bumps `layout_gen`; the
+/// pet window, the overlays and the chat react to it on their own ticks.
+fn watch_monitors(cx: &mut App) {
+    let mut settler = monitors::Settler::new(cx.global::<AppState>().layout.clone());
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(monitors::POLL).await;
+            if let Some(layout) = settler.feed(platform::monitors()) {
+                cx.update(|cx| {
+                    let state = cx.global_mut::<AppState>();
+                    state.layout = layout;
+                    state.layout_gen += 1;
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+/// Takes the pet to the default place, whatever it is doing.
+pub fn bring_back(cx: &mut App) {
+    update_config(cx, |c| c.position = None);
+    let state = cx.global_mut::<AppState>();
+    state.recall_gen += 1;
+    state.layout_gen += 1;
 }
 
 fn open_pet_window(cx: &mut App) {
@@ -117,9 +171,16 @@ fn tray_icon_for(pet: &Pet) -> Option<Icon> {
 fn create_tray(cx: &mut App) {
     let options = MenuItem::new(t("tray.options"), true, None);
     let about = MenuItem::new(t("tray.about"), true, None);
+    let bring_back_item = MenuItem::new(t("tray.bring_back"), true, None);
     let quit = MenuItem::new(t("tray.quit"), true, None);
     let menu = Menu::new();
-    let _ = menu.append_items(&[&options, &about, &PredefinedMenuItem::separator(), &quit]);
+    let _ = menu.append_items(&[
+        &options,
+        &about,
+        &PredefinedMenuItem::separator(),
+        &bring_back_item,
+        &quit,
+    ]);
 
     let pet = cx.global::<AppState>().pet.clone();
     let mut builder = TrayIconBuilder::new()
@@ -140,7 +201,12 @@ fn create_tray(cx: &mut App) {
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
         let _ = tx.unbounded_send(event);
     })));
-    let ids = (options.id().clone(), about.id().clone(), quit.id().clone());
+    let ids = (
+        options.id().clone(),
+        about.id().clone(),
+        quit.id().clone(),
+        bring_back_item.id().clone(),
+    );
     cx.spawn(async move |cx| {
         while let Some(event) = rx.next().await {
             let id = event.id;
@@ -151,6 +217,8 @@ fn create_tray(cx: &mut App) {
                     open_about(cx);
                 } else if id == ids.2 {
                     quit_app(cx);
+                } else if id == ids.3 {
+                    bring_back(cx);
                 }
             });
         }
@@ -161,6 +229,7 @@ fn create_tray(cx: &mut App) {
         icon,
         options,
         about,
+        bring_back: bring_back_item,
         quit,
     });
 }
@@ -171,6 +240,7 @@ fn refresh_tray(cx: &mut App) {
     if let Some(tray) = &state.tray {
         tray.options.set_text(t("tray.options"));
         tray.about.set_text(t("tray.about"));
+        tray.bring_back.set_text(t("tray.bring_back"));
         tray.quit.set_text(t("tray.quit"));
         let _ = tray
             .icon
@@ -370,4 +440,54 @@ pub fn open_chat_soon(cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Debug builds: scripted checks without a mouse.
+/// - `BOTCITO_THROW="x,y"`: after a moment, pulls the pet by that much (logical
+///   px) and lets go; the time between drawn frames goes to stderr.
+/// - `BOTCITO_CATCH="x,y"`: after a moment, starts "Catch me if you can" with a
+///   pretend mouse that stays at that offset from the pet for 3 s, then leaves.
+/// - `BOTCITO_BRING_BACK=ms`: uses the tray's "Bring the pet back" that long
+///   after the start.
+#[cfg(debug_assertions)]
+pub fn run_scripted_actions(cx: &mut App) {
+    let after = |ms: u64| std::time::Duration::from_millis(ms);
+    if let Some((x, y)) = std::env::var("BOTCITO_THROW").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    }) {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(after(1500)).await;
+            cx.update(|cx| {
+                if let Some(h) = cx.global::<AppState>().pet_window {
+                    let _ = h.update(cx, |v, _, cx| v.throw((x, y), cx));
+                }
+            });
+        })
+        .detach();
+    }
+    if let Some((x, y)) = std::env::var("BOTCITO_CATCH").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    }) {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(after(1500)).await;
+            cx.update(|cx| {
+                if let Some(h) = cx.global::<AppState>().pet_window {
+                    let _ = h.update(cx, |v, _, cx| v.catch_me((x, y), cx));
+                }
+            });
+        })
+        .detach();
+    }
+    if let Some(ms) = std::env::var("BOTCITO_BRING_BACK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(after(ms)).await;
+            cx.update(bring_back);
+        })
+        .detach();
+    }
 }

@@ -29,6 +29,7 @@
 
     "stalked_annoyed":      { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
     "stalked_escape_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
-    "stalked_escape_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] }
+    "stalked_escape_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
+    "stalked_thrusters":    { "row": "jumping", "loop": [[1, 180], [2, 260], [3, 180], [2, 260]] }
   }
 }

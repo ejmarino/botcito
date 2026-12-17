@@ -35,10 +35,11 @@ pub enum Action {
     StalkedAnnoyed,
     StalkedEscapeRight,
     StalkedEscapeLeft,
+    StalkedThrusters,
 }
 
 impl Action {
-    pub const ALL: [Action; 22] = [
+    pub const ALL: [Action; 23] = [
         Action::Rest,
         Action::Blink,
         Action::Wave,
@@ -61,6 +62,7 @@ impl Action {
         Action::StalkedAnnoyed,
         Action::StalkedEscapeRight,
         Action::StalkedEscapeLeft,
+        Action::StalkedThrusters,
     ];
 
     /// Name used in `animations.json`.
@@ -88,6 +90,7 @@ impl Action {
             Action::StalkedAnnoyed => "stalked_annoyed",
             Action::StalkedEscapeRight => "stalked_escape_right",
             Action::StalkedEscapeLeft => "stalked_escape_left",
+            Action::StalkedThrusters => "stalked_thrusters",
         }
     }
 
@@ -311,6 +314,10 @@ pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
         Action::ChatFailed => Recipe::new(row::FAILED, &guide(8, 140, 240), &[]),
         Action::SlingshotAim | Action::StalkedAnnoyed => {
             Recipe::new(row::WAVING, &[], &guide(4, 140, 280))
+        }
+        // Floating: the airborne frames of the jump.
+        Action::StalkedThrusters => {
+            Recipe::new(row::JUMPING, &[], &[(1, 180), (2, 260), (3, 180), (2, 260)])
         }
         Action::SlingshotLanded => Recipe {
             hold: true,
@@ -542,13 +549,14 @@ impl Recipes {
     /// skipped with a warning, never an error.
     pub fn resolve(has_look: bool, counts: &[usize], sources: &[Source]) -> Recipes {
         let mut out = Recipes::defaults(has_look);
-        // Flight and escape frames cycle only through the drawn cells, as
+        // Flight, escape and floating frames cycle only through the drawn cells, as
         // before recipes (dragging clamps to the last cell instead).
         for a in [
             Action::SlingshotFlightRight,
             Action::SlingshotFlightLeft,
             Action::StalkedEscapeRight,
             Action::StalkedEscapeLeft,
+            Action::StalkedThrusters,
         ] {
             let mut r = out.get(a).clone();
             let n = counts.get(r.row).copied().unwrap_or(0);
@@ -934,6 +942,31 @@ mod tests {
         assert_eq!(rc.cycle(0), 0);
         assert_eq!(rc.cycle(7), 7);
         assert_eq!(rc.cycle(9), 1);
+    }
+
+    #[test]
+    fn floating_uses_the_airborne_frames_and_can_be_overridden() {
+        let cols = |rs: &Recipes| {
+            let rc = rs.get(Action::StalkedThrusters);
+            let at = [0, 180, 440, 620, 880].map(|t| rc.frame(ms(t), None).0);
+            (rc.row, at)
+        };
+        let plain = Recipes::resolve(false, &COUNTS[..9], &[]);
+        assert!(plain.warnings.is_empty());
+        assert_eq!(cols(&plain), (row::JUMPING, [1, 2, 3, 2, 1]));
+        // A jumping row with only three frames drawn.
+        let mut short = COUNTS;
+        short[row::JUMPING] = 3;
+        assert_eq!(
+            Recipes::resolve(true, &short, &[])
+                .get(Action::StalkedThrusters)
+                .looped,
+            [(1, 180), (2, 260), (2, 260)]
+        );
+        let own =
+            one(r#"{"version":1,"actions":{"stalked_thrusters":{"row":"idle","loop":[[0,300]]}}}"#);
+        assert!(own.warnings.is_empty(), "{:?}", own.warnings);
+        assert_eq!(cols(&own), (row::IDLE, [0; 5]));
     }
 
     #[test]

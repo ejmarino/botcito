@@ -1,7 +1,7 @@
 //! The floating pet window: animation state machine, dragging and click handling.
 
 use crate::app::AppState;
-use crate::config::IdleMode;
+use crate::config::{IdleMode, Modifiers};
 use crate::gaze::{self, Pose};
 use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
@@ -168,7 +168,7 @@ pub struct PetView {
     born: Instant,
     /// Float offset (whole cell pixels) the current hit region was built for.
     region_float: i32,
-    /// Recent consecutive clicks (for stalked mode).
+    /// Recent consecutive clicks: only a lone one can open the chat.
     click_streak: u32,
     last_click: Instant,
     /// The slingshot overlay owns the pet right now.
@@ -177,10 +177,13 @@ pub struct PetView {
     in_chat: bool,
     /// A lone click waiting to see whether a second one follows (double click).
     pending_click: Option<Instant>,
-    /// Walking back to this window position (screen px) after a slingshot.
-    walk_to: Option<(f32, f32)>,
+    /// Window positions (screen px) still to walk to after a slingshot, the
+    /// next one last. Empty when it is not walking.
+    walk_path: Vec<(f32, f32)>,
     /// Exact window position while walking (sub-pixel).
     walk_pos: (f32, f32),
+    /// The last `AppState::layout_gen` this window reacted to.
+    layout_gen: u64,
     _ticker: Task<()>,
 }
 
@@ -264,8 +267,9 @@ impl PetView {
             pending_click: None,
             click_streak: 0,
             last_click: now,
-            walk_to: None,
+            walk_path: Vec::new(),
             walk_pos: (0., 0.),
+            layout_gen: cx.global::<AppState>().layout_gen,
             _ticker: ticker,
         };
         view.place_initially(window, cx);
@@ -275,18 +279,77 @@ impl PetView {
     fn place_initially(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
         platform::prepare_pet_window(h);
-        let cfg = cx.global::<AppState>().config.clone();
-        let (w, hh) = self.physical_size(window, cx);
-        let pos = cfg
-            .position
-            .filter(|[x, y]| platform::is_on_screen(x + w / 2, y + hh / 2));
-        let [x, y] = pos.unwrap_or_else(|| {
-            // Bottom-right corner, just above the taskbar.
-            let wa = platform::primary_work_area();
-            [wa.x + wa.w - w - 24, wa.y + wa.h - hh - 8]
-        });
-        platform::set_window_rect(h, platform::Rect { x, y, w, h: hh });
-        platform::set_topmost(h, cfg.always_on_top);
+        let state = cx.global::<AppState>();
+        let topmost = state.config.always_on_top;
+        if let Some(r) = self.resting_rect(cx) {
+            platform::set_window_rect(h, r);
+            // Once more outside this update, when the window knows its scale.
+            self.place(r, window, cx);
+        }
+        platform::set_topmost(h, topmost);
+    }
+
+    /// Where the pet belongs while it rests (see `Layout::resting_place`).
+    fn resting_rect(&self, cx: &App) -> Option<platform::Rect> {
+        let state = cx.global::<AppState>();
+        state
+            .layout
+            .resting_place(state.config.position, &state.pet_shape())
+    }
+
+    /// The pet window at `(x, y)`, with the size it has on that monitor.
+    fn rect_at(&self, (x, y): (i32, i32), cx: &App) -> platform::Rect {
+        let state = cx.global::<AppState>();
+        state.layout.pet_rect(&state.pet_shape(), [x, y])
+    }
+
+    /// Puts the window exactly at `r`, also when that changes its scale.
+    fn place(&mut self, r: platform::Rect, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            platform::place_window(h, r);
+            let _ = this.update(cx, |this, cx| this.force_redraw(cx));
+        })
+        .detach();
+    }
+
+    /// Takes the resting pet to where it belongs, without saving anything:
+    /// the saved position must survive a missing monitor.
+    fn go_to_rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout_gen = cx.global::<AppState>().layout_gen;
+        let Some(h) = self.handle else { return };
+        if let Some(r) = self.resting_rect(cx)
+            && platform::window_rect(h) != r
+        {
+            platform::move_window(h, r.x, r.y);
+            self.place(r, window, cx);
+        }
+    }
+
+    /// The user left the pet at `(x, y)`: it stays there, or at the nearest
+    /// visible place, and that is its position from now on.
+    fn leave_at(&mut self, pos: (i32, i32), window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        let r = self.rect_at(pos, cx);
+        let state = cx.global::<AppState>();
+        let r = state.layout.user_place(r, &state.pet_shape());
+        if platform::window_rect(h) != r {
+            platform::move_window(h, r.x, r.y);
+            self.place(r, window, cx);
+        }
+        crate::app::update_config(cx, |c| c.position = Some([r.x, r.y]));
+    }
+
+    /// Stops walking home. The pet stays where the user interrupted it.
+    fn interrupt_walk(&mut self, cx: &mut Context<Self>) {
+        if self.walk_path.is_empty() {
+            return;
+        }
+        self.walk_path.clear();
+        if let Some(h) = self.handle {
+            let r = platform::window_rect(h);
+            crate::app::update_config(cx, |c| c.position = Some([r.x, r.y]));
+        }
     }
 
     fn physical_size(&self, window: &Window, cx: &App) -> (i32, i32) {
@@ -317,17 +380,31 @@ impl PetView {
             let (w, hh) = self.physical_size(window, cx);
             if (w, hh) != (old.w, old.h) {
                 // Keep the feet where they were: anchor bottom-center.
-                let rect = platform::Rect {
+                let mut rect = platform::Rect {
                     x: old.x + (old.w - w) / 2,
                     y: old.y + old.h - hh,
                     w,
                     h: hh,
                 };
+                if !self.in_chat && !self.in_overlay {
+                    let state = cx.global::<AppState>();
+                    let shape = state.pet_shape();
+                    let own_place = cfg.position.is_some_and(|p| {
+                        let at = state.layout.pet_rect(&shape, p);
+                        state.layout.is_valid(shape.body_at(at))
+                    });
+                    if own_place {
+                        rect = state.layout.user_place(rect, &shape);
+                        crate::app::update_config(cx, |c| c.position = Some([rect.x, rect.y]));
+                    } else if let Some(r) = self.resting_rect(cx) {
+                        rect = r;
+                    }
+                }
                 // Resizing synchronously here (inside a gpui update) re-enters gpui's
                 // WM_SIZE handling while the app is borrowed, and the renderer keeps the
                 // old size until something else redraws. Resize from a separate task.
                 cx.spawn_in(window, async move |this, cx| {
-                    platform::set_window_rect(h, rect);
+                    platform::place_window(h, rect);
                     let _ = this.update(cx, |this, cx| this.force_redraw(cx));
                 })
                 .detach();
@@ -397,7 +474,7 @@ impl PetView {
             has_look: self.pet.has_look(),
             option_on: state.config.gaze_follow,
             chat_window: self.in_chat || state.chat_window.is_some(),
-            busy: self.in_overlay || self.drag.is_some() || self.walk_to.is_some(),
+            busy: self.in_overlay || self.drag.is_some() || !self.walk_path.is_empty(),
             asleep: self.is_asleep(),
         });
         if !allowed {
@@ -441,18 +518,42 @@ impl PetView {
         }
         let cursor = platform::cursor_pos();
         let r = platform::window_rect(h);
-        self.walk_to = None;
-        let keys = cx.global::<AppState>().config.slingshot_keys;
-        if !keys.is_empty() && platform::modifiers_down() == keys {
+        self.interrupt_walk(cx);
+        let cfg = &cx.global::<AppState>().config;
+        let what = press_action(
+            platform::modifiers_down(),
+            cfg.slingshot_keys,
+            cfg.catch_keys,
+        );
+        if what != Press::Plain {
             self.in_overlay = true;
             self.drag = None;
+            self.pending_click = None;
+            self.click_streak = 0;
             self.last_interaction = Instant::now();
+        }
+        if what == Press::CatchMe {
+            crate::stalked::start(
+                crate::stalked::Start {
+                    pet: self.pet.clone(),
+                    pet_handle: h,
+                    pet_rect: r,
+                    #[cfg(debug_assertions)]
+                    fake_mouse: None,
+                },
+                cx,
+            );
+            return;
+        }
+        if what == Press::Slingshot {
             crate::slingshot::start(
                 crate::slingshot::Launch {
                     pet: self.pet.clone(),
                     pet_handle: h,
                     pet_rect: r,
                     anchor: cursor,
+                    #[cfg(debug_assertions)]
+                    auto_pull: None,
                 },
                 cx,
             );
@@ -469,6 +570,40 @@ impl PetView {
             last_step: Instant::now(),
             moved: false,
         });
+    }
+
+    /// Debug builds: "Catch me if you can" without a mouse (`BOTCITO_CATCH`).
+    #[cfg(debug_assertions)]
+    pub fn catch_me(&mut self, mouse: (f32, f32), cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        self.in_overlay = true;
+        crate::stalked::start(
+            crate::stalked::Start {
+                pet: self.pet.clone(),
+                pet_handle: h,
+                pet_rect: platform::window_rect(h),
+                fake_mouse: Some(mouse),
+            },
+            cx,
+        );
+    }
+
+    /// Debug builds: a slingshot shot without a mouse (`BOTCITO_THROW`).
+    #[cfg(debug_assertions)]
+    pub fn throw(&mut self, pull: (f32, f32), cx: &mut Context<Self>) {
+        let Some(h) = self.handle else { return };
+        let r = platform::window_rect(h);
+        self.in_overlay = true;
+        crate::slingshot::start(
+            crate::slingshot::Launch {
+                pet: self.pet.clone(),
+                pet_handle: h,
+                pet_rect: r,
+                anchor: (r.x + r.w / 2, r.y + r.h / 2),
+                auto_pull: Some(pull),
+            },
+            cx,
+        );
     }
 
     /// Advances the running cycle in proportion to the distance dragged, but never
@@ -508,7 +643,7 @@ impl PetView {
         if let crate::overlay::Outcome::Caught { x, y, cursor } = outcome {
             // Grabbed mid-air: keep following the mouse as a regular drag.
             platform::move_window(h, x, y);
-            self.walk_to = None;
+            self.walk_path.clear();
             self.drag = Some(Drag {
                 cursor_start: cursor,
                 window_start: (x, y),
@@ -523,40 +658,73 @@ impl PetView {
             self.set_anim(Anim::DragRight);
         }
         if let crate::overlay::Outcome::Settled { x, y } = outcome {
-            platform::move_window(h, x, y);
-            self.walk_to = None;
+            self.walk_path.clear();
             self.set_anim(Anim::Rest);
             self.next_blink = now + random_blink_delay(cx);
-            crate::app::update_config(cx, |c| c.position = Some([x, y]));
+            self.leave_at((x, y), window, cx);
+        }
+        if let crate::overlay::Outcome::Interrupted = outcome {
+            self.walk_path.clear();
+            self.set_anim(Anim::Rest);
+            self.next_blink = now + random_blink_delay(cx);
+            self.go_to_rest(window, cx);
         }
         if let crate::overlay::Outcome::Landed { x, y, home } = outcome {
-            platform::move_window(h, x, y);
             // "Gets up" with a jump first, then maybe walks back to where it was released.
             self.set_anim(Anim::Wake);
             if cx.global::<AppState>().config.slingshot_return_home {
-                self.walk_to = Some((home.0 as f32, home.1 as f32));
+                let r = self.rect_at((x, y), cx);
+                platform::move_window(h, x, y);
+                self.place(r, window, cx);
+                self.walk_path = self.way_home(r, home, cx);
                 self.walk_pos = (x as f32, y as f32);
                 crate::app::update_config(cx, |c| c.position = Some([home.0, home.1]));
             } else {
-                crate::app::update_config(cx, |c| c.position = Some([x, y]));
+                self.leave_at((x, y), window, cx);
             }
         }
         platform::set_visible(h, true);
-        let _ = window;
         self.force_redraw(cx);
     }
 
-    /// Moves one step towards `walk_to`. Returns true while still walking.
-    fn walk(&mut self, dt: f32) -> bool {
-        let (Some(target), Some(h)) = (self.walk_to, self.handle) else {
+    /// The window positions to walk through from `r` to `home` without hiding
+    /// where no monitor is, the first one last.
+    fn way_home(&self, r: platform::Rect, home: (i32, i32), cx: &App) -> Vec<(f32, f32)> {
+        let state = cx.global::<AppState>();
+        let body = state.pet_shape().body_at(r);
+        let travel = state.layout.travel(state.config.slingshot_range, body);
+        let origin = (travel.overlay.x as f32, travel.overlay.y as f32);
+        let mut path: Vec<(f32, f32)> = travel
+            .area
+            .route(
+                body.moved(-origin.0, -origin.1),
+                (home.0 - r.x) as f32,
+                (home.1 - r.y) as f32,
+            )
+            .into_iter()
+            .map(|(dx, dy)| (r.x as f32 + dx, r.y as f32 + dy))
+            .collect();
+        path.reverse();
+        path
+    }
+
+    /// Moves one step along `walk_path`. Returns true while still walking.
+    fn walk(&mut self, dt: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (Some(&target), Some(h)) = (self.walk_path.last(), self.handle) else {
             return false;
         };
         let (dx, dy) = (target.0 - self.walk_pos.0, target.1 - self.walk_pos.1);
         let dist = (dx * dx + dy * dy).sqrt();
         let step = WALK_SPEED * self.stride_scale * dt;
         if dist <= step.max(1.0) {
-            platform::move_window(h, target.0 as i32, target.1 as i32);
-            self.walk_to = None;
+            let at = (target.0.round() as i32, target.1.round() as i32);
+            platform::move_window(h, at.0, at.1);
+            self.walk_pos = target;
+            self.walk_path.pop();
+            if !self.walk_path.is_empty() {
+                return true;
+            }
+            self.place(self.rect_at(at, cx), window, cx);
             self.set_anim(Anim::Rest);
             return false;
         }
@@ -577,33 +745,14 @@ impl PetView {
         true
     }
 
-    fn on_click(&mut self, cx: &mut Context<Self>) {
+    fn on_click(&mut self) {
         let now = Instant::now();
         self.last_interaction = now;
-        // Too many clicks in a row annoy it into stalked mode.
-        let needed = cx.global::<AppState>().config.stalked_clicks;
         if now.duration_since(self.last_click) > Duration::from_millis(600) {
             self.click_streak = 0;
         }
         self.last_click = now;
         self.click_streak += 1;
-        if needed > 0 && self.click_streak >= needed {
-            self.click_streak = 0;
-            self.pending_click = None;
-            if let Some(h) = self.handle {
-                self.in_overlay = true;
-                self.walk_to = None;
-                crate::stalked::start(
-                    crate::stalked::Start {
-                        pet: self.pet.clone(),
-                        pet_handle: h,
-                        pet_rect: platform::window_rect(h),
-                    },
-                    cx,
-                );
-                return;
-            }
-        }
         if self.pending_click.take().is_none() && self.click_streak == 1 {
             // Maybe the first half of a double click: `tick` decides.
             self.pending_click = Some(now);
@@ -638,7 +787,7 @@ impl PetView {
             return;
         }
         self.in_chat = true;
-        self.walk_to = None;
+        self.interrupt_walk(cx);
         crate::chat::open(
             crate::chat::OpenRequest {
                 pet: self.pet.clone(),
@@ -655,13 +804,16 @@ impl PetView {
 
     /// Called by a minimized chat window being restored: hands the pet over
     /// (window rect and current animation), or `None` while the pet is busy.
-    pub fn resume_chat(&mut self) -> Option<(platform::Rect, Anim, Instant)> {
+    pub fn resume_chat(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(platform::Rect, Anim, Instant)> {
         let h = self.handle?;
         if self.in_chat || self.in_overlay || self.drag.is_some() {
             return None;
         }
         self.in_chat = true;
-        self.walk_to = None;
+        self.interrupt_walk(cx);
         self.pending_click = None;
         if self.is_asleep() {
             self.set_anim(Anim::Wake);
@@ -670,12 +822,15 @@ impl PetView {
     }
 
     /// Called by the chat window when it closes: the pet is on its own again at
-    /// `(x, y)`, showing `anim` (started at `anim_start`) exactly as the chat drew it.
+    /// `pos`, showing `anim` (started at `anim_start`) exactly as the chat drew
+    /// it. Only if the user `moved` the chat is that the pet's new position;
+    /// otherwise it goes where it belongs, which is normally where it was.
     pub fn end_chat(
         &mut self,
-        (x, y): (i32, i32),
-        anim: Anim,
-        anim_start: Instant,
+        pos: (i32, i32),
+        moved: bool,
+        (anim, anim_start): (Anim, Instant),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.in_chat = false;
@@ -689,8 +844,12 @@ impl PetView {
         };
         self.anim_start = if self.anim == anim { anim_start } else { now };
         if let Some(h) = self.handle {
-            platform::move_window(h, x, y);
-            crate::app::update_config(cx, |c| c.position = Some([x, y]));
+            platform::move_window(h, pos.0, pos.1);
+            if moved {
+                self.leave_at(pos, window, cx);
+            } else {
+                self.go_to_rest(window, cx);
+            }
         }
         self.force_redraw(cx);
     }
@@ -710,6 +869,14 @@ impl PetView {
             self.open_chat(window, cx);
             return Duration::from_millis(50);
         }
+        if self.drag.is_none() && self.layout_gen != cx.global::<AppState>().layout_gen {
+            // The monitors changed (or the pet was called back).
+            if !self.walk_path.is_empty() {
+                self.walk_path.clear();
+                self.set_anim(Anim::Rest);
+            }
+            self.go_to_rest(window, cx);
+        }
         self.stride_scale = cx.global::<AppState>().config.scale * window.scale_factor();
         if let Some(mut drag) = self.drag {
             let cursor = platform::cursor_pos();
@@ -721,10 +888,10 @@ impl PetView {
                     self.next_blink = now + random_blink_delay(cx);
                     if let Some(h) = self.handle {
                         let r = platform::window_rect(h);
-                        crate::app::update_config(cx, |c| c.position = Some([r.x, r.y]));
+                        self.leave_at((r.x, r.y), window, cx);
                     }
                 } else {
-                    self.on_click(cx);
+                    self.on_click();
                 }
             } else {
                 let dx = cursor.0 - drag.cursor_start.0;
@@ -768,10 +935,10 @@ impl PetView {
                 self.last_interaction = now;
             }
             let (_, finished) = self.current_frame(now);
-            let walking = self.walk_to.is_some() && !matches!(self.anim, Anim::Wake);
+            let walking = !self.walk_path.is_empty() && !matches!(self.anim, Anim::Wake);
             if walking {
                 self.last_interaction = now;
-                if !self.walk(dt) {
+                if !self.walk(dt, window, cx) {
                     self.next_blink = now + random_blink_delay(cx);
                 }
             } else if finished {
@@ -787,7 +954,7 @@ impl PetView {
                     }
                 }
             }
-            if self.walk_to.is_some() {
+            if !self.walk_path.is_empty() {
                 // Busy getting up or walking home.
             } else if !self.is_asleep() && now.duration_since(self.last_interaction) >= sleep_after
             {
@@ -913,6 +1080,27 @@ impl Render for PetView {
     }
 }
 
+/// What a press on the pet starts, by the modifier keys held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Press {
+    /// A click or a drag.
+    Plain,
+    Slingshot,
+    CatchMe,
+}
+
+pub(crate) fn press_action(held: Modifiers, slingshot: Modifiers, catch_me: Modifiers) -> Press {
+    if held.is_empty() {
+        Press::Plain
+    } else if held == slingshot {
+        Press::Slingshot
+    } else if held == catch_me {
+        Press::CatchMe
+    } else {
+        Press::Plain
+    }
+}
+
 /// What decides whether the pet may follow the mouse at all.
 #[derive(Debug, Clone, Copy)]
 struct GazeGate {
@@ -922,7 +1110,7 @@ struct GazeGate {
     option_on: bool,
     /// A chat window exists, open (pet inside it) or minimized.
     chat_window: bool,
-    /// Dragged, in the slingshot or stalked overlay, or walking home.
+    /// Dragged, in the slingshot or "Catch me" overlay, or walking home.
     busy: bool,
     /// Asleep or falling asleep.
     asleep: bool,
@@ -937,6 +1125,24 @@ fn gaze_allowed(g: GazeGate) -> bool {
 mod tests {
     use super::*;
     use crate::pet::row;
+
+    #[test]
+    fn the_keys_held_decide_what_a_press_does() {
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let alt = Modifiers { alt: true, ..none };
+        let both = Modifiers { alt: true, ..ctrl };
+        assert_eq!(press_action(alt, ctrl, alt), Press::CatchMe);
+        assert_eq!(press_action(ctrl, ctrl, alt), Press::Slingshot);
+        // Exactly those keys, not more.
+        assert_eq!(press_action(both, ctrl, alt), Press::Plain);
+        assert_eq!(press_action(none, ctrl, alt), Press::Plain);
+        // Off: an empty set never matches a press without keys.
+        assert_eq!(press_action(none, none, none), Press::Plain);
+        assert_eq!(press_action(alt, ctrl, none), Press::Plain);
+        // Never both: the slingshot wins.
+        assert_eq!(press_action(alt, alt, alt), Press::Slingshot);
+    }
 
     #[test]
     fn gaze_runs_only_for_an_awake_free_v2_pet_with_the_option_on() {

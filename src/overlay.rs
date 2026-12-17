@@ -1,7 +1,7 @@
-//! Shared plumbing for the full-screen effect overlays (slingshot, stalked mode).
+//! Shared plumbing for the full-screen effect overlays (slingshot, "Catch me if you can").
 //!
-//! An overlay is a transparent, topmost window covering the work area of one
-//! monitor. It ignores the mouse except right over the pet (so the pet can be
+//! An overlay is a transparent, topmost window covering one monitor or all of
+//! them (see `monitors::Travel`). It ignores the mouse except right over the pet (so the pet can be
 //! grabbed), takes over drawing the pet while it exists, and hands the pet back
 //! to the small pet window with an [`Outcome`] when it closes.
 
@@ -9,9 +9,12 @@ use crate::app::AppState;
 use crate::pet_view::PetView;
 use crate::platform::{self, Handle, Rect};
 use gpui::{
-    App, AppContext, Bounds, Context, Render, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, point, px, size,
+    App, AppContext, Bounds, BoxShadow, Context, Div, Hsla, Render, Styled, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
+    px, size,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// What the pet window should do once an overlay closes. Positions are the pet
 /// window's top-left corner in screen physical pixels.
@@ -22,8 +25,11 @@ pub enum Outcome {
     Landed { x: i32, y: i32, home: (i32, i32) },
     /// Grabbed with the mouse: continue as a regular drag from `cursor`.
     Caught { x: i32, y: i32, cursor: (i32, i32) },
-    /// Calmly stopped here (end of stalked mode).
+    /// Calmly stopped here (end of "Catch me if you can").
     Settled { x: i32, y: i32 },
+    /// The monitors changed (or the pet was called back): it goes to the place
+    /// where a resting pet belongs.
+    Interrupted,
 }
 
 /// Opens an overlay over `area` (screen physical px) with the view built by `build`.
@@ -47,10 +53,15 @@ pub fn open<V: Render + 'static>(
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("botcito".into()),
+        // An overlay never has the focus, and gpui draws such windows at 30 fps.
+        inactive_frame_interval: None,
         ..Default::default()
     };
+    let made: Rc<Cell<Option<Handle>>> = Default::default();
+    let made_in = made.clone();
     let task = cx.open_window(options, move |window, cx| {
         if let Some(h) = platform::handle_of(window) {
+            made_in.set(Some(h));
             platform::prepare_pet_window(h);
             platform::make_click_through(h);
             platform::set_window_rect(h, area);
@@ -60,9 +71,29 @@ pub fn open<V: Render + 'static>(
     cx.spawn(async move |_| {
         if let Err(e) = task.await {
             eprintln!("botcito: could not open an overlay window: {e:#}");
+        } else if let Some(h) = made.get() {
+            // gpui resizes the window if its scale changed on the way.
+            platform::place_window(h, area);
         }
     })
     .detach();
+}
+
+/// A round, blurred puff of smoke or gas, `size` logical px across, centred at
+/// `(x, y)` (logical px). `glow` is the colour of its soft border.
+pub fn smoke_puff(x: f32, y: f32, size: f32, color: Hsla, glow: Hsla) -> Div {
+    div()
+        .absolute()
+        .left(px(x - size / 2.))
+        .top(px(y - size / 2.))
+        .size(px(size))
+        .rounded_full()
+        .bg(color)
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(0.), glow)
+                .blur_radius(px(size * 0.9))
+                .spread_radius(px(size * 0.15)),
+        ])
 }
 
 /// Closes the overlay window and gives the pet back to the pet window.

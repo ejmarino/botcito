@@ -154,8 +154,9 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Slingshot: being pulled back    | Row 3 (waving) looped                                           |
 | Slingshot: flying               | Row 1 / row 2 by horizontal direction, cycling faster with speed (capped by the max fps setting) |
 | Slingshot: landed               | Row 5 frame 5 (knocked out), then row 4 to get up              |
-| Stalked: annoyed / slow         | Row 3 (waving) looped, plus a red "!" while annoyed            |
-| Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
+| Catch me if you can, gas jets   | Row 4 (jumping) columns 1, 2, 3, 2 looped, 180/260/180/260 ms: the airborne frames, floating (Botcito timing) |
+| Catch me if you can, fire or bubbles, slow | Row 3 (waving) looped                               |
+| Catch me if you can, fire or bubbles, fast | Row 1 / row 2 by horizontal direction, cycling with speed |
 | Walking back home               | Row 1 / row 2 looped with the guide timings (120 ms, last 220) |
 | Chat: nothing going on, a card waiting for an answer, reply done | Row 0, resting with the normal blink |
 | Chat: the user writing (input or card field) | Row 8 (review) columns 0, 1, 2, 1 looped, 150 ms each (taking notes). Bundled Otto: 1, 2. Bundled Gesia: 0, 1 |
@@ -167,7 +168,7 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 The pet wakes up on its own after **Options → Wake up on its own every**
 (15 min by default, random ±25%, can be Off), and falls asleep again after
 **Fall asleep after** without activity. Activity means clicking or dragging the
-pet (including the slingshot and stalked modes) and using the chat; moving the
+pet (including the slingshot and "Catch me if you can") and using the chat; moving the
 mouse elsewhere does not count.
 
 ## Botcito-only files in a pet folder
