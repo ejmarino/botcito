@@ -23,6 +23,8 @@ pub struct AppState {
     pub pet: Rc<Pet>,
     /// Error from the last attempt to load a pet folder, shown in Options.
     pub pet_error: Option<String>,
+    /// The chat window, while it exists (open or minimized).
+    pub chat_window: Option<platform::Handle>,
     options_window: Option<WindowHandle<OptionsView>>,
     about_window: Option<WindowHandle<AboutView>>,
     tray: Option<Tray>,
@@ -61,11 +63,13 @@ pub fn run(cx: &mut App) {
         pet_window: None,
         pet: Rc::new(pet),
         pet_error,
+        chat_window: None,
         options_window: None,
         about_window: None,
         tray: None,
     });
 
+    crate::chat::init(cx);
     open_pet_window(cx);
     create_tray(cx);
 }
@@ -200,6 +204,7 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
     }
     let only_position = Config {
         position: before.position,
+        chat_size: before.chat_size,
         ..after.clone()
     } == before;
     if !only_position {
@@ -297,7 +302,14 @@ pub fn open_options(cx: &mut App) {
     }
     let task = cx.open_window(
         dialog_options(t("options.title"), 560., 860., cx),
-        |_, cx| cx.new(|_| OptionsView),
+        |window, cx| {
+            cx.new(|cx| {
+                // Follow Windows light/dark changes live.
+                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                    .detach();
+                OptionsView::new()
+            })
+        },
     );
     cx.spawn(async move |cx| {
         if let Ok(handle) = task.await {
@@ -315,13 +327,35 @@ pub fn open_about(cx: &mut App) {
     {
         return;
     }
-    let task = cx.open_window(dialog_options(t("about.title"), 420., 400., cx), |_, cx| {
-        cx.new(|_| AboutView)
-    });
+    let task = cx.open_window(
+        dialog_options(t("about.title"), 420., 400., cx),
+        |window, cx| {
+            cx.new(|cx| {
+                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                    .detach();
+                AboutView
+            })
+        },
+    );
     cx.spawn(async move |cx| {
         if let Ok(handle) = task.await {
             cx.update(|cx| cx.global_mut::<AppState>().about_window = Some(handle));
         }
+    })
+    .detach();
+}
+
+/// Opens the chat as if the pet had been clicked once (`--chat`, for testing).
+pub fn open_chat_soon(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(1200))
+            .await;
+        cx.update(|cx| {
+            if let Some(h) = cx.global::<AppState>().pet_window {
+                let _ = h.update(cx, |v, window, cx| v.open_chat(window, cx));
+            }
+        });
     })
     .detach();
 }

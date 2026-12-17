@@ -1,10 +1,11 @@
 //! "Options" and "About" dialog windows.
 
 use crate::app::{self, AppState};
+use crate::claude::credentials;
 use crate::config::{
-    Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
+    ClaudeMode, Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
     MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
-    MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, Thruster,
+    MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
 use crate::i18n::{self, t, tf};
 use gpui::{
@@ -14,14 +15,36 @@ use gpui::{
 
 const FONT: &str = "Segoe UI";
 
+/// Light or dark variant, following [`crate::appearance`].
+fn c(light: u32, dark: u32) -> Hsla {
+    rgb(crate::appearance::pick(light, dark)).into()
+}
 fn text_color() -> Hsla {
-    rgb(0x1f2328).into()
+    c(0x1f2328, 0xe6edf3)
 }
 fn muted() -> Hsla {
-    rgb(0x656d76).into()
+    c(0x656d76, 0x9198a1)
 }
 fn accent() -> Hsla {
     rgb(0xf07a1a).into()
+}
+fn page_bg() -> Hsla {
+    c(0xf6f8fa, 0x0d1117)
+}
+fn surface() -> Hsla {
+    c(0xffffff, 0x161b22)
+}
+fn border() -> Hsla {
+    c(0xd0d7de, 0x30363d)
+}
+fn divider() -> Hsla {
+    c(0xeaeef2, 0x21262d)
+}
+fn toggle_off() -> Hsla {
+    c(0xc4ccd4, 0x484f58)
+}
+fn danger() -> Hsla {
+    c(0xcf222e, 0xf85149)
 }
 
 fn button(
@@ -33,7 +56,7 @@ fn button(
     let (bg, fg, border) = if selected {
         (accent(), gpui::white(), accent())
     } else {
-        (gpui::white(), text_color(), rgb(0xd0d7de).into())
+        (surface(), text_color(), border())
     };
     div()
         .id(id.into())
@@ -59,7 +82,7 @@ fn row(label: String, control: impl IntoElement) -> impl IntoElement {
         .gap_4()
         .py_2()
         .border_b_1()
-        .border_color(rgb(0xeaeef2))
+        .border_color(divider())
         .child(div().text_color(text_color()).child(label))
         .child(control)
 }
@@ -69,7 +92,7 @@ fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl Int
     let (track, knob_offset) = if value {
         (accent(), px(20.))
     } else {
-        (rgb(0xc4ccd4).into(), px(2.))
+        (toggle_off(), px(2.))
     };
     div()
         .id(id)
@@ -114,7 +137,7 @@ fn page(window: &mut Window, title: String, children: Vec<AnyElement>) -> impl I
         .id("page")
         .overflow_y_scroll()
         .size_full()
-        .bg(rgb(0xf6f8fa))
+        .bg(page_bg())
         .font_family(FONT)
         .text_size(px(14.))
         .text_color(text_color())
@@ -135,10 +158,262 @@ fn step_fps(current: u32, delta: i32) -> u32 {
     DRAG_FPS_CHOICES[i as usize]
 }
 
-pub struct OptionsView;
+pub struct OptionsView {
+    /// The saved API key, masked; `None` when there is none.
+    masked_key: Option<String>,
+    /// Result of the last key action: (text, is error).
+    notice: Option<(String, bool)>,
+}
+
+/// Anthropic's page on third-party use of plan logins (linked from Options).
+const TERMS_URL: &str = "https://code.claude.com/docs/en/legal-and-compliance";
+
+impl OptionsView {
+    pub fn new() -> Self {
+        let mut v = Self {
+            masked_key: None,
+            notice: None,
+        };
+        v.refresh_key();
+        v
+    }
+
+    /// Reads the saved key once, to show it masked (never in full).
+    fn refresh_key(&mut self) {
+        self.masked_key = credentials::read(credentials::TARGET).map(|k| credentials::masked(&k));
+    }
+
+    fn set_mode(&mut self, mode: ClaudeMode, cx: &mut Context<Self>) {
+        app::update_config(cx, |c| c.claude.mode = mode);
+        crate::claude::setup::clear_cache();
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Saves the key on the clipboard. The key is never shown or typed into
+    /// a visible field.
+    fn paste_key(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        self.notice = Some(if !credentials::plausible(&text) {
+            (t("options.claude.key_not_on_clipboard"), true)
+        } else {
+            match credentials::write(credentials::TARGET, &text) {
+                Ok(()) => {
+                    crate::claude::setup::clear_cache();
+                    self.refresh_key();
+                    (t("options.claude.key_saved"), false)
+                }
+                Err(e) => (
+                    tf("options.claude.key_error", &[("error", &e.message())]),
+                    true,
+                ),
+            }
+        });
+        cx.notify();
+    }
+
+    fn remove_key(&mut self, cx: &mut Context<Self>) {
+        self.notice = Some(match credentials::delete(credentials::TARGET) {
+            Ok(()) => {
+                crate::claude::setup::clear_cache();
+                self.refresh_key();
+                (t("options.claude.key_removed"), false)
+            }
+            Err(e) => (
+                tf("options.claude.key_error", &[("error", &e.message())]),
+                true,
+            ),
+        });
+        cx.notify();
+    }
+
+    fn choose_cli(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("options.claude.choose_cli").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |_, cx| {
+                app::update_config(cx, |c| c.claude.path = Some(path));
+                crate::claude::setup::clear_cache();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The "Claude" part of Options: payment mode, key, CLI path.
+    fn claude_section(&mut self, cfg: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        out.push(
+            div()
+                .pt_4()
+                .pb_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("options.claude.title"))
+                .into_any_element(),
+        );
+        let mode = cfg.claude.mode;
+        out.push(
+            row(
+                t("options.claude.mode"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button(
+                        "mode-plan",
+                        t("options.claude.mode_plan"),
+                        mode == ClaudeMode::Plan,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_mode(ClaudeMode::Plan, cx)
+                        }),
+                    ))
+                    .child(button(
+                        "mode-key",
+                        t("options.claude.mode_api_key"),
+                        mode == ClaudeMode::ApiKey,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_mode(ClaudeMode::ApiKey, cx)
+                        }),
+                    )),
+            )
+            .into_any_element(),
+        );
+        match mode {
+            ClaudeMode::Plan => {
+                out.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(divider())
+                        .text_size(px(12.))
+                        .text_color(muted())
+                        .child(t("options.claude.plan_notice"))
+                        .child(div().flex().child(button(
+                            "terms",
+                            t("options.claude.terms_link"),
+                            false,
+                            |_, _, cx| cx.open_url(TERMS_URL),
+                        )))
+                        .into_any_element(),
+                );
+            }
+            ClaudeMode::ApiKey => {
+                let saved = self.masked_key.clone();
+                let mut controls = div().flex().items_center().gap_2().child(
+                    div()
+                        .font_family("Cascadia Mono")
+                        .text_size(px(12.))
+                        .text_color(if saved.is_some() {
+                            text_color()
+                        } else {
+                            muted()
+                        })
+                        .child(saved.clone().unwrap_or_else(|| t("options.claude.no_key"))),
+                );
+                controls = controls.child(button(
+                    "key-paste",
+                    if saved.is_some() {
+                        t("options.claude.replace_key")
+                    } else {
+                        t("options.claude.paste_key")
+                    },
+                    false,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.paste_key(cx)),
+                ));
+                if saved.is_some() {
+                    controls = controls.child(button(
+                        "key-remove",
+                        t("options.claude.remove_key"),
+                        false,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.remove_key(cx)),
+                    ));
+                }
+                out.push(row(t("options.claude.key"), controls).into_any_element());
+                out.push(
+                    div()
+                        .py_1()
+                        .text_size(px(12.))
+                        .text_color(muted())
+                        .child(t("options.claude.key_help"))
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some((text, error)) = &self.notice {
+            out.push(
+                div()
+                    .py_1()
+                    .text_size(px(12.))
+                    .text_color(if *error { danger() } else { accent() })
+                    .child(text.clone())
+                    .into_any_element(),
+            );
+        }
+        let path = cfg
+            .claude
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| t("options.claude.cli_auto"));
+        out.push(
+            row(
+                t("options.claude.cli"),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .max_w(px(220.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(muted())
+                            .child(path),
+                    )
+                    .child(button(
+                        "cli-choose",
+                        t("options.claude.choose_cli_button"),
+                        false,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.choose_cli(cx)),
+                    ))
+                    .children(cfg.claude.path.is_some().then(|| {
+                        button(
+                            "cli-auto",
+                            t("options.claude.cli_auto_button"),
+                            false,
+                            |_, _, cx| {
+                                app::update_config(cx, |c| c.claude.path = None);
+                                crate::claude::setup::clear_cache();
+                            },
+                        )
+                    })),
+            )
+            .into_any_element(),
+        );
+        out
+    }
+}
 
 impl Render for OptionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::apply(window, cx);
         let state = cx.global::<AppState>();
         let cfg = state.config.clone();
         let pet_name = state.pet.display_name.clone();
@@ -158,7 +433,7 @@ impl Render for OptionsView {
                 .gap_1()
                 .py_2()
                 .border_b_1()
-                .border_color(rgb(0xeaeef2))
+                .border_color(divider())
                 .child(
                     div()
                         .flex()
@@ -198,11 +473,16 @@ impl Render for OptionsView {
                 .children(error.map(|e| {
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(0xcf222e))
+                        .text_color(danger())
                         .child(tf("options.pet_error", &[("error", &e)]))
                 }))
                 .into_any_element(),
         );
+
+        // Claude (payment mode, key, program)
+        let claude = self.claude_section(&cfg, cx);
+        children.extend(claude);
+        children.push(div().pt_3().into_any_element());
 
         // Size
         children.push(
@@ -492,6 +772,37 @@ impl Render for OptionsView {
             .into_any_element(),
         );
 
+        // Theme
+        let theme_button = |id: &'static str, label: String, theme: ThemePref| {
+            button(id, label, cfg.theme == theme, move |_, _, cx| {
+                app::update_config(cx, |c| c.theme = theme)
+            })
+        };
+        children.push(
+            row(
+                t("options.theme"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(theme_button(
+                        "theme-system",
+                        t("options.theme_system"),
+                        ThemePref::System,
+                    ))
+                    .child(theme_button(
+                        "theme-light",
+                        t("options.theme_light"),
+                        ThemePref::Light,
+                    ))
+                    .child(theme_button(
+                        "theme-dark",
+                        t("options.theme_dark"),
+                        ThemePref::Dark,
+                    )),
+            )
+            .into_any_element(),
+        );
+
         // Language
         let mut langs = div().flex().gap_1();
         langs = langs.child(button(
@@ -540,6 +851,7 @@ pub struct AboutView;
 
 impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::apply(window, cx);
         let pet = cx.global::<AppState>().pet.clone();
         let frame = pet.frame(0, 0).image.clone();
         let children: Vec<AnyElement> = vec![
@@ -573,9 +885,9 @@ impl Render for AboutView {
                 .mt_2()
                 .p_3()
                 .rounded_md()
-                .bg(gpui::white())
+                .bg(surface())
                 .border_1()
-                .border_color(rgb(0xd0d7de))
+                .border_color(border())
                 .flex()
                 .flex_col()
                 .gap_1()

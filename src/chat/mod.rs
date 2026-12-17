@@ -1,0 +1,2394 @@
+//! The chat window. A single click on the pet opens it *around* the pet: the
+//! window is created hidden at a rectangle whose bottom-right corner holds the
+//! pet at exactly the pixels the pet window uses, shown, and only then the pet
+//! window is hidden. The pet never moves; the panel fades in around it. While
+//! the chat is open the pet belongs to the window (it moves and resizes with
+//! it); closing reverses the handoff wherever the window is.
+
+pub mod agent;
+pub mod backend;
+mod cards;
+mod history;
+mod input;
+mod markdown;
+mod pickers;
+mod select;
+mod sessions_ui;
+mod textnav;
+mod theme;
+
+use crate::app::AppState;
+use crate::claude::setup::{self, SetupProblem};
+use crate::pet::{CELL_H, CELL_W, Pet};
+use crate::pet_view::{Anim, double_click_window, float_lift, frame_at, sprite};
+use crate::platform::{self, Handle, Rect};
+use agent::AgentEvent;
+use backend::{ChatBackend, Command, Role, Session, SessionConfig};
+use futures::StreamExt;
+use gpui::{
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
+    Focusable, FontWeight, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString, Size,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, actions, div, point, prelude::*, px, size, svg,
+};
+use input::{InputEvent, TextInput};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+actions!(
+    chat_window,
+    [EscapePressed, CopySelection, FocusNext, FocusPrev]
+);
+
+/// Logical pixels of soft shadow kept around the panel (left, top, bottom).
+const SHADOW: f32 = 14.;
+/// Share of the pet's cell width that sticks out past the panel's right edge.
+const OVERHANG: f32 = 0.36;
+const DEFAULT_PANEL: [f32; 2] = [420., 560.];
+const MIN_PANEL_W: f32 = 320.;
+const MIN_PANEL_H_EXTRA: f32 = 200.;
+const TOP_BAR: f32 = 36.;
+const PAD: f32 = 16.;
+/// Grab zone of the resize edges, straddling the panel border.
+const EDGE: f32 = 6.;
+/// Plain fades, used when Windows animations are turned off.
+const FADE_IN: Duration = Duration::from_millis(120);
+const FADE_OUT: Duration = Duration::from_millis(110);
+/// "Beam" transition: the panel materialises out of twinkling sparks.
+const BEAM_IN: Duration = Duration::from_millis(820);
+const BEAM_OUT: Duration = Duration::from_millis(680);
+const SPARKS: usize = 110;
+const STREAKS: usize = 7;
+/// The chat window must have painted the pet before the pet window disappears.
+const SHOW_AFTER: Duration = Duration::from_millis(40);
+const HIDE_PET_AFTER: Duration = Duration::from_millis(90);
+const DRAG_THRESHOLD: i32 = 4;
+
+pub fn init(cx: &mut App) {
+    input::bind_keys(cx);
+    cx.bind_keys([
+        // Esc interrupts a running reply; it never closes the chat.
+        KeyBinding::new("escape", EscapePressed, Some("ChatWindow")),
+        KeyBinding::new("ctrl-c", CopySelection, Some("ChatWindow")),
+        KeyBinding::new("ctrl-insert", CopySelection, Some("ChatWindow")),
+        KeyBinding::new("tab", FocusNext, Some("ChatWindow")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("ChatWindow")),
+    ]);
+}
+
+pub struct OpenRequest {
+    pub pet: Rc<Pet>,
+    pub pet_handle: Handle,
+    /// Pet window rectangle (screen, physical px).
+    pub pet_rect: Rect,
+    pub scale_factor: f32,
+    pub anim: Anim,
+    pub anim_start: Instant,
+    /// Reference time of the floating bob, so it continues without a jump.
+    pub born: Instant,
+}
+
+/// Physical geometry of the chat window for a pet rect and a panel size.
+struct Geometry {
+    rect: Rect,
+    shadow: i32,
+    overhang: i32,
+}
+
+fn geometry(pet: Rect, panel: [f32; 2], f: f32) -> Geometry {
+    let shadow = (SHADOW * f).round() as i32;
+    let overhang = (pet.w as f32 * OVERHANG).round() as i32;
+    let min_w = (MIN_PANEL_W * f).round() as i32;
+    let min_h = pet.h + (MIN_PANEL_H_EXTRA * f).round() as i32;
+    let mut pw = ((panel[0] * f).round() as i32).max(min_w);
+    let mut ph = ((panel[1] * f).round() as i32).max(min_h);
+    // Shrink the panel first if the screen is too small to the left or above.
+    let wa = platform::work_area_at(pet.x + pet.w / 2, pet.y + pet.h / 2);
+    let right = pet.x + pet.w;
+    let bottom = pet.y + pet.h;
+    let room_w = right - wa.x - shadow - overhang;
+    let room_h = bottom - wa.y - 2 * shadow;
+    pw = pw.min(room_w.max(min_w));
+    ph = ph.min(room_h.max(min_h));
+    let w = shadow + pw + overhang;
+    let h = (shadow + ph + shadow).max(pet.h);
+    let mut rect = Rect {
+        x: right - w,
+        y: bottom - h,
+        w,
+        h,
+    };
+    // Still no room: keep the window on screen (the pet slides in this rare case).
+    rect.x = rect.x.max(wa.x);
+    rect.y = rect.y.max(wa.y);
+    Geometry {
+        rect,
+        shadow,
+        overhang,
+    }
+}
+
+pub fn open(req: OpenRequest, cx: &mut App) {
+    let f = req.scale_factor;
+    let panel = cx
+        .global::<AppState>()
+        .config
+        .chat_size
+        .unwrap_or(DEFAULT_PANEL);
+    let geo = geometry(req.pet_rect, panel, f);
+    let r = geo.rect;
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(r.x as f32 / f), px(r.y as f32 / f)),
+            size(px(r.w as f32 / f), px(r.h as f32 / f)),
+        ))),
+        titlebar: None,
+        kind: WindowKind::PopUp,
+        focus: false,
+        show: false,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        app_id: Some("botcito".into()),
+        ..Default::default()
+    };
+    let pet_handle = req.pet_handle;
+    let task = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| ChatView::new(req, geo, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            eprintln!("botcito: could not open the chat window: {e:#}");
+            // Give the pet back.
+            cx.update(|cx| {
+                platform::set_visible(pet_handle, true);
+                if let Some(h) = cx.global::<AppState>().pet_window {
+                    let _ = h.update(cx, |v, _, cx| {
+                        let r = platform::window_rect(pet_handle);
+                        v.end_chat((r.x, r.y), Anim::Rest, Instant::now(), cx)
+                    });
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    /// Created, not shown yet.
+    Opening { since: Instant },
+    /// Visible; `since` is when it was shown (start of the fade-in).
+    Open { since: Instant, pet_hidden: bool },
+    /// Fading out; then the pet goes back to its own window.
+    Closing { since: Instant },
+    /// The pet window is back; this window is about to be removed.
+    Handed,
+    /// Minimized to the taskbar. The pet is back on the desktop in its own
+    /// window; restoring rebuilds the window around wherever the pet is then.
+    Minimized,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Gesture {
+    Move {
+        cursor: (i32, i32),
+        rect: Rect,
+    },
+    Resize {
+        edge: Edge,
+        cursor: (i32, i32),
+        rect: Rect,
+    },
+    /// Pressed on the pet: a drag moves the window, a click closes the chat.
+    Pet {
+        cursor: (i32, i32),
+        rect: Rect,
+        moved: bool,
+        last_x: i32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Status {
+    Streaming,
+    Done,
+    Failed(String),
+    /// The user pressed stop.
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ToolState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// Lines of tool output kept for the card.
+const TOOL_OUTPUT_LINES: usize = 200;
+
+#[derive(Clone)]
+struct ToolPiece {
+    id: String,
+    name: String,
+    summary: String,
+    state: ToolState,
+    output: String,
+    expanded: bool,
+}
+
+/// A piece of a pet message, in order.
+#[derive(Clone)]
+enum Piece {
+    Text(String),
+    Tool(ToolPiece),
+    Setup(SetupProblem),
+    /// A permission, question or plan card.
+    Card(Box<cards::CardPiece>),
+    /// A short muted note from Botcito (not from Claude).
+    Note(String),
+}
+
+#[derive(Clone)]
+struct Message {
+    role: Role,
+    pieces: Vec<Piece>,
+    options: Vec<String>,
+    status: Status,
+    copied: Option<Instant>,
+}
+
+impl Message {
+    fn user(text: String) -> Self {
+        Self {
+            role: Role::User,
+            pieces: vec![Piece::Text(text)],
+            options: Vec::new(),
+            status: Status::Done,
+            copied: None,
+        }
+    }
+    fn pet(text: String, options: Vec<String>, status: Status) -> Self {
+        Self {
+            role: Role::Pet,
+            pieces: if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![Piece::Text(text)]
+            },
+            options,
+            status,
+            copied: None,
+        }
+    }
+    fn setup(problem: SetupProblem) -> Self {
+        Self {
+            role: Role::Pet,
+            pieces: vec![Piece::Setup(problem)],
+            options: Vec::new(),
+            status: Status::Done,
+            copied: None,
+        }
+    }
+    /// All text pieces, for copying and the user bubble.
+    fn text(&self) -> String {
+        self.pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+    fn is_setup(&self) -> bool {
+        matches!(self.pieces.first(), Some(Piece::Setup(_)))
+    }
+    fn append_text(&mut self, t: &str) {
+        if let Some(Piece::Text(last)) = self.pieces.last_mut() {
+            last.push_str(t);
+        } else {
+            let t = t.trim_start_matches('\n');
+            if !t.is_empty() {
+                self.pieces.push(Piece::Text(t.to_string()));
+            }
+        }
+    }
+    fn tool_mut(&mut self, id: &str) -> Option<&mut ToolPiece> {
+        self.pieces.iter_mut().find_map(|p| match p {
+            Piece::Tool(t) if t.id == id => Some(t),
+            _ => None,
+        })
+    }
+}
+
+/// What the ticker must do outside the entity update (calls that re-enter
+/// gpui's window procedure must not run while the app is borrowed).
+#[derive(Default)]
+struct TickOut {
+    delay: Duration,
+    set_rect: Option<Rect>,
+    show: bool,
+    hide_pet: bool,
+    remove: bool,
+    minimize: bool,
+}
+
+pub struct ChatView {
+    pet: Rc<Pet>,
+    pet_handle: Handle,
+    handle: Option<Handle>,
+    rect: Rect,
+    shadow: i32,
+    overhang: i32,
+    scale_factor: f32,
+    anim: Anim,
+    anim_start: Instant,
+    born: Instant,
+    next_blink: Instant,
+    phase: Phase,
+    gesture: Option<Gesture>,
+    pending_click: Option<Instant>,
+    messages: Vec<Message>,
+    input: Entity<TextInput>,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    backend: Rc<dyn ChatBackend>,
+    /// The open Claude session; `None` before the first open or after a setup problem.
+    session: Option<Session>,
+    events_task: Option<Task<()>>,
+    /// A reply is being produced (send is disabled, stop is shown).
+    turn_active: bool,
+    /// Working folder of the session.
+    cwd: PathBuf,
+    /// Model reported by Claude, shown in the top bar.
+    model: Option<String>,
+    /// The last message the user sent, for Retry.
+    last_user: Option<String>,
+    /// Selected message text (one run at a time).
+    selection: Option<select::Selection>,
+    /// Text of the selectable runs drawn in the last frame.
+    run_texts: select::RunTexts,
+    /// "Copied" tooltip after a right-click copy: where and when.
+    copied_tip: Option<(gpui::Point<Pixels>, Instant)>,
+    /// Top of the composer in the last frame (window coordinates), to fit
+    /// the popovers above it.
+    composer_top: Rc<std::cell::Cell<Option<Pixels>>>,
+    /// Windows animations are on: use the sparkle transition.
+    effects: bool,
+    /// Seed of this window's spark layout.
+    seed: u64,
+    _ticker: Task<()>,
+    _input_sub: Subscription,
+    /// Subscriptions to the text fields inside cards.
+    card_subs: Vec<Subscription>,
+    /// Commands and models Claude Code reported for this session.
+    commands: Vec<agent::CommandInfo>,
+    models: Vec<agent::ModelInfo>,
+    /// Model picked by the user (a `value` from `models`), if any.
+    model_choice: Option<String>,
+    permission_mode: String,
+    /// The open picker popover.
+    menu: Option<pickers::Menu>,
+    /// Selected row of the "/" list.
+    slash_ix: usize,
+    /// Payment mode the open session was started with; a change in Options
+    /// starts a new process (resuming the conversation) before the next message.
+    opened_mode: crate::config::ClaudeMode,
+    /// Saved conversations.
+    store: history::Store,
+    /// The conversation shown now.
+    current: sessions_ui::Current,
+    /// The history panel covers the conversation.
+    history_open: bool,
+    /// Conversation being renamed in the history panel, with its field.
+    rename: Option<(String, Entity<TextInput>, Subscription)>,
+    /// Input text for which the user closed the "/" list with Esc.
+    slash_dismissed: Option<String>,
+    /// The "/" query of the last frame, to reset the selected row when it changes.
+    slash_last: Option<String>,
+}
+
+/// The working folder for a new chat: the last one used, else the home folder.
+fn default_folder(cx: &App) -> PathBuf {
+    cx.global::<AppState>()
+        .config
+        .claude
+        .last_folder
+        .clone()
+        .filter(|p| p.is_dir())
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Last path component, for the folder chip.
+fn folder_label(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.to_string_lossy().to_string())
+}
+
+fn blink_delay() -> Duration {
+    Duration::from_millis(fastrand::u64(2500..=7000))
+}
+
+impl ChatView {
+    fn new(req: OpenRequest, geo: Geometry, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let handle = platform::handle_of(window);
+        if let Some(h) = handle {
+            platform::prepare_chat_window(h);
+            platform::set_window_rect(h, geo.rect);
+            let (rgba, w, hh) = req.pet.icon_rgba(32);
+            platform::set_window_icon(h, &rgba, w, hh);
+            cx.global_mut::<AppState>().chat_window = Some(h);
+        }
+        window.set_window_title(&req.pet.display_name);
+        // The taskbar's Close (or Alt+F4) closes the chat like the X does: the
+        // window goes away with the beam and the pet stays on the desktop.
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            weak.update(cx, |this, cx| this.close_requested(cx))
+                .unwrap_or(true)
+        });
+        let pet_name = req.pet.display_name.clone();
+        let input = cx.new(|cx| {
+            TextInput::new(
+                crate::i18n::tf("chat.placeholder", &[("pet", &pet_name)]),
+                cx,
+            )
+        });
+        let input_sub =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::Submit(text) => this.send(text.clone(), window, cx),
+                    InputEvent::Menu(key) => this.on_menu_key(*key, window, cx),
+                },
+            );
+        let ticker = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok(out) = this.update_in(cx, |this, window, cx| this.tick(window, cx)) else {
+                    break;
+                };
+                let Ok(h) = this.read_with(cx, |this, _| this.handle) else {
+                    break;
+                };
+                if let Some(h) = h {
+                    if let Some(r) = out.set_rect {
+                        platform::set_window_rect(h, r);
+                        let _ = this.update(cx, |this, cx| {
+                            this.update_region();
+                            cx.notify();
+                        });
+                    }
+                    if out.show {
+                        platform::show_and_activate(h);
+                    }
+                    if out.minimize {
+                        platform::minimize(h);
+                    }
+                }
+                if out.hide_pet {
+                    let pet = this.read_with(cx, |this, _| this.pet_handle);
+                    if let Ok(pet) = pet {
+                        platform::set_visible(pet, false);
+                    }
+                }
+                if out.remove {
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        cx.global_mut::<AppState>().chat_window = None;
+                        window.remove_window()
+                    });
+                    break;
+                }
+                cx.background_executor().timer(out.delay).await;
+            }
+        });
+        let now = Instant::now();
+        let greeting = Message::pet(
+            crate::i18n::tf("chat.greeting", &[("pet", &req.pet.display_name)]),
+            vec![
+                crate::i18n::t("chat.suggest.plan"),
+                crate::i18n::t("chat.suggest.joke"),
+                crate::i18n::t("chat.suggest.what"),
+            ],
+            Status::Done,
+        );
+        let view = Self {
+            pet: req.pet,
+            pet_handle: req.pet_handle,
+            handle,
+            rect: geo.rect,
+            shadow: geo.shadow,
+            overhang: geo.overhang,
+            scale_factor: req.scale_factor,
+            anim: req.anim,
+            anim_start: req.anim_start,
+            born: req.born,
+            next_blink: now + blink_delay(),
+            phase: Phase::Opening { since: now },
+            gesture: None,
+            pending_click: None,
+            messages: vec![greeting],
+            input,
+            scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            backend: backend::default_backend(),
+            session: None,
+            events_task: None,
+            turn_active: false,
+            cwd: default_folder(cx),
+            model: None,
+            last_user: None,
+            selection: None,
+            run_texts: Default::default(),
+            copied_tip: None,
+            composer_top: Default::default(),
+            effects: platform::animations_enabled(),
+            seed: fastrand::u64(..),
+            _ticker: ticker,
+            _input_sub: input_sub,
+            card_subs: Vec::new(),
+            commands: Vec::new(),
+            models: Vec::new(),
+            model_choice: cx.global::<AppState>().config.claude.default_model.clone(),
+            permission_mode: cx
+                .global::<AppState>()
+                .config
+                .claude
+                .default_permission_mode
+                .clone()
+                .unwrap_or_else(|| "default".into()),
+            menu: None,
+            slash_ix: 0,
+            slash_dismissed: None,
+            slash_last: None,
+            opened_mode: cx.global::<AppState>().config.claude.mode,
+            store: history::Store::load(history::Store::default_path()),
+            current: sessions_ui::Current::new(false),
+            history_open: false,
+            rename: None,
+        };
+        view.update_region();
+        let mut view = view;
+        view.open_default(window, cx);
+        // Debug builds: run UI actions at start (scripted tests and screenshots).
+        if cfg!(debug_assertions)
+            && let Ok(actions) = std::env::var("BOTCITO_CHAT_ACTIONS")
+        {
+            for a in actions.split(',') {
+                match a.trim() {
+                    "new" => view.new_conversation(false, window, cx),
+                    "temporary" => view.new_conversation(true, window, cx),
+                    "history" => view.history_open = true,
+                    "terminal" => view.continue_in_terminal(cx),
+                    "model-menu" => view.menu = Some(pickers::Menu::Model),
+                    "mode-menu" => view.menu = Some(pickers::Menu::Mode),
+                    _ => {}
+                }
+            }
+        }
+        // Debug builds: send a first message at once (for scripted UI tests).
+        if cfg!(debug_assertions)
+            && let Ok(text) = std::env::var("BOTCITO_CHAT_SEND")
+        {
+            view.send(text, window, cx);
+        }
+        // Debug builds: start with this text in the input (e.g. "/con").
+        if cfg!(debug_assertions)
+            && let Ok(text) = std::env::var("BOTCITO_CHAT_DRAFT")
+        {
+            view.input.update(cx, |i, cx| i.set_text(text, window, cx));
+        }
+        view
+    }
+
+    fn pet_size(&self) -> (i32, i32) {
+        let r = platform::window_rect(self.pet_handle);
+        (r.w, r.h)
+    }
+
+    /// Clip the window to the panel (with its shadow) plus the pet's cell, so
+    /// the transparent strip above the pet lets clicks through.
+    fn update_region(&self) {
+        let Some(h) = self.handle else { return };
+        let (pw, ph) = self.pet_size();
+        let r = self.rect;
+        platform::set_window_region_rects(
+            h,
+            &[
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: (r.w - self.overhang + self.shadow).min(r.w),
+                    h: r.h,
+                },
+                Rect {
+                    x: r.w - pw,
+                    y: r.h - ph,
+                    w: pw,
+                    h: ph,
+                },
+            ],
+        );
+    }
+
+    fn set_anim(&mut self, anim: Anim) {
+        if self.anim != anim {
+            self.anim = anim;
+            self.anim_start = Instant::now();
+        }
+    }
+
+    fn is_replying(&self) -> bool {
+        self.turn_active
+    }
+
+    /// A setup card is showing: nothing can be sent until it is fixed.
+    fn blocked(&self) -> bool {
+        self.messages.last().is_some_and(Message::is_setup)
+    }
+
+    /// Opens a session in `self.cwd`, replacing any previous one (which ends
+    /// its process). The setup checks run first; a problem arrives as an event.
+    fn open_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session = None;
+        self.events_task = None;
+        self.turn_active = false;
+        self.opened_mode = cx.global::<AppState>().config.claude.mode;
+        let cfg = {
+            let c = &cx.global::<AppState>().config.claude;
+            SessionConfig {
+                pet_name: self.pet.display_name.clone(),
+                cwd: self.cwd.clone(),
+                session_id: self.current.id.clone(),
+                resume: self.current.started,
+                temporary: self.current.temporary,
+                model: c.default_model.clone(),
+                permission_mode: c.default_permission_mode.clone(),
+            }
+        };
+        let (session, mut rx) = self.backend.open(cfg, cx);
+        self.session = Some(session);
+        self.events_task = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Some(ev) = rx.next().await {
+                if this.update(cx, |this, cx| this.on_event(ev, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn command(&mut self, c: Command) {
+        if let Some(s) = &self.session {
+            s.command(c);
+        }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if let Phase::Open { .. } | Phase::Opening { .. } = self.phase {
+            self.phase = Phase::Closing {
+                since: Instant::now(),
+            };
+            self.gesture = None;
+            cx.notify();
+        }
+    }
+
+    /// Esc: interrupt the running reply; otherwise nothing (closing is on the X).
+    fn on_escape(&mut self, _: &EscapePressed, _: &mut Window, cx: &mut Context<Self>) {
+        // Menus and panels first; then a running reply. Never closes the window.
+        if self.rename.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.slash_query(cx).is_some() {
+            self.slash_dismissed = Some(self.input.read(cx).text().to_string());
+            cx.notify();
+            return;
+        }
+        if self.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.history_open {
+            self.history_open = false;
+            cx.notify();
+            return;
+        }
+        self.stop(cx);
+    }
+
+    /// Right-click on a message: copy the selection if there is one, else
+    /// the whole message, and show "Copied" next to the pointer.
+    fn copy_on_right_click(&mut self, ix: usize, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let selected = self
+            .selection
+            .map(|s| s.text(&self.run_texts.borrow()))
+            .unwrap_or_default();
+        let text = if !selected.is_empty() {
+            selected
+        } else {
+            self.messages.get(ix).map(Message::text).unwrap_or_default()
+        };
+        if text.trim().is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.copied_tip = Some((at, Instant::now()));
+        cx.notify();
+    }
+
+    /// Ctrl+C with message text selected.
+    fn on_copy(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sel) = &self.selection {
+            let text = sel.text(&self.run_texts.borrow());
+            if !text.is_empty() {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
+        }
+    }
+
+    /// The OS asked to close the window (taskbar Close, Alt+F4). Always handled
+    /// here: open, it beams out; minimized, the pet is already home, so it just goes.
+    fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.phase {
+            Phase::Minimized => self.phase = Phase::Handed,
+            _ => self.close(cx),
+        }
+        false
+    }
+
+    /// Pet back to the desktop (its own window, same pixels) while the chat
+    /// sits minimized in the taskbar.
+    fn park(&mut self, cx: &mut Context<Self>) {
+        self.gesture = None;
+        self.pending_click = None;
+        self.hand_back(cx);
+        self.phase = Phase::Minimized;
+    }
+
+    /// Restored from the taskbar: take the pet again and rebuild the window
+    /// around wherever it is now. Returns the new window rect, or `None` when
+    /// the pet is busy (slingshot, stalked, being dragged): stay minimized.
+    fn unpark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Rect> {
+        let pet_window = cx.global::<AppState>().pet_window?;
+        let taken = pet_window
+            .update(cx, |v, _, _| v.resume_chat())
+            .ok()
+            .flatten()?;
+        let (pet_rect, anim, start) = taken;
+        self.anim = anim;
+        self.anim_start = start;
+        let r = self.rect;
+        let rect = Rect {
+            x: pet_rect.x + pet_rect.w - r.w,
+            y: pet_rect.y + pet_rect.h - r.h,
+            w: r.w,
+            h: r.h,
+        };
+        self.rect = rect;
+        self.phase = Phase::Open {
+            since: Instant::now(),
+            pet_hidden: false,
+        };
+        let focus = self.input.focus_handle(cx);
+        window.focus(&focus, cx);
+        Some(rect)
+    }
+
+    fn send(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if text.trim().is_empty() || self.is_replying() || self.blocked() {
+            return;
+        }
+        for m in &mut self.messages {
+            m.options.clear();
+        }
+        self.messages.push(Message::user(text.clone()));
+        self.last_user = Some(text.clone());
+        // Open (or reopen) the session first: a conversation with no message
+        // yet must start fresh, not with --resume.
+        self.start_reply(window, cx);
+        self.note_sent(&text);
+    }
+
+    fn start_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.last_user.clone() else {
+            return;
+        };
+        // A new session after a payment mode change, so the process gets the
+        // right environment (plan mode never carries a key).
+        if self.session.is_none() || cx.global::<AppState>().config.claude.mode != self.opened_mode
+        {
+            self.open_session(window, cx);
+        }
+        self.messages
+            .push(Message::pet(String::new(), Vec::new(), Status::Streaming));
+        self.turn_active = true;
+        self.set_anim(Anim::Working);
+        self.command(Command::Send(text));
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if self.turn_active {
+            self.command(Command::Interrupt);
+            cx.notify();
+        }
+    }
+
+    /// The reply being produced, if any.
+    fn streaming(&mut self) -> Option<&mut Message> {
+        self.messages
+            .last_mut()
+            .filter(|m| m.role == Role::Pet && m.status == Status::Streaming)
+    }
+
+    fn end_turn(&mut self, status: Status) {
+        let anim = match &status {
+            Status::Done => Anim::Review,
+            Status::Failed(_) => Anim::Failed,
+            _ => Anim::Rest,
+        };
+        if let Some(m) = self.streaming() {
+            for p in &mut m.pieces {
+                if let Piece::Tool(t) = p
+                    && t.state == ToolState::Running
+                {
+                    t.state = ToolState::Failed;
+                }
+            }
+            m.status = status;
+            self.set_anim(anim);
+        }
+        self.turn_active = false;
+    }
+
+    fn on_event(&mut self, ev: AgentEvent, cx: &mut Context<Self>) {
+        let near_bottom = {
+            let max = self.scroll.max_offset().y;
+            max - (-self.scroll.offset().y) < px(48.)
+        };
+        match ev {
+            AgentEvent::Setup(problem) => {
+                self.session = None;
+                // A message sent before the check finished is dropped with it.
+                if self.streaming().is_some() {
+                    self.messages.pop();
+                }
+                self.turn_active = false;
+                // Nothing reached Claude yet: do not keep this conversation in
+                // the list, and start it fresh (new id) once fixed.
+                let had_reply = self
+                    .messages
+                    .iter()
+                    .skip(1)
+                    .any(|m| m.role == Role::Pet && m.status == Status::Done && !m.is_setup());
+                if !had_reply && self.current.started && !self.current.temporary {
+                    self.store.remove(&self.current.id);
+                    self.current = sessions_ui::Current::new(false);
+                }
+                self.messages.retain(|m| !m.is_setup());
+                self.messages.push(Message::setup(problem));
+                self.set_anim(Anim::Failed);
+            }
+            AgentEvent::Ready {
+                model,
+                permission_mode,
+                ..
+            } => {
+                self.model = Some(model);
+                self.permission_mode = permission_mode;
+            }
+            AgentEvent::Commands(c) => self.commands = c,
+            AgentEvent::Models(m) => self.models = m,
+            AgentEvent::PermissionMode(m) => self.permission_mode = m,
+            AgentEvent::TerminalOnly => {
+                if let Some(m) = self.streaming() {
+                    m.pieces
+                        .push(Piece::Note(crate::i18n::t("chat.slash.terminal_only")));
+                }
+            }
+            AgentEvent::Thinking => self.set_anim(Anim::Working),
+            AgentEvent::TextDelta(t) => {
+                if let Some(m) = self.streaming() {
+                    m.append_text(&t);
+                }
+                self.set_anim(Anim::Working);
+            }
+            AgentEvent::ToolStarted { id, name, summary } => {
+                if let Some(m) = self.streaming() {
+                    m.pieces.push(Piece::Tool(ToolPiece {
+                        id,
+                        name,
+                        summary,
+                        state: ToolState::Running,
+                        output: String::new(),
+                        expanded: false,
+                    }));
+                }
+                self.set_anim(Anim::Working);
+            }
+            AgentEvent::ToolFinished { id, ok, output } => {
+                if let Some(t) = self.streaming().and_then(|m| m.tool_mut(&id)) {
+                    t.state = if ok {
+                        ToolState::Done
+                    } else {
+                        ToolState::Failed
+                    };
+                    t.output = output
+                        .lines()
+                        .take(TOOL_OUTPUT_LINES)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
+            }
+            // Cards arrive with tasks section 5; slice 1 refuses them in the backend.
+            ev @ (AgentEvent::Permission(_) | AgentEvent::Question(_) | AgentEvent::Plan(_)) => {
+                self.open_card(ev, cx)
+            }
+            AgentEvent::CardCancelled(id) => self.cancel_card(&id, cx),
+            AgentEvent::Options(o) => {
+                if let Some(m) = self.streaming() {
+                    m.options = o;
+                }
+            }
+            AgentEvent::TurnDone => self.end_turn(Status::Done),
+            AgentEvent::TurnStopped => self.end_turn(Status::Stopped),
+            AgentEvent::TurnFailed(e) => self.end_turn(Status::Failed(e)),
+            AgentEvent::Exited { error } => {
+                // A temporary conversation is not on disk: it is gone.
+                if error.is_some() && self.current.temporary && self.current.started {
+                    let mut m = Message::pet(String::new(), Vec::new(), Status::Done);
+                    m.pieces.push(Piece::Note(crate::i18n::t("chat.temp.lost")));
+                    if self.turn_active {
+                        self.end_turn(Status::Failed(String::new()));
+                    }
+                    self.messages.push(m);
+                    self.current = sessions_ui::Current::new(true);
+                    self.session = None;
+                } else if let Some(e) = error
+                    && self.turn_active
+                {
+                    let e = crate::i18n::tf("chat.error.exited", &[("error", &e)]);
+                    self.end_turn(Status::Failed(e));
+                }
+            }
+        }
+        if near_bottom {
+            self.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// "Check again" on a setup card.
+    fn check_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        setup::clear_cache();
+        self.messages.retain(|m| !m.is_setup());
+        self.set_anim(Anim::Rest);
+        self.open_session(window, cx);
+        cx.notify();
+    }
+
+    /// Lets the user pick the working folder; a new folder starts a new session.
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.turn_active {
+            return;
+        }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(crate::i18n::t("chat.folder.choose").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.set_folder(dir, window, cx));
+        })
+        .detach();
+    }
+
+    fn set_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        crate::app::update_config(cx, |c| c.claude.last_folder = Some(dir.clone()));
+        self.cwd = dir;
+        // A new folder is a new conversation.
+        self.new_conversation(false, window, cx);
+    }
+
+    fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_replying() || self.blocked() {
+            return;
+        }
+        if matches!(self.messages.last(), Some(m) if matches!(m.status, Status::Failed(_))) {
+            self.messages.pop();
+            self.start_reply(window, cx);
+        }
+    }
+
+    fn begin(&mut self, gesture: Gesture) {
+        if matches!(self.phase, Phase::Open { .. }) {
+            self.gesture = Some(gesture);
+        }
+    }
+
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TickOut {
+        let now = Instant::now();
+        let mut out = TickOut {
+            delay: Duration::from_millis(33),
+            ..Default::default()
+        };
+        match self.phase {
+            Phase::Opening { since } => {
+                if now.duration_since(since) >= SHOW_AFTER {
+                    self.phase = Phase::Open {
+                        since: now,
+                        pet_hidden: false,
+                    };
+                    out.show = true;
+                    let focus = self.input.focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+                out.delay = Duration::from_millis(8);
+            }
+            Phase::Open { .. } if self.handle.is_some_and(platform::is_minimized) => {
+                // Minimized from the taskbar or the top bar button.
+                self.park(cx);
+                out.delay = Duration::from_millis(50);
+                return out;
+            }
+            Phase::Minimized => {
+                out.delay = Duration::from_millis(50);
+                if !self.handle.is_some_and(platform::is_minimized) {
+                    match self.unpark(window, cx) {
+                        Some(r) => {
+                            out.set_rect = Some(r);
+                            out.delay = Duration::from_millis(8);
+                        }
+                        None => out.minimize = true,
+                    }
+                    cx.notify();
+                }
+                return out;
+            }
+            Phase::Open { since, pet_hidden } => {
+                if !pet_hidden && now.duration_since(since) >= HIDE_PET_AFTER {
+                    self.phase = Phase::Open {
+                        since,
+                        pet_hidden: true,
+                    };
+                    out.hide_pet = true;
+                }
+                if now.duration_since(since) < self.durations().0 + HIDE_PET_AFTER {
+                    out.delay = Duration::from_millis(8);
+                }
+            }
+            Phase::Closing { since } => {
+                if now.duration_since(since) >= self.durations().1 {
+                    self.hand_back(cx);
+                    self.phase = Phase::Handed;
+                    out.delay = Duration::from_millis(60);
+                } else {
+                    out.delay = Duration::from_millis(8);
+                }
+                cx.notify();
+                return out;
+            }
+            Phase::Handed => {
+                out.remove = true;
+                return out;
+            }
+        }
+
+        // Pending single click on the pet: close once no second click came.
+        if let Some(t) = self.pending_click
+            && now.duration_since(t) >= double_click_window()
+        {
+            self.pending_click = None;
+            self.close(cx);
+        }
+
+        if let Some(g) = self.gesture {
+            out.delay = Duration::from_millis(8);
+            out.set_rect = self.track_gesture(g, now, cx);
+        } else {
+            let (_, finished) = frame_at(self.anim, self.anim_start, now);
+            match self.anim {
+                Anim::Working | Anim::Waiting => {}
+                _ if finished => {
+                    self.set_anim(Anim::Rest);
+                    self.next_blink = now + blink_delay();
+                }
+                Anim::Rest if now >= self.next_blink => self.set_anim(Anim::Blink),
+                _ => {}
+            }
+        }
+        cx.notify();
+        out
+    }
+
+    fn track_gesture(&mut self, g: Gesture, now: Instant, cx: &mut Context<Self>) -> Option<Rect> {
+        let h = self.handle?;
+        let cursor = platform::cursor_pos();
+        let released = !platform::primary_button_down();
+        match g {
+            Gesture::Move { cursor: c0, rect } => {
+                if released {
+                    self.gesture = None;
+                    return None;
+                }
+                self.rect.x = rect.x + cursor.0 - c0.0;
+                self.rect.y = rect.y + cursor.1 - c0.1;
+                platform::move_window(h, self.rect.x, self.rect.y);
+                None
+            }
+            Gesture::Resize {
+                edge,
+                cursor: c0,
+                rect,
+            } => {
+                if released {
+                    self.gesture = None;
+                    let f = self.scale_factor;
+                    let panel = [
+                        (self.rect.w - self.shadow - self.overhang) as f32 / f,
+                        (self.rect.h - 2 * self.shadow) as f32 / f,
+                    ];
+                    crate::app::update_config(cx, |c| c.chat_size = Some(panel));
+                    return None;
+                }
+                let r = self.resized(edge, rect, (cursor.0 - c0.0, cursor.1 - c0.1));
+                if r != self.rect {
+                    self.rect = r;
+                    return Some(r);
+                }
+                None
+            }
+            Gesture::Pet {
+                cursor: c0,
+                rect,
+                mut moved,
+                last_x,
+            } => {
+                let (dx, dy) = (cursor.0 - c0.0, cursor.1 - c0.1);
+                if released {
+                    self.gesture = None;
+                    if moved {
+                        self.set_anim(Anim::Rest);
+                        self.next_blink = now + blink_delay();
+                    } else if self.pending_click.take().is_some() {
+                        // Double click: wave instead of closing.
+                        self.set_anim(Anim::Wave);
+                    } else {
+                        self.pending_click = Some(now);
+                    }
+                    return None;
+                }
+                if !moved && (dx.abs() > DRAG_THRESHOLD || dy.abs() > DRAG_THRESHOLD) {
+                    moved = true;
+                    self.pending_click = None;
+                }
+                let mut last_x = last_x;
+                if moved {
+                    self.rect.x = rect.x + dx;
+                    self.rect.y = rect.y + dy;
+                    platform::move_window(h, self.rect.x, self.rect.y);
+                    let step = cursor.0 - last_x;
+                    if step > 1 {
+                        self.set_anim(Anim::DragRight);
+                        last_x = cursor.0;
+                    } else if step < -1 {
+                        self.set_anim(Anim::DragLeft);
+                        last_x = cursor.0;
+                    } else if !matches!(self.anim, Anim::DragLeft | Anim::DragRight) {
+                        self.set_anim(Anim::DragRight);
+                    }
+                }
+                self.gesture = Some(Gesture::Pet {
+                    cursor: c0,
+                    rect,
+                    moved,
+                    last_x,
+                });
+                None
+            }
+        }
+    }
+
+    fn resized(&self, edge: Edge, r: Rect, (dx, dy): (i32, i32)) -> Rect {
+        let f = self.scale_factor;
+        let (_, ph) = self.pet_size();
+        let min_w = self.shadow + (MIN_PANEL_W * f).round() as i32 + self.overhang;
+        let min_h = 2 * self.shadow + ph + (MIN_PANEL_H_EXTRA * f).round() as i32;
+        let (left, top, right, bottom) = match edge {
+            Edge::Left => (true, false, false, false),
+            Edge::Right => (false, false, true, false),
+            Edge::Top => (false, true, false, false),
+            Edge::Bottom => (false, false, false, true),
+            Edge::TopLeft => (true, true, false, false),
+            Edge::TopRight => (false, true, true, false),
+            Edge::BottomLeft => (true, false, false, true),
+        };
+        let mut n = r;
+        if left {
+            n.w = (r.w - dx).max(min_w);
+            n.x = r.x + r.w - n.w;
+        }
+        if right {
+            n.w = (r.w + dx).max(min_w);
+        }
+        if top {
+            n.h = (r.h - dy).max(min_h);
+            n.y = r.y + r.h - n.h;
+        }
+        if bottom {
+            n.h = (r.h + dy).max(min_h);
+        }
+        n
+    }
+
+    /// Gives the pet back to its own window, at the pixels it occupies here.
+    fn hand_back(&mut self, cx: &mut Context<Self>) {
+        let (pw, ph) = self.pet_size();
+        let pos = (
+            self.rect.x + self.rect.w - pw,
+            self.rect.y + self.rect.h - ph,
+        );
+        let (anim, start) = (self.anim, self.anim_start);
+        if let Some(h) = cx.global::<AppState>().pet_window {
+            let _ = h.update(cx, |v, _, cx| v.end_chat(pos, anim, start, cx));
+        }
+        platform::set_visible(self.pet_handle, true);
+    }
+
+    fn durations(&self) -> (Duration, Duration) {
+        let (din, dout) = if self.effects {
+            (BEAM_IN, BEAM_OUT)
+        } else {
+            (FADE_IN, FADE_OUT)
+        };
+        // Debug builds: `BOTCITO_SLOWMO=8` stretches the transitions to inspect them.
+        let slow = if cfg!(debug_assertions) {
+            std::env::var("BOTCITO_SLOWMO")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(1)
+                .max(1)
+        } else {
+            1
+        };
+        (din * slow, dout * slow)
+    }
+
+    /// Progress (0..1) of the running open or close transition, and whether it
+    /// is the closing one. `None` when no transition is running.
+    fn transition(&self, now: Instant) -> Option<(f32, bool)> {
+        let (din, dout) = self.durations();
+        match self.phase {
+            Phase::Open { since, .. } => {
+                let t = now.duration_since(since).as_secs_f32() / din.as_secs_f32();
+                (t < 1.0).then_some((t, false))
+            }
+            Phase::Closing { since } => Some((
+                (now.duration_since(since).as_secs_f32() / dout.as_secs_f32()).min(1.0),
+                true,
+            )),
+            _ => None,
+        }
+    }
+
+    fn panel_opacity(&self, now: Instant) -> f32 {
+        let ease = |t: f32| 1.0 - (1.0 - t.clamp(0., 1.)).powi(3);
+        let smooth = |t: f32| {
+            let t = t.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        match (self.phase, self.transition(now)) {
+            (Phase::Opening { .. } | Phase::Handed | Phase::Minimized, _) => 0.0,
+            (_, None) => 1.0,
+            // With sparks: the panel solidifies in the middle of the shimmer.
+            (_, Some((t, false))) if self.effects => smooth((t - 0.3) / 0.55),
+            (_, Some((t, true))) if self.effects => 1.0 - smooth((t - 0.05) / 0.5),
+            (_, Some((t, false))) => ease(t),
+            (_, Some((t, true))) => 1.0 - ease(t),
+        }
+    }
+
+    /// The sparkle layer of the beam transition: twinkling points of light and
+    /// faint vertical streaks over the panel, swelling and fading with the
+    /// transition. Deterministic per window (seeded), animated by time.
+    fn sparkles(&self, panel: Bounds<Pixels>, now: Instant) -> Vec<AnyElement> {
+        let Some((t, _)) = self.transition(now).filter(|_| self.effects) else {
+            return Vec::new();
+        };
+        let env = (std::f32::consts::PI * t).sin().max(0.).powf(0.8);
+        if env <= 0.01 {
+            return Vec::new();
+        }
+        let clock = match self.phase {
+            Phase::Open { since, .. } | Phase::Closing { since } => {
+                now.duration_since(since).as_secs_f32()
+            }
+            _ => 0.0,
+        };
+        let mut rng = fastrand::Rng::with_seed(self.seed);
+        let (w, h) = (f32::from(panel.size.width), f32::from(panel.size.height));
+        let colors = [0xffffff_u32, 0xffe7b0, 0xd2e7ff];
+        let mut out = Vec::with_capacity(SPARKS + STREAKS * 2);
+
+        for _ in 0..STREAKS {
+            let x = rng.f32() * w;
+            let width = 8. + rng.f32() * 18.;
+            let flicker = 0.6 + 0.4 * (clock * (6. + rng.f32() * 8.) + rng.f32() * 6.).sin();
+            let alpha = env * 0.16 * flicker;
+            let c = gpui::rgb(colors[rng.usize(..colors.len())]);
+            let solid = gpui::Hsla::from(c).opacity(alpha);
+            let clear = gpui::Hsla::from(c).opacity(0.);
+            let half = h / 2.;
+            for (top, from, to) in [(0., clear, solid), (half, solid, clear)] {
+                out.push(
+                    div()
+                        .absolute()
+                        .left(panel.left() + px(x - width / 2.))
+                        .top(panel.top() + px(top))
+                        .w(px(width))
+                        .h(px(half))
+                        .bg(gpui::linear_gradient(
+                            180.,
+                            gpui::linear_color_stop(from, 0.),
+                            gpui::linear_color_stop(to, 1.),
+                        ))
+                        .into_any_element(),
+                );
+            }
+        }
+
+        for _ in 0..SPARKS {
+            let x = rng.f32() * w;
+            let y0 = rng.f32() * h;
+            let size = 1.5 + rng.f32() * 2.5;
+            let freq = 9. + rng.f32() * 14.;
+            let phase = rng.f32() * std::f32::consts::TAU;
+            let c = gpui::rgb(colors[rng.usize(..colors.len())]);
+            let twinkle = 0.5 + 0.5 * (phase + clock * freq).sin();
+            let b = env * (0.25 + 0.75 * twinkle * twinkle);
+            // Sparks drift upwards a little while they shimmer.
+            let y = (y0 - 26. * t).rem_euclid(h);
+            out.push(
+                div()
+                    .absolute()
+                    .left(panel.left() + px(x - size / 2.))
+                    .top(panel.top() + px(y - size / 2.))
+                    .size(px(size))
+                    .rounded_full()
+                    .bg(gpui::Hsla::from(c).opacity(b))
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::Hsla::from(c).opacity(b * 0.85),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(size * 2.5),
+                        spread_radius: px(size * 0.4),
+                        inset: false,
+                    }])
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+}
+
+impl Focusable for ChatView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> impl IntoElement {
+    svg()
+        .path(path)
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+impl ChatView {
+    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("top-bar")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TOP_BAR))
+            .px(px(PAD))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(theme::hairline())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, _| {
+                    let h = this.handle;
+                    if h.is_some() {
+                        this.begin(Gesture::Move {
+                            cursor: platform::cursor_pos(),
+                            rect: this.rect,
+                        });
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.pet.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("folder")
+                            .tab_index(98)
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .min_w_0()
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|s| s.border_color(theme::accent()))
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .when(!self.turn_active, |s| {
+                                s.cursor(CursorStyle::PointingHand)
+                                    .hover(|s| s.bg(theme::hover()))
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_folder(window, cx)
+                            }))
+                            .child(icon("icons/folder.svg", 13., theme::muted()))
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(folder_label(&self.cwd)),
+                            ),
+                    )
+                    .children(self.temp_badge()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.))
+                    .children(self.session_buttons(cx))
+                    .child(
+                        bar_button("minimize", 99, "icons/minimize.svg").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                // ShowWindow re-enters gpui: run it after this update.
+                                if let Some(h) = this.handle {
+                                    cx.spawn(async move |_, _| platform::minimize(h)).detach();
+                                }
+                            },
+                        )),
+                    )
+                    .child(
+                        bar_button("close", 100, "icons/close.svg")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
+                    ),
+            )
+    }
+
+    fn message(&self, ix: usize, m: &Message, last: bool, cx: &mut Context<Self>) -> AnyElement {
+        match m.role {
+            Role::User => div()
+                .w_full()
+                .flex()
+                .justify_end()
+                .child(
+                    div()
+                        .max_w(relative_px(0.85))
+                        .px(px(13.))
+                        .py(px(8.))
+                        .rounded(px(14.))
+                        .bg(theme::bubble())
+                        .child(markdown::Selector::text(
+                            &mut select::Runs {
+                                view: cx.entity(),
+                                msg: ix,
+                                piece: 0,
+                                next: 0,
+                                selection: self.selection.as_ref(),
+                                texts: self.run_texts.clone(),
+                            },
+                            m.text(),
+                            Vec::new(),
+                        )),
+                )
+                .into_any_element(),
+            Role::Pet => {
+                let mut col = div().w_full().flex().flex_col().gap(px(10.));
+                for (pi, piece) in m.pieces.iter().enumerate() {
+                    col = col.child(match piece {
+                        Piece::Text(t) => markdown::render(
+                            t,
+                            &mut select::Runs {
+                                view: cx.entity(),
+                                msg: ix,
+                                piece: pi,
+                                next: 0,
+                                selection: self.selection.as_ref(),
+                                texts: self.run_texts.clone(),
+                            },
+                        ),
+                        Piece::Tool(t) => self.tool_card(ix, pi, t, cx),
+                        Piece::Setup(p) => self.setup_card(ix, p, cx),
+                        Piece::Card(c) => self.card_view(ix, pi, c, cx),
+                        Piece::Note(n) => div()
+                            .text_size(px(12.5))
+                            .text_color(theme::muted())
+                            .child(n.clone())
+                            .into_any_element(),
+                    });
+                }
+                let has_text = m.pieces.iter().any(|p| matches!(p, Piece::Text(_)));
+                let waiting_card = m
+                    .pieces
+                    .iter()
+                    .any(|p| matches!(p, Piece::Card(c) if c.state == cards::CardState::Open));
+                if m.status == Status::Streaming && !has_text && !waiting_card {
+                    col = col.child(
+                        div()
+                            .text_color(theme::muted())
+                            .child(crate::i18n::t("chat.thinking")),
+                    );
+                }
+                if m.status == Status::Stopped {
+                    col = col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .child(crate::i18n::t("chat.stopped")),
+                    );
+                }
+                if let Status::Failed(e) = &m.status {
+                    col = col.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .text_color(theme::error())
+                                    .child(crate::i18n::tf("chat.error", &[("error", e)])),
+                            )
+                            .when(last && !self.blocked(), |row| {
+                                row.child(
+                                    text_button(
+                                        SharedString::from(format!("retry-{ix}")),
+                                        crate::i18n::t("chat.retry"),
+                                    )
+                                    .tab_index(5)
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, window, cx| this.retry(window, cx),
+                                    )),
+                                )
+                            }),
+                    );
+                }
+                if last && m.status == Status::Done && !m.options.is_empty() && !self.is_replying()
+                {
+                    let mut row = div().flex().flex_wrap().gap(px(8.));
+                    for (oi, o) in m.options.iter().enumerate() {
+                        let label = o.clone();
+                        row = row.child(
+                            div()
+                                .id(SharedString::from(format!("opt-{ix}-{oi}")))
+                                .tab_index(10 + oi as isize)
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(theme::control_border())
+                                .bg(theme::surface())
+                                .text_size(px(13.))
+                                .cursor(CursorStyle::PointingHand)
+                                .hover(|s| {
+                                    s.bg(theme::hover())
+                                        .border_color(theme::control_border_strong())
+                                })
+                                .focus_visible(|s| s.border_color(theme::accent()))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.send(label.clone(), window, cx)
+                                }))
+                                .child(o.clone()),
+                        );
+                    }
+                    col = col.child(row);
+                }
+                if m.status == Status::Done && has_text && ix > 0 {
+                    let copied = m
+                        .copied
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                    let (path, label) = if copied {
+                        ("icons/check.svg", crate::i18n::t("chat.copied"))
+                    } else {
+                        ("icons/copy.svg", crate::i18n::t("chat.copy"))
+                    };
+                    col = col.child(
+                        div().flex().child(
+                            div()
+                                .id(SharedString::from(format!("copy-{ix}")))
+                                .tab_index(60)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px(px(6.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .focus_visible(|s| s.border_color(theme::accent()))
+                                .text_size(px(12.))
+                                .text_color(theme::muted())
+                                .cursor(CursorStyle::PointingHand)
+                                .hover(|s| s.bg(theme::hover()))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if let Some(m) = this.messages.get_mut(ix) {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            m.text(),
+                                        ));
+                                        m.copied = Some(Instant::now());
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(icon(path, 13., theme::muted()))
+                                .child(label),
+                        ),
+                    );
+                }
+                col.into_any_element()
+            }
+        }
+    }
+
+    /// A compact card for one tool use: status, tool, what it works on.
+    /// Clicking it shows or hides the output.
+    fn tool_card(&self, ix: usize, pi: usize, t: &ToolPiece, cx: &mut Context<Self>) -> AnyElement {
+        let (mark, color) = match t.state {
+            ToolState::Running => ("…", theme::muted()),
+            ToolState::Done => ("✓", theme::muted()),
+            ToolState::Failed => ("✕", theme::error()),
+        };
+        let can_expand = !t.output.trim().is_empty();
+        let mut card = div()
+            .id(SharedString::from(format!("tool-{ix}-{pi}")))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .text_size(px(12.5))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .child(div().w(px(12.)).flex_none().text_color(color).child(mark))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_color(theme::muted())
+                            .child(t.summary.clone()),
+                    )
+                    .when(can_expand, |row| {
+                        row.child(div().flex_none().child(icon(
+                            "icons/chevron.svg",
+                            12.,
+                            theme::muted(),
+                        )))
+                    }),
+            );
+        if can_expand {
+            card = card
+                .cursor(CursorStyle::PointingHand)
+                .hover(|s| s.bg(theme::hover()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(Piece::Tool(t)) =
+                        this.messages.get_mut(ix).and_then(|m| m.pieces.get_mut(pi))
+                    {
+                        t.expanded = !t.expanded;
+                        cx.notify();
+                    }
+                }));
+        }
+        if t.expanded && can_expand {
+            card = card.child(
+                div()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .bg(theme::ground())
+                    .font_family("Cascadia Mono")
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .child(t.output.clone()),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// Explains why Claude Code cannot be used yet and offers the next step.
+    fn setup_card(&self, ix: usize, p: &SetupProblem, cx: &mut Context<Self>) -> AnyElement {
+        use crate::i18n::{t, tf};
+        let (title, body) = match p {
+            SetupProblem::NotInstalled => (
+                t("chat.setup.not_installed.title"),
+                t("chat.setup.not_installed.body"),
+            ),
+            SetupProblem::TooOld { found, min } => (
+                t("chat.setup.too_old.title"),
+                tf("chat.setup.too_old.body", &[("found", found), ("min", min)]),
+            ),
+            SetupProblem::NotSignedIn => (
+                t("chat.setup.not_signed_in.title"),
+                t("chat.setup.not_signed_in.body"),
+            ),
+            SetupProblem::NoApiKey => (
+                t("chat.setup.no_api_key.title"),
+                t("chat.setup.no_api_key.body"),
+            ),
+            SetupProblem::InvalidApiKey => (
+                t("chat.setup.invalid_api_key.title"),
+                t("chat.setup.invalid_api_key.body"),
+            ),
+            SetupProblem::FolderMissing(f) => (
+                t("chat.setup.folder_missing.title"),
+                tf(
+                    "chat.setup.folder_missing.body",
+                    &[("folder", &f.to_string_lossy())],
+                ),
+            ),
+            SetupProblem::SessionGone => (
+                t("chat.history.missing.title"),
+                t("chat.history.missing.body"),
+            ),
+        };
+        let mut buttons = div().flex().flex_wrap().gap(px(8.));
+        let button = |id: &str, label: String| {
+            text_button(SharedString::from(format!("setup-{id}-{ix}")), label).tab_index(5)
+        };
+        match p {
+            SetupProblem::NotInstalled => {
+                buttons = buttons.child(
+                    button("install", t("chat.setup.install"))
+                        .on_click(|_, _, cx: &mut App| cx.open_url(setup::INSTALL_URL)),
+                );
+            }
+            SetupProblem::TooOld { .. } => {
+                buttons = buttons.child(button("update", t("chat.setup.update")).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.run_in_terminal(&["update"], cx)
+                    }),
+                ));
+            }
+            SetupProblem::NotSignedIn => {
+                buttons = buttons.child(button("signin", t("chat.setup.sign_in")).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.run_in_terminal(&["auth", "login"], cx)
+                    }),
+                ));
+            }
+            SetupProblem::FolderMissing(_) => {
+                buttons = buttons.child(button("folder", t("chat.folder.choose")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.choose_folder(window, cx)),
+                ));
+            }
+            SetupProblem::NoApiKey | SetupProblem::InvalidApiKey => {
+                buttons = buttons.child(
+                    button("options", t("chat.setup.open_options"))
+                        .on_click(|_, _, cx: &mut App| crate::app::open_options(cx)),
+                );
+            }
+            SetupProblem::SessionGone => {
+                buttons = buttons.child(button("newhere", t("chat.history.start_new")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.new_conversation(false, window, cx)
+                    }),
+                ));
+            }
+        }
+        if *p != SetupProblem::SessionGone {
+            buttons = buttons.child(button("again", t("chat.setup.check_again")).on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.check_again(window, cx)),
+            ));
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme::control_border())
+            .bg(theme::surface())
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(markdown::render(&body, &mut markdown::Plain))
+            .child(buttons)
+            .into_any_element()
+    }
+
+    /// Opens a terminal running `claude <args>` in the home folder, so the
+    /// user can sign in or update with Claude Code's own screens.
+    fn run_in_terminal(&self, args: &[&str], cx: &App) {
+        let home = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.cwd.clone());
+        let program = setup::resolve_binary(cx.global::<AppState>().config.claude.path.as_deref())
+            .unwrap_or_else(|| PathBuf::from("claude"));
+        if let Err(e) = crate::claude::process::open_terminal(&program, args, &home) {
+            eprintln!("botcito: could not open a terminal: {e}");
+        }
+    }
+
+    fn composer(
+        &self,
+        width: Pixels,
+        popover_max: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let top_cell = self.composer_top.clone();
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        let replying = self.is_replying();
+        let can_send = !self.input.read(cx).is_empty() && !replying && !self.blocked();
+        let input = self.input.clone();
+        div()
+            .id("composer")
+            .absolute()
+            .left(px(PAD))
+            .bottom(px(PAD))
+            .w(width)
+            .min_h(px(84.))
+            .max_h(px(176.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(12.))
+            .pt(px(10.))
+            .pb(px(8.))
+            .rounded(px(16.))
+            .border_1()
+            .border_color(if focused {
+                theme::control_border_strong()
+            } else {
+                theme::control_border()
+            })
+            .bg(theme::surface())
+            .shadow(vec![gpui::BoxShadow {
+                color: theme::composer_shadow(),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(
+                div()
+                    .id("composer-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(self.input.clone()),
+            )
+            .children(
+                self.slash_view(cx)
+                    .or_else(|| self.menu_view(cx))
+                    .map(|pop| {
+                        // Always inside the window: as tall as the room above
+                        // the composer allows, scrolling when the list is longer.
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(gpui::relative(1.))
+                            .pb(px(6.))
+                            .child(
+                                div()
+                                    .id("popover-scroll")
+                                    .max_h(popover_max)
+                                    .overflow_y_scroll()
+                                    .rounded(px(10.))
+                                    .child(pop),
+                            )
+                    }),
+            )
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| top_cell.set(Some(bounds.top())),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(self.picker_row(cx))
+                    .child(if replying {
+                        div()
+                            .id("stop")
+                            .tab_index(2)
+                            .flex_none()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|s| s.border_color(theme::ink()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::accent())
+                            .cursor(CursorStyle::PointingHand)
+                            .hover(|s| s.bg(theme::accent_hover()))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
+                            .child(icon("icons/stop.svg", 14., theme::on_accent()))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id("send")
+                            .tab_index(2)
+                            .flex_none()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|s| s.border_color(theme::ink()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::accent())
+                            .when(!can_send, |s| s.opacity(0.35))
+                            .when(can_send, |s| {
+                                s.cursor(CursorStyle::PointingHand)
+                                    .hover(|s| s.bg(theme::accent_hover()))
+                            })
+                            .on_click(move |_, window, cx| {
+                                input.update(cx, |i, cx| i.take_and_submit(window, cx))
+                            })
+                            .child(icon("icons/arrow-up.svg", 16., theme::on_accent()))
+                            .into_any_element()
+                    }),
+            )
+    }
+
+    fn edges(
+        &self,
+        panel: Bounds<Pixels>,
+        pet_top: Pixels,
+        pet_left: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let e = px(EDGE);
+        let (x0, y0) = (panel.left(), panel.top());
+        let (x1, y1) = (panel.right(), panel.bottom());
+        let zones = [
+            (
+                Edge::Left,
+                x0 - e,
+                y0 + e,
+                e * 2.,
+                (y1 - y0) - e * 2.,
+                CursorStyle::ResizeLeftRight,
+            ),
+            (
+                Edge::Top,
+                x0 + e,
+                y0 - e,
+                (x1 - x0) - e * 2.,
+                e * 2.,
+                CursorStyle::ResizeUpDown,
+            ),
+            (
+                Edge::Right,
+                x1 - e,
+                y0 + e,
+                e * 2.,
+                (pet_top - y0 - e).max(px(0.)),
+                CursorStyle::ResizeLeftRight,
+            ),
+            (
+                Edge::Bottom,
+                x0 + e,
+                y1 - e,
+                (pet_left - x0 - e).max(px(0.)),
+                e * 2.,
+                CursorStyle::ResizeUpDown,
+            ),
+            (
+                Edge::TopLeft,
+                x0 - e,
+                y0 - e,
+                e * 2.,
+                e * 2.,
+                CursorStyle::ResizeUpLeftDownRight,
+            ),
+            (
+                Edge::TopRight,
+                x1 - e,
+                y0 - e,
+                e * 2.,
+                e * 2.,
+                CursorStyle::ResizeUpRightDownLeft,
+            ),
+            (
+                Edge::BottomLeft,
+                x0 - e,
+                y1 - e,
+                e * 2.,
+                e * 2.,
+                CursorStyle::ResizeUpRightDownLeft,
+            ),
+        ];
+        zones
+            .into_iter()
+            .map(|(edge, x, y, w, h, cursor)| {
+                div()
+                    .id(SharedString::from(format!("edge-{edge:?}")))
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .w(w)
+                    .h(h)
+                    .cursor(cursor)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.begin(Gesture::Resize {
+                                edge,
+                                cursor: platform::cursor_pos(),
+                                rect: this.rect,
+                            });
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+}
+
+/// A width relative to the parent, for `max_w`.
+fn relative_px(f: f32) -> gpui::DefiniteLength {
+    gpui::relative(f)
+}
+
+/// A 26px icon button of the top bar (minimize, close).
+fn bar_button(id: &'static str, tab: isize, icon_path: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .tab_index(tab)
+        .size(px(26.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(|s| s.border_color(theme::accent()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(CursorStyle::PointingHand)
+        .hover(|s| s.bg(theme::hover()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(icon(icon_path, 14., theme::muted()))
+}
+
+fn text_button(id: SharedString, label: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme::control_border())
+        .bg(theme::surface())
+        .text_size(px(13.))
+        .cursor(CursorStyle::PointingHand)
+        .hover(|s| s.bg(theme::hover()))
+        .focus_visible(|s| s.border_color(theme::accent()))
+        .child(label)
+}
+
+impl ChatView {
+    /// A thin scroll indicator for the conversation, shown only when it overflows.
+    fn scroll_thumb(&self, viewport: Pixels) -> Option<AnyElement> {
+        let max = self.scroll.max_offset().y;
+        if max <= px(1.) || viewport <= px(40.) {
+            return None;
+        }
+        let content = viewport + max;
+        let thumb = (viewport * (viewport / content)).max(px(28.));
+        let progress = ((-self.scroll.offset().y) / max).clamp(0., 1.);
+        let top = px(TOP_BAR) + px(4.) + (viewport - thumb - px(8.)) * progress;
+        Some(
+            div()
+                .absolute()
+                .right(px(3.))
+                .top(top)
+                .w(px(4.))
+                .h(thumb)
+                .rounded(px(2.))
+                .bg(theme::scrollbar())
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for ChatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::apply(window, cx);
+        let now = Instant::now();
+        let f = self.scale_factor;
+        let vp: Size<Pixels> = window.viewport_size();
+        // The pet window is `pw_p` x `ph_p` physical pixels and draws the sprite at
+        // `window_size(scale)` from its top-left corner; reproduce exactly that.
+        let (pw_p, ph_p) = self.pet_size();
+        let scale = cx.global::<AppState>().config.scale;
+        let cell = crate::pet_view::window_size(scale);
+        let pet_left = vp.width - px(pw_p as f32 / f);
+        let pet_top = vp.height - px(ph_p as f32 / f);
+        let sh = px(self.shadow as f32 / f);
+        let over = px(self.overhang as f32 / f);
+        let panel = Bounds::new(
+            point(sh, sh),
+            size(vp.width - sh - over, vp.height - sh * 2.),
+        );
+        let sx = f32::from(cell.width) / CELL_W as f32;
+        let sy = f32::from(cell.height) / CELL_H as f32;
+        let (bx0, by0, bx1, by1) = self.pet.body;
+        let body_left = pet_left + px(bx0 as f32 * sx);
+        let body_top = pet_top + px(by0 as f32 * sy);
+
+        // Panel-relative layout.
+        let log_bottom = (panel.bottom() - body_top + px(8.)).max(px(PAD));
+        let composer_w = (body_left - panel.left() - px(PAD) - px(12.)).max(px(160.));
+
+        let opacity = self.panel_opacity(now);
+        if self.transition(now).is_some() || matches!(self.phase, Phase::Opening { .. }) {
+            window.request_animation_frame();
+        }
+
+        let cfg = &cx.global::<AppState>().config;
+        let shadow_on = cfg.shadow;
+        let lift = float_lift(self.born, now, cx);
+        let (frame, _) = frame_at(self.anim, self.anim_start, now);
+
+        let count = self.messages.len();
+        // Room for popovers: from under the top bar down to the composer.
+        let popover_max = self
+            .composer_top
+            .get()
+            .map(|top| top - panel.top() - px(TOP_BAR) - px(16.))
+            .unwrap_or(px(240.))
+            .max(px(60.));
+        self.run_texts.borrow_mut().clear();
+        // While the "/" list shows, the input hands Up/Down/Enter/Tab to it.
+        let slash = self.slash_query(cx);
+        if slash != self.slash_last {
+            self.slash_ix = 0;
+            self.slash_last = slash.clone();
+        }
+        let slash_open = slash.is_some();
+        self.input.update(cx, |i, _| i.menu_open = slash_open);
+        let mut log = div()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .min_h_full()
+            .gap(px(18.))
+            .px(px(PAD))
+            .py(px(14.));
+        for ix in 0..count {
+            let el = {
+                let m = &self.messages[ix];
+                // Borrow-friendly: render from a snapshot of the message.
+                let snap = m.clone();
+                self.message(ix, &snap, ix + 1 == count, cx)
+            };
+            log = log.child(
+                div()
+                    .w_full()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.copy_on_right_click(ix, ev.position, cx)
+                        }),
+                    )
+                    .child(el),
+            );
+        }
+
+        let panel_el = div()
+            .absolute()
+            .left(panel.left())
+            .top(panel.top())
+            .w(panel.size.width)
+            .h(panel.size.height)
+            .opacity(opacity)
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::ground())
+            .shadow(vec![gpui::BoxShadow {
+                color: theme::shadow(),
+                offset: point(px(0.), px(6.)),
+                blur_radius: px(sh.into()),
+                spread_radius: px(-4.),
+                inset: false,
+            }])
+            .font_family(theme::FONT)
+            .text_size(px(14.))
+            .line_height(px(21.))
+            .text_color(theme::ink())
+            .child(self.top_bar(cx))
+            .child(
+                div()
+                    .id("log")
+                    .absolute()
+                    .top(px(TOP_BAR))
+                    .left_0()
+                    .right_0()
+                    .bottom(log_bottom)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(log),
+            )
+            .children(self.scroll_thumb(panel.size.height - px(TOP_BAR) - log_bottom))
+            .children(self.history_open.then(|| {
+                div()
+                    .absolute()
+                    .top(px(TOP_BAR))
+                    .left_0()
+                    .right_0()
+                    .bottom(log_bottom)
+                    .rounded_b(px(12.))
+                    .child(self.history_view(cx))
+            }))
+            .child(self.composer(composer_w, popover_max, window, cx));
+
+        let pet_hit = div()
+            .id("chat-pet")
+            .absolute()
+            .left(body_left)
+            .top(body_top)
+            .w(px((bx1 - bx0) as f32 * sx))
+            .h(px((by1 - by0) as f32 * sy))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let c = platform::cursor_pos();
+                    this.begin(Gesture::Pet {
+                        cursor: c,
+                        rect: this.rect,
+                        moved: false,
+                        last_x: c.0,
+                    });
+                }),
+            );
+
+        let mut root = div()
+            .id("chat-root")
+            .key_context("ChatWindow")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
+            .relative()
+            .size_full()
+            .child(panel_el)
+            .children(self.sparkles(panel, now));
+        if matches!(self.phase, Phase::Open { .. }) && self.gesture.is_none() {
+            root = root.children(self.edges(panel, pet_top + px(by0 as f32 * sy), body_left, cx));
+        }
+        if let Some((at, since)) = self.copied_tip {
+            if since.elapsed() < Duration::from_millis(1200) {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(at.x + px(12.))
+                        .top(at.y - px(30.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(theme::ink())
+                        .text_color(theme::ground())
+                        .font_family(theme::FONT)
+                        .text_size(px(12.))
+                        .child(crate::i18n::t("chat.copied")),
+                );
+            } else {
+                self.copied_tip = None;
+            }
+        }
+        if self.phase == Phase::Minimized {
+            // The pet is on the desktop in its own window meanwhile.
+            return root;
+        }
+        root.child(
+            sprite(&self.pet, frame, cell, lift, shadow_on)
+                .absolute()
+                .left(pet_left)
+                .top(pet_top),
+        )
+        .child(pet_hit)
+    }
+}

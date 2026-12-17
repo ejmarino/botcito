@@ -1,0 +1,9 @@
+//! Driving the user's installed Claude Code CLI in stream-json mode.
+//! See `openspec/changes/claude-cli-chat/design.md`.
+
+pub mod credentials;
+pub mod process;
+pub mod protocol;
+pub mod runner;
+pub mod session;
+pub mod setup;
