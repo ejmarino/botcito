@@ -57,6 +57,23 @@ const PAD: f32 = 16.;
 /// Grab zone of the resize edges, straddling the panel border.
 const EDGE: f32 = 6.;
 /// Plain fades, used when Windows animations are turned off.
+/// After the user stops typing, the pet keeps showing the review row this long.
+const TYPING_REVIEW_HOLD: Duration = Duration::from_secs(3);
+
+/// The pet's state in the chat when nothing one-shot is playing: the review
+/// row while the user types (and for `TYPING_REVIEW_HOLD` after), the running
+/// row while Claude thinks or writes, idle otherwise (also while a card waits
+/// for an answer).
+fn chat_anim(typing: bool, turn_active: bool, open_cards: usize) -> Anim {
+    if typing {
+        Anim::Review
+    } else if turn_active && open_cards == 0 {
+        Anim::Working
+    } else {
+        Anim::Rest
+    }
+}
+
 const FADE_IN: Duration = Duration::from_millis(120);
 const FADE_OUT: Duration = Duration::from_millis(110);
 /// "Beam" transition: the panel materialises out of twinkling sparks.
@@ -368,6 +385,8 @@ pub struct ChatView {
     next_blink: Instant,
     /// Last time chat activity was passed on to the pet window (minimized).
     pet_activity_noted: Option<Instant>,
+    /// Last time the user typed in the chat input or a card field.
+    typed_at: Option<Instant>,
     phase: Phase,
     gesture: Option<Gesture>,
     pending_click: Option<Instant>,
@@ -485,6 +504,7 @@ impl ChatView {
                 window,
                 |this, _, ev: &InputEvent, window, cx| match ev {
                     InputEvent::Submit(text) => this.send(text.clone(), window, cx),
+                    InputEvent::Edited => this.note_typing(),
                     InputEvent::Menu(key) => this.on_menu_key(*key, window, cx),
                 },
             );
@@ -548,6 +568,7 @@ impl ChatView {
             anim: req.anim,
             anim_start: req.anim_start,
             pet_activity_noted: None,
+            typed_at: None,
             born: req.born,
             next_blink: now + blink_delay(),
             phase: Phase::Opening { since: now },
@@ -662,6 +683,27 @@ impl ChatView {
             self.anim = anim;
             self.anim_start = Instant::now();
         }
+    }
+
+    fn typing(&self, now: Instant) -> bool {
+        self.typed_at
+            .is_some_and(|t| now.duration_since(t) < TYPING_REVIEW_HOLD)
+    }
+
+    /// The user typed in the chat input or a card field.
+    pub(super) fn note_typing(&mut self) {
+        let now = Instant::now();
+        self.typed_at = Some(now);
+        self.settle_anim(now);
+    }
+
+    /// Shows the state `chat_anim` picks. Idle keeps a blink that is playing.
+    pub(super) fn settle_anim(&mut self, now: Instant) {
+        let anim = chat_anim(self.typing(now), self.turn_active, self.open_cards());
+        if anim == Anim::Rest && self.anim == Anim::Blink {
+            return;
+        }
+        self.set_anim(anim);
     }
 
     fn is_replying(&self) -> bool {
@@ -855,6 +897,8 @@ impl ChatView {
         self.messages
             .push(Message::pet(String::new(), Vec::new(), Status::Streaming));
         self.turn_active = true;
+        // Sending ends typing: Claude's turn shows the running row at once.
+        self.typed_at = None;
         self.set_anim(Anim::Working);
         self.note_pet_activity(cx);
         self.command(Command::Send(text));
@@ -877,11 +921,7 @@ impl ChatView {
     }
 
     fn end_turn(&mut self, status: Status) {
-        let anim = match &status {
-            Status::Done => Anim::Review,
-            Status::Failed(_) => Anim::Failed,
-            _ => Anim::Rest,
-        };
+        let failed = matches!(status, Status::Failed(_));
         if let Some(m) = self.streaming() {
             for p in &mut m.pieces {
                 if let Piece::Tool(t) = p
@@ -891,9 +931,13 @@ impl ChatView {
                 }
             }
             m.status = status;
-            self.set_anim(anim);
         }
         self.turn_active = false;
+        if failed {
+            self.set_anim(Anim::Failed);
+        } else {
+            self.settle_anim(Instant::now());
+        }
     }
 
     /// Chat activity keeps the pet awake. While the chat is minimized the
@@ -916,6 +960,7 @@ impl ChatView {
     }
 
     fn on_event(&mut self, ev: AgentEvent, cx: &mut Context<Self>) {
+        // (The pet's state follows `chat_anim`; see `settle_anim`.)
         self.note_pet_activity(cx);
         let near_bottom = {
             let max = self.scroll.max_offset().y;
@@ -961,12 +1006,12 @@ impl ChatView {
                         .push(Piece::Note(crate::i18n::t("chat.slash.terminal_only")));
                 }
             }
-            AgentEvent::Thinking => self.set_anim(Anim::Working),
+            AgentEvent::Thinking => self.settle_anim(Instant::now()),
             AgentEvent::TextDelta(t) => {
                 if let Some(m) = self.streaming() {
                     m.append_text(&t);
                 }
-                self.set_anim(Anim::Working);
+                self.settle_anim(Instant::now());
             }
             AgentEvent::ToolStarted { id, name, summary } => {
                 if let Some(m) = self.streaming() {
@@ -979,7 +1024,7 @@ impl ChatView {
                         expanded: false,
                     }));
                 }
-                self.set_anim(Anim::Working);
+                self.settle_anim(Instant::now());
             }
             AgentEvent::ToolFinished { id, ok, output } => {
                 if let Some(t) = self.streaming().and_then(|m| m.tool_mut(&id)) {
@@ -1012,6 +1057,8 @@ impl ChatView {
             AgentEvent::TurnStopped => self.end_turn(Status::Stopped),
             AgentEvent::TurnFailed(e) => self.end_turn(Status::Failed(e)),
             AgentEvent::Exited { error } => {
+                // The CLI exited with an error or crashed: the pet looks sad.
+                let crashed = error.is_some();
                 // A temporary conversation is not on disk: it is gone.
                 if error.is_some() && self.current.temporary && self.current.started {
                     let mut m = Message::pet(String::new(), Vec::new(), Status::Done);
@@ -1027,6 +1074,9 @@ impl ChatView {
                 {
                     let e = crate::i18n::tf("chat.error.exited", &[("error", &e)]);
                     self.end_turn(Status::Failed(e));
+                }
+                if crashed {
+                    self.set_anim(Anim::Failed);
                 }
             }
         }
@@ -1173,12 +1223,23 @@ impl ChatView {
         } else {
             let (_, finished) = frame_at_for(self.anim, self.pet.has_look(), self.anim_start, now);
             match self.anim {
-                Anim::Working | Anim::Waiting => {}
+                Anim::Working | Anim::Review | Anim::Rest | Anim::Blink => {
+                    let want = chat_anim(self.typing(now), self.turn_active, self.open_cards());
+                    if want != Anim::Rest {
+                        self.set_anim(want);
+                    } else if self.anim == Anim::Blink && finished
+                        || matches!(self.anim, Anim::Working | Anim::Review)
+                    {
+                        self.set_anim(Anim::Rest);
+                        self.next_blink = now + blink_delay();
+                    } else if self.anim == Anim::Rest && now >= self.next_blink {
+                        self.set_anim(Anim::Blink);
+                    }
+                }
                 _ if finished => {
                     self.set_anim(Anim::Rest);
                     self.next_blink = now + blink_delay();
                 }
-                Anim::Rest if now >= self.next_blink => self.set_anim(Anim::Blink),
                 _ => {}
             }
         }
@@ -2540,5 +2601,24 @@ impl Render for ChatView {
             .top(pet_top),
         )
         .child(pet_hit)
+    }
+}
+
+#[cfg(test)]
+mod pet_state_tests {
+    use super::*;
+
+    #[test]
+    fn chat_pet_state_follows_typing_claude_and_idle() {
+        // Nothing going on, or a card waiting for an answer: idle.
+        assert_eq!(chat_anim(false, false, 0), Anim::Rest);
+        assert_eq!(chat_anim(false, true, 1), Anim::Rest);
+        // Claude thinking or writing: running row.
+        assert_eq!(chat_anim(false, true, 0), Anim::Working);
+        // The user typing (or within the hold after): review row, over the rest.
+        assert_eq!(chat_anim(true, false, 0), Anim::Review);
+        assert_eq!(chat_anim(true, true, 0), Anim::Review);
+        assert_eq!(chat_anim(true, true, 1), Anim::Review);
+        assert_eq!(TYPING_REVIEW_HOLD, Duration::from_secs(3));
     }
 }

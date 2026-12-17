@@ -41,6 +41,11 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 
 - [x] 7.1 Add the "Follow the mouse with its eyes" checkbox with the v1 hint, and the "Wake up on its own every" stepper with Off, in `src/windows_ui.rs`. Add `options.gaze_follow`, `options.gaze_needs_v2` and `options.auto_wake` to `locales/en.json` and `locales/es.json`. Verify: the locale key test passes for both languages, and running the app shows both rows in English and Spanish and saves the values to `config.json`.
 
+## 7b. Pet states in the chat (owner decision, design D13)
+
+- [x] 7.2 Add `InputEvent::Edited` and the `chat_anim` rule: review while typing (held `TYPING_REVIEW_HOLD` = 3 s after the last keystroke), running while Claude thinks or writes with no card open, idle otherwise (a card waiting, reply done). Remove `Anim::Waiting`, and make `Review` loop. Verify with a unit test of `chat_anim` and the updated timing pin test.
+- [x] 7.3 `Failed` plays the whole failed row once with the guide timings and then goes to idle, on a turn error, a process exit with an error or a crash, and a setup card. Verify with the timing pin test.
+
 ## 8. Docs and final check
 
 - [x] 8.1 Update `docs/codex-pet-format.md`: v2 rows used, the 7-frame idle note, the bundled pets as v2, and new rows in "How Botcito uses the rows" (gaze, stir). Verify by reading it against the specs.
@@ -60,4 +65,5 @@ The code for sections 4-7 is in and unit-tested. Checks that need real mouse mov
 - [ ] 9.8 Auto-wake: set "Wake up on its own every" to 5 min and let it sleep. Expected: between 3 m 45 s and 6 m 15 s it opens its eyes (waiting row backwards) and rests, blinks, can follow the mouse, then falls asleep again 1 min later. Set it to Off. Expected: it sleeps until clicked.
 - [ ] 9.9 Chat activity while minimized: with "Fall asleep after" at 1 min, ask Claude something long, minimize the chat and wait. Expected: the pet stays awake while the reply streams, then falls asleep 1 min after the last event. If it is asleep when a reply event arrives, it wakes with the jump.
 - [ ] 9.10 Option off and v1 pet: turn "Follow the mouse with its eyes" off. Expected: no turning. Load a v1 pet folder (for example the old Otto from git history, `git show 34616f3:assets/pets/otto/spritesheet.webp`). Expected: the Options hint "This pet has no look poses (codex-pet v2)" shows, the pet never turns, and it sleeps on the failed row as before.
-- [ ] 9.11 Chat waiting state: in the chat, trigger a permission or question card. Expected: the pet loops the whole waiting row, which with the v2 art reads as dozing off while it waits. This is kept as it is on purpose; see the report for options.
+- [ ] 9.11 Chat states: open the chat and do nothing. Expected: the pet is idle and blinks. Type in the input. Expected: it loops the review row, and goes back to idle 3 s after the last keystroke. Send a message. Expected: the running row at once, until the reply ends, then idle. Ask for something that needs permission. Expected: when the card appears the pet is idle; typing feedback in the card's field shows review. Judge whether the 3 s hold (`TYPING_REVIEW_HOLD` in `src/chat/mod.rs`) feels right.
+- [ ] 9.12 Chat failures: make a turn fail (for example, choose a missing Claude Code program in Options, or stop the network and send). Expected: the pet plays the whole failed row once (the sad slump) and then goes back to idle. The same happens when the setup card appears.

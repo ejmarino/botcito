@@ -45,11 +45,9 @@ pub enum Anim {
     DragLeft,
     /// Busy working on a reply (codex "running" row).
     Working,
-    /// A reply just arrived (codex "review" row, once).
+    /// The user is typing in the chat (codex "review" row, looping).
     Review,
-    /// Waiting for the user to answer a card (codex "waiting" row, looping).
-    Waiting,
-    /// Something went wrong (failed row, first frames, held).
+    /// Something went wrong in the chat (failed row once, then idle).
     Failed,
 }
 
@@ -129,19 +127,23 @@ pub(crate) fn seq(anim: Anim) -> Seq {
             frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 220)],
             looping: true,
         },
-        Anim::Waiting => Seq {
-            row: row::WAITING,
-            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 260)],
-            looping: true,
-        },
         Anim::Review => Seq {
             row: row::REVIEW,
             frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 280)],
-            looping: false,
+            looping: true,
         },
         Anim::Failed => Seq {
             row: row::FAILED,
-            frames: &[(0, 200), (1, 200), (2, 1600)],
+            frames: &[
+                (0, 140),
+                (1, 140),
+                (2, 140),
+                (3, 140),
+                (4, 140),
+                (5, 140),
+                (6, 140),
+                (7, 240),
+            ],
             looping: false,
         },
     }
@@ -812,7 +814,7 @@ impl PetView {
         self.last_interaction = now;
         self.next_blink = now + random_blink_delay(cx);
         self.anim = match anim {
-            Anim::Rest | Anim::Blink | Anim::Wave | Anim::Wake | Anim::Review => anim,
+            Anim::Rest | Anim::Blink | Anim::Wave | Anim::Wake => anim,
             _ => Anim::Rest,
         };
         self.anim_start = if self.anim == anim { anim_start } else { now };
@@ -1119,9 +1121,9 @@ mod tests {
                 (row::WAVING, [once.clone(), once].concat(), false)
             }
             Anim::Wake => (row::JUMPING, guide(5, 140, 280), false),
-            Anim::Waiting => (row::WAITING, guide(6, 150, 260), true),
             Anim::Working => (row::RUNNING, guide(6, 120, 220), true),
-            Anim::Review => (row::REVIEW, guide(6, 150, 280), false),
+            Anim::Review => (row::REVIEW, guide(6, 150, 280), true),
+            Anim::Failed => (row::FAILED, guide(8, 140, 240), false),
             // Botcito-only partial uses, not timed by the guide.
             Anim::Rest => (row::IDLE, vec![(0, 1000)], true),
             Anim::FallAsleep => (
@@ -1135,7 +1137,6 @@ mod tests {
                 vec![(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
                 false,
             ),
-            Anim::Failed => (row::FAILED, vec![(0, 200), (1, 200), (2, 1600)], false),
         }
     }
 
@@ -1153,7 +1154,6 @@ mod tests {
             Anim::DragLeft,
             Anim::Working,
             Anim::Review,
-            Anim::Waiting,
             Anim::Failed,
         ] {
             let s = seq(anim);
@@ -1178,13 +1178,8 @@ mod tests {
         // One breath takes about 4 s.
         let breath: u64 = seq_for(Anim::Sleep, true).frames.iter().map(|f| f.1).sum();
         assert_eq!(breath, 4000);
-        // The chat's waiting state keeps the guide's waiting-row timings.
-        assert_eq!(
-            seq_for(Anim::Waiting, true).frames,
-            &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 260)]
-        );
         // Everything else is the same as for v1 pets.
-        for anim in [Anim::Rest, Anim::Blink, Anim::Waiting, Anim::Failed] {
+        for anim in [Anim::Rest, Anim::Blink, Anim::Review, Anim::Failed] {
             assert_eq!(seq_for(anim, true).frames, seq(anim).frames, "{anim:?}");
         }
         // v1 pets keep the failed-row sleep.

@@ -107,6 +107,8 @@ pub fn bind_keys(cx: &mut App) {
 
 pub enum InputEvent {
     Submit(String),
+    /// The user changed the text (typing, deleting, pasting, cutting).
+    Edited,
     /// Keys taken while a suggestion menu is open (see `TextInput::menu_open`).
     Menu(MenuKey),
 }
@@ -720,6 +722,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(InputEvent::Edited);
         cx.notify();
     }
 
@@ -740,6 +743,7 @@ impl EntityInputHandler for TextInput {
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+        cx.emit(InputEvent::Edited);
         let insertion_start_utf16 = self.offset_to_utf16(range.start);
         let inserted_length_utf16 = new_text.encode_utf16().count();
         self.selected_range = new_selected_range_utf16

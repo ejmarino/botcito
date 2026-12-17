@@ -83,7 +83,7 @@ The gaze row shows for every pet. When the current pet has no look poses, the ro
 Copy `pet.json` and `spritesheet.webp` from the owner's two packages into `assets/pets/otto` and `assets/pets/gesia` byte for byte, with nothing executed. Keep `personality.md`. Keep the repo's line endings for `pet.json`. `bundled_pets_match_the_codex_layout` changes to expect `[7, 8, 8, 4, 5, 8, 6, 6, 6]` and a complete `look`. A new test builds a 9-row sheet in memory from a bundled sheet (crop) and asserts that `look` is `None`.
 
 ### D11. Guide frame timings (owner requirement, option B)
-Every `Anim` that plays a guide state uses the guide's per-frame values exactly (see the `pet-format-v2` spec). Compared with the code before this change, three were off and are fixed: `DragRight`/`DragLeft` (used by timed walking home) end with 220 ms instead of 120; `Working` ends with 220 instead of 120; `Review` ends with 280 instead of 400. `Blink`, `Wave`, `Wake` (jumping) and `Waiting` already matched. `Pet::waving_col` (stalked mode) already uses 140/280.
+Every `Anim` that plays a guide state uses the guide's per-frame values exactly (see the `pet-format-v2` spec). Compared with the code before this change, three were off and are fixed: `DragRight`/`DragLeft` (used by timed walking home) end with 220 ms instead of 120; `Working` ends with 220 instead of 120; `Review` ends with 280 instead of 400. `Blink`, `Wave` and `Wake` (jumping) already matched. Later, D13 replaced the chat's `Waiting` state with idle and made `Failed` play the whole failed row with the guide timings (140 ms, last 240). `Pet::waving_col` (stalked mode) already uses 140/280.
 
 The guide does not time these Botcito-only uses, so they keep slow values chosen for how they read:
 
@@ -94,7 +94,6 @@ The guide does not time these Botcito-only uses, so they keep slow values chosen
 | Sleep (v1 pets) | failed cols 4-5 | 1200, 1200, looping | slow breathing; 140 ms would read as fidgeting |
 | Stir, auto-wake (v1 pets) | failed cols 4-0 | 500, 360, 300, 260, 260 | falling asleep backwards |
 | Fall asleep, sleep, stir (v2 pets) | waiting cols 0-2, 3-5, 2-0 | see D12 (`pet_view::sleep_timing`) | slow breathing; the guide waiting timings were too fast for sleep |
-| Chat failed | failed cols 0-2 | 200, 200, 1600 (held) | a short slump that stays visible |
 | Look poses | rows 9-10 | held while following; one 22.5° step at most every 50 ms | the guide gives no timing for look poses |
 
 Drag running frames advance with distance (capped by "Max animation speed when dragging"), and slingshot/stalked flight frames advance with speed; these are not time-based and are unchanged. A unit test pins every `seq` to the table above and to the guide values, so a change to either group shows up in review.
@@ -112,9 +111,25 @@ Sleep uses its own slow timings, not the guide's waiting-row timings. A first ve
 
 Pets without look poses (v1) keep the failed-row sleep of D11. In a v1 pet, row 6 is a real "waiting" animation, and the approved spec keeps v1 pets unchanged. The choice is tied to "has look poses" and not to a separate flag in `pet.json`, because the codex-pet format has no field for "waiting row drawn as sleep".
 
-**Open point for the owner**: a third-party v2 pet whose waiting row is drawn as a normal "waiting" animation, not as sleep, will also sleep on it. Its sleep would look like waiting with "z"s. A per-package opt-out would need a Botcito-only file or field, which this change does not add.
+**Owner decision, may be revisited later**: a third-party v2 pet whose waiting row is drawn as a normal "waiting" animation, not as sleep, also sleeps on it. Its sleep would look like waiting with "z"s. The owner chose to keep this for now. A per-package opt-out would need a Botcito-only file or field, which this change does not add.
 
-**Open point for the owner (chat waiting state)**: the chat's `Waiting` state (a card is open and Claude waits for the user's answer) still loops the whole waiting row as before, as the owner asked. With the v2 sheets, that now looks like the pet dozing off and sleeping in a loop while it waits for an answer. See the final report for options.
+The chat's waiting state no longer uses the waiting row (D13).
+
+### D13. Pet states in the chat (owner decision)
+For all pets, the chat picks the pet's state with one pure function, `chat_anim(typing, turn_active, open_cards)`:
+
+| Condition (first that applies) | State | Row |
+|--------------------------------|-------|-----|
+| The user typed in the chat input or a card field less than `TYPING_REVIEW_HOLD` (3 s) ago | `Review`, looping | 8, guide timings |
+| Claude's turn is active and no card waits for an answer | `Working`, looping | 7, guide timings |
+| Otherwise (nothing going on, a card waiting, reply finished) | `Rest` with the normal blink | 0 |
+
+- `TextInput` emits a new `InputEvent::Edited` from its two text-replacing paths (typing, IME, backspace, delete, paste, cut). The chat input and the card fields call `note_typing()`, which stamps `typed_at` and re-picks the state. Sending clears `typed_at`, so the running row shows at once.
+- Agent events (`Thinking`, text, tool start), cards opening, being answered or cancelled, and the end of a turn call `settle_anim()` instead of setting a fixed state. The chat tick re-picks the state every frame, so the 3 s hold ends on time. Typing wins over the running row because it reacts to what the user is doing right now; it lasts only 3 s after the last keystroke.
+- One-shot states keep playing until done and then go to idle: `Failed`, the wave on a double click, the jump on waking.
+- `Failed` plays the whole failed row (cols 0-7, 140 ms, last 240) once, then `Rest`. It is set when a turn ends with an error, when the process exits with an error or crashes (even without an active turn), and when a setup card appears.
+- `Anim::Waiting` is removed: nothing plays the waiting row as "waiting" any more. Only v2 sleep uses it (D12). `Review` now loops. The pet window maps a handed-back `Review` to `Rest`, since typing only happens in the chat.
+- `chat_anim` and the pinned timings are covered by unit tests.
 
 ## Risks / Trade-offs
 

@@ -42,19 +42,23 @@ Every state that plays a guide row SHALL use that row's per-frame timings exactl
 - running-right and running-left (walking home): 120 ms per frame, 220 ms on the last;
 - waving: 140 ms per frame, 280 ms on the last;
 - jumping: 140 ms per frame, 280 ms on the last;
-- waiting: 150 ms per frame, 260 ms on the last;
+- failed (something went wrong in the chat): 140 ms per frame, 240 ms on the last;
 - running (working): 120 ms per frame, 220 ms on the last;
-- review: 150 ms per frame, 280 ms on the last.
+- review (the user typing in the chat): 150 ms per frame, 280 ms on the last.
 
-Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep, sleeping and waking on its own (stir), on part of the failed row for v1 pets and of the waiting row for v2 pets, the chat's failed state (part of the failed row, held), and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
+Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep, sleeping and waking on its own (stir), on part of the failed row for v1 pets and of the waiting row for v2 pets, and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
 
 #### Scenario: Working loop
 - **WHEN** the chat pet shows the working animation
 - **THEN** columns 0-4 each show for 120 ms and column 5 for 220 ms
 
-#### Scenario: Review ends on the guide's final frame time
-- **WHEN** a reply finishes and the pet plays the review row
-- **THEN** columns 0-4 each show for 150 ms and column 5 for 280 ms
+#### Scenario: Review loop
+- **WHEN** the user types in the chat and the pet plays the review row
+- **THEN** columns 0-4 each show for 150 ms and column 5 for 280 ms, looping
+
+#### Scenario: Failed row
+- **WHEN** something fails in the chat and the pet plays the failed row
+- **THEN** columns 0-6 each show for 140 ms and column 7 for 240 ms, once
 
 #### Scenario: v1 sleep is not sped up
 - **WHEN** a v1 pet sleeps

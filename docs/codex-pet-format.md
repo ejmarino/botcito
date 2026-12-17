@@ -150,10 +150,10 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Stalked: annoyed / slow         | Row 3 (waving) looped, plus a red "!" while annoyed            |
 | Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
 | Walking back home               | Row 1 / row 2 looped with the guide timings (120 ms, last 220) |
-| Chat: working on a reply        | Row 7 (running) looped with the guide timings (120 ms, last 220) |
-| Chat: waiting for an answer to a card | Row 6 (waiting) looped with the guide timings (150 ms, last 260) |
-| Chat: reply done                | Row 8 (review) once with the guide timings (150 ms, last 280)  |
-| Chat: something failed          | Row 5 frames 0-2, the last one held (Botcito timing)           |
+| Chat: nothing going on, a card waiting for an answer, reply done | Row 0, resting with the normal blink |
+| Chat: the user typing (input or card field), and 3 s after | Row 8 (review) looped with the guide timings (150 ms, last 280) |
+| Chat: Claude thinking or writing | Row 7 (running) looped with the guide timings (120 ms, last 220) |
+| Chat: something failed (turn error, process exit or crash, setup card) | Row 5 (failed) once with the guide timings (140 ms, last 240), then resting |
 
 The pet wakes up on its own after **Options → Wake up on its own every**
 (15 min by default, random ±25%, can be Off), and falls asleep again after

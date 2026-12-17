@@ -21,6 +21,7 @@ The codex-pet format now has a v2 atlas with 16 "look direction" poses, and the 
 - `pet-format-v2`: loading codex-pet v2 look rows alongside v1, with fallback rules, and the bundled pets shipped as v2.
 - `pet-gaze`: when the pet follows the mouse with its look poses, how it chooses a pose, how it yields to other states, the option, and the cost limits of tracking the pointer.
 - `pet-auto-wake`: waking on its own from sleep, its setting, and what counts as activity for falling asleep again.
+- `chat-pet-states`: what the pet shows while the chat is open (idle, review while the user types, running while Claude works, failed when something goes wrong). Added by the owner during apply.
 
 ### Modified Capabilities
 <!-- None: openspec/specs/ is empty. -->
