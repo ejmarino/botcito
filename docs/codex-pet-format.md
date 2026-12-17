@@ -125,6 +125,12 @@ of each row at load time and clamps to what the pet provides.
 
 ## How Botcito uses the rows
 
+The table below lists Botcito's **default** animation recipes. Any pet can
+override them with an optional `animations.json` (in the pet folder, or in
+`%APPDATA%\botcito\pets\<id>\` to tune a pet without touching its package);
+see [pet-recipes.md](pet-recipes.md) for the schema, the action names and how
+to reload a pet after editing it.
+
 Every Botcito state that plays a guide row uses the guide's per-frame timings
 exactly (pinned by `pet_view::tests::every_animation_uses_the_pinned_timings`).
 Botcito's own uses of part of a row are not timed by the guide; they are marked
@@ -151,7 +157,8 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
 | Walking back home               | Row 1 / row 2 looped with the guide timings (120 ms, last 220) |
 | Chat: nothing going on, a card waiting for an answer, reply done | Row 0, resting with the normal blink |
-| Chat: the user typing (input or card field), and 3 s after | Row 8 (review) looped with the guide timings (150 ms, last 280) |
+| Chat: the user typing (input or card field), and 3 s after | Row 8 (review) columns 0, 1, 2, 1 looped, 150 ms each (taking notes) |
+| Chat: the user stopped typing (after those 3 s) | Row 8 columns 3, 4, 5 once with the guide timings (150, 150, 280), then resting |
 | Chat: Claude thinking or writing | Row 7 (running) looped with the guide timings (120 ms, last 220) |
 | Chat: something failed (turn error, process exit or crash, setup card) | Row 5 (failed) once with the guide timings (140 ms, last 240), then resting |
 
@@ -160,6 +167,12 @@ The pet wakes up on its own after **Options → Wake up on its own every**
 **Fall asleep after** without activity. Activity means clicking or dragging the
 pet (including the slingshot and stalked modes) and using the chat; moving the
 mouse elsewhere does not count.
+
+## Botcito-only files in a pet folder
+
+Besides `pet.json` and the spritesheet, Botcito reads two optional files that
+Codex ignores: `personality.md` (see above) and `animations.json` (see
+[pet-recipes.md](pet-recipes.md)). Botcito never writes into the pet folder.
 
 ## Sources
 
