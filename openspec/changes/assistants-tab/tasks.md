@@ -31,14 +31,14 @@ Approved by the owner, with "Choose folder..." replaced by importing a zip, and 
 
 ## 5. Importing a zip
 
-- [ ] 5.1 Add the `zip` crate and `src/assistant_import.rs`: read and check the package (design D13). Verify with unit tests over zips made by the tests: root, inner folder, `\` in names, v1, v2, no or two `pet.json`, bad JSON, no id, missing spritesheet, wrong size, empty row, incomplete look poses, unsafe `spritesheetPath`, too many entries, and a file that expands over the limit.
-- [ ] 5.2 Install through a temporary folder, with a backup when it replaces (design D13). Verify with unit tests: ids that try to leave the folder or are reserved names, only the three files written, folder created, replacing with and without permission, two replacements in one day, and a failure that leaves nothing behind and puts the old one back.
-- [ ] 5.3 The button, the question and the errors in the tab, and selecting the imported one. Verify: a text for each error in every locale, and a real import of the owner's two packages (read only) with a separate `APPDATA` and assistants folder.
-- [ ] 5.4 Show "follow the mouse" as not available for v1 assistants, without changing the saved value (design D15). Verify: a unit test that a v1 assistant never follows the mouse, and a screenshot.
+- [x] 5.1 Add the `zip` crate and `src/assistant_import.rs`: read and check the package (design D13). Verify with unit tests over zips made by the tests: root, inner folder, `\` in names, v1, v2, no or two `pet.json`, bad JSON, no id, missing spritesheet, wrong size, empty row, incomplete look poses, unsafe `spritesheetPath`, too many entries, and a file that expands over the limit.
+- [x] 5.2 Install through a temporary folder, with a backup when it replaces (design D13). Verify with unit tests: ids that try to leave the folder or are reserved names, only the three files written, folder created, replacing with and without permission, two replacements in one day, and a failure that leaves nothing behind and puts the old one back.
+- [x] 5.3 The button, the question and the errors in the tab, and selecting the imported one. Verify: a text for each error in every locale, and a real import of the owner's two packages (read only) with a separate `APPDATA` and assistants folder.
+- [x] 5.4 Show "follow the mouse" as not available for v1 assistants, without changing the saved value (design D15). Verify: a unit test that a v1 assistant never follows the mouse, and a screenshot.
 
 ## 6. Names and documents
 
-- [ ] 6.1 Change the visible texts in `locales/en.json` and `locales/es.json`. Verify: a test that no value contains "pet" or "mascota" as a word, except "codex-pet".
+- [x] 6.1 Change the visible texts in `locales/en.json` and `locales/es.json`. Verify: a test that no value contains "pet" or "mascota" as a word, except "codex-pet".
 - [ ] 6.2 Update `README.md`, `PRODUCT.md`, `docs/pet-recipes.md` and the screenshots. Verify: the steps in the README match what the app shows.
 
 ## 7. Settings of one assistant

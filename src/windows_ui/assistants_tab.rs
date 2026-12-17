@@ -1,4 +1,5 @@
-//! The "Assistants" tab of Options: the list, the assistants folder, the animations of the chosen assistant, and the settings shared by
+//! The "Assistants" tab of Options: the list, importing a zip, the assistants
+//! folder, the animations of the chosen assistant, and the settings shared by
 //! all. See `openspec/changes/assistants-tab`.
 
 use super::{
@@ -6,6 +7,7 @@ use super::{
     step_fps, stepper, surface, toggle,
 };
 use crate::app::{self, AppState};
+use crate::assistant_import::{self, ImportError, Prepared};
 use crate::assistants::{self, Entry, Origin};
 use crate::config::{
     Config, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES, MIN_BLINK_SECS, MIN_SCALE,
@@ -29,6 +31,10 @@ pub struct AssistantsTab {
     list_scroll: ScrollHandle,
     pub focus: FocusHandle,
     notice: Notice,
+    /// A checked zip that waits for permission to replace a folder.
+    replacing: Option<(Prepared, PathBuf)>,
+    /// A zip is being checked or written.
+    importing: bool,
     confirm_restore: bool,
     animations_notice: Notice,
 }
@@ -68,6 +74,8 @@ impl AssistantsTab {
             list_scroll: ScrollHandle::new(),
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
             notice: None,
+            replacing: None,
+            importing: false,
             confirm_restore: false,
             animations_notice: None,
         }
@@ -294,6 +302,13 @@ impl OptionsView {
             out.push(note(text).into_any_element());
         }
         out.extend(notice_line(&self.assistants.notice));
+        out.extend(self.replace_question(cx));
+        let import = button(
+            "import",
+            t("assistants.import"),
+            false,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.ask_for_zip(cx)),
+        );
         let reload = button("reload", t("assistants.reload"), false, |_, _, cx| {
             app::reload_assistant(cx)
         });
@@ -303,10 +318,123 @@ impl OptionsView {
                 .gap_2()
                 .pt_1()
                 .pb_2()
+                .child(if self.assistants.importing {
+                    locked(import).into_any_element()
+                } else {
+                    import.into_any_element()
+                })
                 .child(reload)
                 .into_any_element(),
         );
         out
+    }
+
+    // ---- Importing a zip ----
+
+    fn ask_for_zip(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("assistants.import").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(zip) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| this.import(zip, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Checks a zip, and installs it unless it has to replace something.
+    pub(super) fn import(&mut self, zip: PathBuf, cx: &mut Context<Self>) {
+        let user_dir = assistants::user_dir(&cx.global::<AppState>().config);
+        self.assistants.notice = None;
+        self.assistants.replacing = None;
+        self.assistants.importing = true;
+        cx.notify();
+        let checked = cx.background_executor().spawn(async move {
+            let prepared = assistant_import::prepare(&zip)?;
+            let old = prepared.conflict(&user_dir);
+            Ok((prepared, old))
+        });
+        cx.spawn(async move |this, cx| {
+            let checked = checked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.assistants.importing = false;
+                match checked {
+                    Ok((prepared, None)) => this.install(prepared, false, cx),
+                    Ok((prepared, Some(old))) => this.assistants.replacing = Some((prepared, old)),
+                    Err(e) => this.import_failed(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_failed(&mut self, e: ImportError) {
+        let message = Message::new("assistants.import_error").nested("error", e.message());
+        self.assistants.notice = Some((message, true));
+    }
+
+    fn install(&mut self, prepared: Prepared, replace: bool, cx: &mut Context<Self>) {
+        let user_dir = assistants::user_dir(&cx.global::<AppState>().config);
+        self.assistants.importing = true;
+        let name = prepared.name.clone();
+        let installed = cx
+            .background_executor()
+            .spawn(async move { assistant_import::install(&prepared, &user_dir, replace) });
+        cx.spawn(async move |this, cx| {
+            let installed = installed.await;
+            let _ = this.update(cx, |this, cx| {
+                this.assistants.importing = false;
+                match installed {
+                    Ok(dir) => {
+                        let message = Message::new("assistants.imported")
+                            .arg("name", &name)
+                            .arg("folder", dir.display());
+                        this.assistants.notice = Some((message, false));
+                        cx.defer(move |cx| {
+                            app::choose_assistant(cx, Origin::UserFolder, &dir, &name);
+                            app::refresh_assistants(cx);
+                        });
+                    }
+                    Err(e) => this.import_failed(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn replace_question(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (prepared, old) = self.assistants.replacing.as_ref()?;
+        let question = tf(
+            "assistants.replace_question",
+            &[
+                ("folder", &assistants::folder_name(old)),
+                ("name", &prepared.name),
+                ("backups", assistant_import::BACKUPS_DIR),
+            ],
+        );
+        Some(confirm(
+            question,
+            ("replace-no", t("assistants.cancel")),
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.assistants.replacing = None;
+                cx.notify();
+            }),
+            ("replace-yes", t("assistants.replace")),
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                if let Some((prepared, _)) = this.assistants.replacing.take() {
+                    this.install(prepared, true, cx);
+                }
+                cx.notify();
+            }),
+        ))
     }
 
     // ---- The assistants folder ----

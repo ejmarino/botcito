@@ -304,7 +304,7 @@ impl OptionsView {
     /// Debug builds: for screenshots and tests without a mouse.
     /// `BOTCITO_OPTIONS` has steps separated by commas: `assistants` (that
     /// tab), `list` (open it), `edit` (make the animations copy, without an
-    /// editor) and `scroll=500`.
+    /// editor) and `scroll=500`. `BOTCITO_IMPORT` is a zip to import.
     #[cfg(debug_assertions)]
     fn run_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for step in std::env::var("BOTCITO_OPTIONS")
@@ -328,6 +328,9 @@ impl OptionsView {
                 }
                 _ => {}
             }
+        }
+        if let Some(zip) = std::env::var_os("BOTCITO_IMPORT") {
+            self.import(zip.into(), cx);
         }
     }
 

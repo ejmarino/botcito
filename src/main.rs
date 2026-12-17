@@ -4,6 +4,7 @@
 mod app;
 mod appearance;
 mod assets;
+mod assistant_import;
 mod assistants;
 mod chat;
 mod claude;
