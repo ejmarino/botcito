@@ -1017,7 +1017,7 @@ impl ChatView {
 
     /// Restored from the taskbar: take the pet again and rebuild the window
     /// around wherever it is now. Returns the new window rect, or `None` when
-    /// the pet is busy (slingshot, stalked, being dragged): stay minimized.
+    /// the pet is busy (in an interaction, being dragged): stay minimized.
     fn unpark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Rect> {
         let pet_window = cx.global::<AppState>().pet_window?;
         let taken = pet_window

@@ -77,10 +77,13 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
 ; The bundled assistants are installed from scratch, so one that a newer version
 ; no longer has does not stay. The user's are in another folder.
 Type: filesandordirs; Name: "{app}\pets"
+; The same for the bundled interactions.
+Type: filesandordirs; Name: "{app}\action-plugins"
 
 [Files]
 Source: "{#BuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\pets\*"; DestDir: "{app}\pets"; Flags: ignoreversion recursesubdirs
+Source: "{#BuildDir}\action-plugins\*"; DestDir: "{app}\action-plugins"; Flags: ignoreversion recursesubdirs
 Source: "botcito.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

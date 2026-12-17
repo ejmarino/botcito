@@ -22,7 +22,7 @@ const DRAG_THRESHOLD: i32 = 4;
 /// Floating idle mode: peak height (cell pixels) and period of the bob.
 const FLOAT_AMPLITUDE: f32 = 8.0;
 const FLOAT_PERIOD_SECS: f32 = 3.2;
-/// Walking speed back home after a slingshot, logical px/s at 100% pet size.
+/// Walking speed back home after an interaction, logical px/s at 100% pet size.
 const WALK_SPEED: f32 = 130.0;
 
 /// Distance (in physical pixels at 100% pet size) the pet travels per running frame,
@@ -175,13 +175,13 @@ pub struct PetView {
     /// Recent consecutive clicks: only a lone one can open the chat.
     click_streak: u32,
     last_click: Instant,
-    /// The slingshot overlay owns the pet right now.
+    /// The overlay of an interaction owns the pet right now.
     in_overlay: bool,
     /// The chat window owns the pet right now (this window is hidden).
     in_chat: bool,
     /// A lone click waiting to see whether a second one follows (double click).
     pending_click: Option<Instant>,
-    /// Window positions (screen px) still to walk to after a slingshot, the
+    /// Window positions (screen px) still to walk to after an interaction, the
     /// next one last. Empty when it is not walking.
     walk_path: Vec<(f32, f32)>,
     /// Exact window position while walking (sub-pixel).
@@ -1139,7 +1139,7 @@ struct GazeGate {
     option_on: bool,
     /// A chat window exists, open (pet inside it) or minimized.
     chat_window: bool,
-    /// Dragged, in the slingshot or "Catch me" overlay, or walking home.
+    /// Dragged, in an interaction, or walking home.
     busy: bool,
     /// Asleep or falling asleep.
     asleep: bool,

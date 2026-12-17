@@ -25,8 +25,11 @@ A small desktop assistant for Windows, written in Rust with [gpui](https://gpui.
   speeds up or slows down with the drag speed. It goes back to idle when you
   release it. You can cap the frame rate of that animation (12 fps by default), so
   assistants that look odd when they run too fast stay smooth.
-- **Slingshot mode**: hold **Ctrl** (configurable: any combination of Ctrl, Alt,
-  Shift and Win) and press the assistant. A slingshot appears where you clicked. Pull
+- **Interactions**: hold **Ctrl** (configurable: any combination of Ctrl, Alt, Shift
+  and Win) and press the assistant with the left button to start the active one. With
+  the right button, a list lets you choose which one is active. Two come with Botcito,
+  and more can be added: they are [plugins](#adding-an-interaction).
+- **Slingshot**, the one that is active at first: a slingshot appears where you pressed. Pull
   back and the rubber bands stretch, and a dotted line previews the trajectory
   (optional). Letting go of the keys before the mouse cancels the shot.
   Let go and it is launched; in the air it faces the direction it is
@@ -41,8 +44,7 @@ A small desktop assistant for Windows, written in Rust with [gpui](https://gpui.
   A very short pull cancels the shot. You can catch it at any moment while it
   is in the air: press on it and it stops falling and follows the mouse like a
   normal drag.
-- **Catch me if you can** (*Agarrame si podés*): hold **Alt** (configurable, like
-  the slingshot's keys) and press the assistant. It takes off upwards at once and then
+- **Catch me if you can** (*Agarrame si podés*): it takes off upwards at once and then
   runs from the mouse. It keeps 20% of the screen width away from the cursor. The
   closer the cursor gets, the harder it pushes away, with speed growing
   exponentially towards its centre. Solid edges repel it, so it curves along
@@ -76,7 +78,7 @@ dependency is reported as `ok`, `installed`, `missing` or `failed`. Use
 anything. It handles:
 
 - **rustup** (`Rustlang.Rustup`) and the toolchain pinned in
-  `rust-toolchain.toml`, with its components and the MSVC target.
+  `rust-toolchain.toml`, with its components, the MSVC target and the WebAssembly one.
 - **MSVC C++ build tools**: Visual Studio Build Tools with the "Desktop
   development with C++" workload, unless vswhere finds an existing Visual Studio
   with the C++ tools. Needs admin rights (UAC prompt) and a few GB.
@@ -92,12 +94,24 @@ Microsoft Store or [aka.ms/getwinget](https://aka.ms/getwinget) first.
 Then build and run:
 
 ```powershell
-cargo build --release
+.\scripts\build.ps1 -NoInstaller
 .\target\release\botcito.exe
 ```
 
-`.\scripts\build.ps1` does it all in one go: `setup.ps1 -Check`, the release
-build and the installer (`-NoInstaller` to skip it).
+That script checks the dependencies and builds everything: `botcito.exe` and the
+interaction plugins. Without `-NoInstaller` it builds the installer too.
+
+**`cargo build` alone does not build the plugins**, because they are compiled for
+WebAssembly. Botcito works without them, but with no interactions. While developing,
+build each part with its own command:
+
+```powershell
+cargo build                                          # or cargo run
+.\scripts\build-plugins.ps1 -Configuration debug     # release, if you leave it out
+```
+
+The second one puts them in `action-plugins`, next to the `botcito.exe` of that
+configuration. Repeat it only when a plugin changes.
 
 `rust-toolchain.toml` pins Rust **1.100.1**, and rustup installs it
 automatically the first time. gpui 0.3.0 does not compile on 1.99. All direct
@@ -105,14 +119,15 @@ dependencies use exact versions, and `Cargo.lock` is committed, so builds are
 reproducible.
 
 The build puts the bundled assistants in a `pets` folder next to `botcito.exe`, and
-they go together: a `botcito.exe` copied alone only has Otto. Release builds do not
+the plugins go in `action-plugins`. They go together: a `botcito.exe` copied alone only has Otto, and no interactions. Release builds do not
 open a console window; debug builds (`cargo run`) do, which is handy for logs.
 
 Only one Botcito runs at a time; launching it again does nothing. Optional flags:
 `--options` and `--about` open those windows at startup.
 
-Run the tests with `cargo test`. They check, among other things, the locale files and
-the bundled assistants.
+Run the tests with `cargo test --workspace`. They check, among other things, the locale
+files, the bundled assistants, and that the bundled interactions play exactly as in
+their recordings (`action-plugins/recordings`). For that, they build the plugins.
 
 ### Testing without a mouse (debug builds only)
 
@@ -128,11 +143,14 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_CHAT_DRAFT` | Start with this text in the input, e.g. `/con` to show the command list. |
 | `BOTCITO_CHAT_ACTIONS` | Comma-separated actions run when the chat opens: `new`, `temporary`, `history` (open the list), `terminal` (Continue in terminal), `model-menu` and `mode-menu` (open those pickers). |
 | `BOTCITO_SLOWMO=8` | Stretch the chat window's open and close transitions. |
-| `BOTCITO_THROW="x,y"` | Shortly after the start, pull the slingshot by that much (logical pixels) and let go. The time between drawn frames is printed when it lands. |
+| `BOTCITO_THROW="x,y"` | Shortly after the start, begin the slingshot with a pretend mouse that pulls by that much (logical pixels) and lets go. The time between drawn frames is printed when it lands. |
 | `BOTCITO_CATCH="x,y"` | Shortly after the start, begin "Catch me if you can" with a pretend mouse at that offset (pixels) for 3 s. |
+| `BOTCITO_PLAY=id` | The interaction that those two start, instead of their own. |
+| `BOTCITO_AIM_MS` | How long the pretend mouse of `BOTCITO_THROW` pulls (400 by default). |
+| `BOTCITO_LIST=1` | Shortly after the start, open the list of interactions. |
 | `BOTCITO_BRING_BACK=ms` | Use the tray's "Bring the assistant back" that long after the start. |
 | `BOTCITO_LAYOUT=file` | Pretend the monitors in this text file, read again all the time, so plugging and unplugging can be tried. One monitor per line, the primary first: `left top right bottom`, the same four for the area without the taskbar, and the scale (`1.5` is 150%). |
-| `BOTCITO_OPTIONS` | Comma-separated steps when Options opens: `assistants` (that tab), `list` (open it), `edit` (make the animations copy, without an editor), `scroll=500`. |
+| `BOTCITO_OPTIONS` | Comma-separated steps when Options opens: `assistants` and `interactions` (those tabs), `list` (open it), `edit` (make the animations copy, without an editor), `scroll=500`. |
 | `BOTCITO_IMPORT=file` | Import this zip when Options opens. |
 | `BOTCITO_NO_FOCUS=1` | Open the windows without taking the keyboard. |
 | `BOTCITO_ALLOW_SECOND_INSTANCE=1` | Start even when another Botcito is running. Pair it with a temporary `APPDATA` so the two never share settings, memory or sessions. |
@@ -152,8 +170,8 @@ winget install --id JRSoftware.InnoSetup -e --scope user   # once
 .\installer\build.ps1
 ```
 
-This builds the release binary and `dist\botcito-setup-<version>.exe`, using
-Inno Setup and `installer\botcito.iss`. The version comes from `Cargo.toml`.
+This builds the release binary, the interaction plugins and
+`dist\botcito-setup-<version>.exe`, using Inno Setup and `installer\botcito.iss`. The version comes from `Cargo.toml`.
 
 - **Install**: per user, with no admin rights, into
   `%LOCALAPPDATA%\Programs\Botcito`. It adds a Start menu shortcut, an optional
@@ -163,7 +181,7 @@ Inno Setup and `installer\botcito.iss`. The version comes from `Cargo.toml`.
   version is installed and which one will replace it, and asks before it
   reinstalls the same version or downgrades. It closes the running app,
   replaces the files in the same folder and keeps your settings. The bundled
-  assistants are replaced too, so put your own in your assistants folder.
+  assistants and interactions are replaced too, so put your own in your folders.
 - **Uninstall**: from *Settings → Apps → Installed apps*. It closes the
   app and removes the program folder, the shortcuts and the *Start with Windows*
   entry. Then it asks whether to delete your settings (`%APPDATA%\botcito`).
@@ -179,7 +197,7 @@ upgrades and uninstall rely on it.
 Right-click the tray icon (Otto's face) to open the menu:
 
 - **Options**
-  Two tabs. **Assistants** has the list and everything about the chosen one:
+  Three tabs. **Assistants** has the list and everything about the chosen one:
   - **Assistant**: the ones that come with Botcito and the ones in your folder.
     Choosing one switches to it at once. One that can't be used says why.
   - **Import zip...**: installs an assistant from a zip (see below).
@@ -205,19 +223,25 @@ Right-click the tray icon (Otto's face) to open the menu:
 
   **General** has the rest:
   - **Claude**: how to pay for it, and which program to use.
-  - **Slingshot (hold while pressing)**: the keys to hold. If none is selected,
-    slingshot mode is off.
-  - **After a launch**: walk back to the launch point, or stay where it lands.
-  - **Reach of throws and escapes**: all monitors, or stay on its monitor.
-  - **Show trajectory while aiming**: on/off.
-  - **Catch me if you can (hold while pressing)**: the keys to hold. If none is
-    selected, the mode is off. The slingshot and this mode can't share the same
-    keys: a key that would repeat the other one's combination is dimmed.
-  - **Escape speed**: 25% to 300%.
-  - **Escape propulsion**: Gas jets, Fire or Bubbles.
   - **Always on top**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
   - **Language**: Automatic, English or Español.
+
+  **Interactions** has the ways to play with the assistant:
+  - **Active interaction**: the one that the keys start. It is the same choice as in the
+    list of the right button.
+  - **Keys (hold while pressing)**: with the left button the active interaction starts,
+    with the right one the list opens. If none is selected, interactions are off.
+    With the chat open, the keys do nothing on the assistant.
+  - **How far it can go**: all monitors, or stay on its monitor. It counts for every
+    interaction.
+  - **Interactions found**: the ones that come with Botcito and the ones in your folder,
+    with their author and their settings. **Use** makes one active. One that can't be
+    used says why, and one that failed has **Try again**.
+    - *Slingshot*: walk back after a launch or stay where it lands, and show the
+      trajectory while aiming.
+    - *Catch me if you can*: escape speed (25% to 300%) and propulsion (Gas jets, Fire or
+      Bubbles).
 - **Bring the assistant back**: takes it to the bottom-right corner of the primary
   monitor, whatever it is doing.
 - **About...**: app name, version, and the current assistant's name and description.
@@ -309,13 +333,29 @@ To add one that ships with Botcito, put its folder, named like its id, in
 `assets/pets` and build. See [docs/codex-pet-format.md](docs/codex-pet-format.md)
 for the format and for how each animation row is used.
 
+## Adding an interaction
+
+An interaction is a plugin: a folder with a `plugin.json` and a `plugin.wasm`. Copy it to
+`%APPDATA%\botcito\action-plugins` (**Options → Interactions → Open folder**). Botcito
+finds it when the list or the tab opens, marks it as external, and you can choose it right
+away.
+
+A plugin can only compute: it can't reach your files, the internet, the keyboard or
+other programs. Botcito keeps the assistant on the screen whatever the plugin does, and
+pressing on it always grabs it. A plugin that fails is stopped, and the rest goes on.
+
+To write one, see [docs/action-plugins.md](docs/action-plugins.md), with an example that
+you can build and copy. To add one that ships with Botcito, put its crate in
+`action-plugins` and in the `members` of `Cargo.toml`.
+
 ## Adding a language
 
 Copy `locales/en.json` to `locales/<code>.json` (for example `fr.json`),
 translate the values (including `language.name`) and rebuild. That is all:
 `build.rs` embeds every file in `locales/`, the language appears in Options, and
 *Automatic* picks it when Windows uses that language. `cargo test` checks that
-every locale has all the keys.
+every locale has all the keys. The texts of the bundled interactions are in their
+`action-plugins/<name>/plugin.json`, and it checks those too.
 
 ## How it is built (gpui + Win32)
 
@@ -339,12 +379,11 @@ in `src/platform.rs`, using the `windows` crate:
   steals focus.
 - **Click-through on transparent pixels**: `SetWindowRgn` with the outline of
   the current frame.
-- **The slingshot overlay**: a transparent window over the monitors it may cross,
-  created only while a shot lasts. `WS_EX_LAYERED | WS_EX_TRANSPARENT` makes it
+- **The overlay of the interactions**: a transparent window over the monitors the
+  assistant may cross, created only while one lasts. `WS_EX_LAYERED | WS_EX_TRANSPARENT` makes it
   ignore the mouse, so the desktop stays usable underneath. gpui draws
-  everything in it: the fork and rubber bands (`canvas` + `PathBuilder`
-  strokes), the trajectory dots, the smoke (blurred `BoxShadow`s), the sparks
-  and the shock rings.
+  everything that the plugin asks for in it: lines (`canvas` + `PathBuilder`
+  strokes), and circles with borders and glows (blurred `BoxShadow`s).
 - **Turning always-on-top off** (`HWND_NOTOPMOST`), autostart in the registry,
   UI language detection and the single-instance mutex.
 
@@ -364,17 +403,17 @@ src/pet_data.rs     each one's personality, "what to remember" and memory files
 src/recipes.rs      animation recipes (animations.json)
 src/recipe_copy.rs  the user's copy of them
 src/prefs.rs        the settings an assistant can have for itself
-src/monitors.rs     where the pet can be: valid positions, edges, the way home
-src/flight.rs       moving and bouncing in an overlay, size per monitor
+src/interactions/   finding, running, checking and drawing the interaction plugins
 src/overlay.rs      shared full-screen overlay window (open, catch, hand back)
-src/slingshot.rs    slingshot overlay: aiming, physics, smoke, sparks
-src/stalked.rs      "Catch me if you can" overlay: escaping the mouse, gas/fire/bubbles
-src/windows_ui.rs   Options and About windows (the Assistants tab is in windows_ui/)
+src/windows_ui.rs   Options and About windows (the other tabs are in windows_ui/)
 src/platform.rs     Win32 helpers (no-op fallbacks on other OSes)
 src/config.rs       settings file
 src/i18n.rs         string tables from locales/*.json
-assets/pets/         bundled assistants (otto, gesia)
-docs/               codex-pet format notes and screenshots
+crates/pet-space/   where the pet can be and how it bounces: monitors, edges, the way home
+crates/action-plugin/  helper crate to write interaction plugins
+action-plugins/     the bundled interactions (slingshot, catch-me) and their recordings
+assets/pets/        bundled assistants (otto, gesia)
+docs/               codex-pet format, recipes, how to write a plugin, screenshots
 ```
 
 ## Screenshots
@@ -382,6 +421,10 @@ docs/               codex-pet format notes and screenshots
 | Options, Assistants (Español)                   | Options, Assistants (English)                   |
 |-------------------------------------------------|-------------------------------------------------|
 | ![](docs/screenshots/options-assistants-es.png) | ![](docs/screenshots/options-assistants-en.png) |
+
+| Options, Interactions (Español)                   | Options, Interactions (English)                   |
+|---------------------------------------------------|---------------------------------------------------|
+| ![](docs/screenshots/options-interactions-es.png) | ![](docs/screenshots/options-interactions-en.png) |
 
 | An assistant with its own settings                       | Options, General                     | About                              |
 |----------------------------------------------------------|--------------------------------------|------------------------------------|

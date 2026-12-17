@@ -24,7 +24,7 @@ For each action, the first **valid** recipe wins, in this order:
 
 1. the user's file;
 2. the assistant's file;
-3. Botcito's built-in default.
+3. Botcito's built-in default, or the one of the interaction that brings the action.
 
 A file overrides only the actions it lists. If a recipe in the user's file is rejected, the assistant's recipe for that action is used, and if that one is missing or rejected too, the default.
 
@@ -146,6 +146,8 @@ A new size applies when you save, also with the assistant on the screen or the c
 | `stalked_escape_right`, `stalked_escape_left` | running-right, running-left | loop 0-7 (speed-driven) | "Catch me if you can" with fire or bubbles: escaping fast |
 | `stalked_thrusters` | jumping | loop 1, 2, 3, 2: 180, 260, 180, 260 | "Catch me if you can" with the gas jets: floating, the whole time |
 
+The `slingshot_*` and `stalked_*` actions come from the two bundled interactions, and their defaults are in `action-plugins/<name>/plugin.json`. Other [interaction plugins](action-plugins.md) can bring their own actions, and they are changed in the same way, by their names. **Edit animations** includes the ones of every interaction installed when the file is made. If you install one later and you had already edited your file, add its actions by hand. An edited action whose interaction is not installed any more is listed as unknown, and does nothing.
+
 The chat's idle state uses `rest` and `blink`. With the default recipes, the slingshot flight and the `stalked_*` escapes and thrusters cycle only through the cells the sheet has drawn in that row.
 
 ### Writing in the chat
@@ -169,7 +171,7 @@ Botcito never fails to load an assistant because of `animations.json`.
 - A missing file is skipped without a word.
 - A file that cannot be read, is not valid JSON, or does not have `"version": 1` is skipped whole, with one problem listed. For JSON that is not valid, it has the line and the column.
 - A single recipe is skipped, with its problem listed, and the next source is used for that action, when:
-  - the action name is unknown;
+  - the action name is unknown, or its interaction is not installed;
   - it has a field the action does not support (for example `outro` on anything but `chat_typing`, or `intro` on a speed-driven action);
   - a field has the wrong type;
   - the row is unknown, or has no drawn frames in this spritesheet;

@@ -608,6 +608,45 @@ pub mod tests {
     }
 
     #[test]
+    fn the_guide_has_the_example_as_it_is_and_the_start_as_it_comes() {
+        let read = |name: &str| {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+            std::fs::read_to_string(dir.join(name))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        let guide = read("action-plugins.md");
+        let manifest = read("action-plugin-example/plugin.json");
+        assert!(guide.contains(manifest.trim()));
+        assert!(guide.contains(read("action-plugin-example/src/lib.rs").trim()));
+        let m = Manifest::parse(&manifest).unwrap();
+        let shown = guide
+            .split("```json\n")
+            .find(|b| b.contains("\"overlay\""))
+            .unwrap();
+        let shown: Value = serde_json::from_str(shown.split("```").next().unwrap()).unwrap();
+        let start: action_plugin::Start = serde_json::from_value(shown.clone()).unwrap();
+        assert_eq!(start.settings, m.values(None));
+        assert!(start.travel.area.contains(start.craft().flyer().body));
+        // The same fields, and no more: numbers may be written in another way.
+        let keys = |v: &Value| -> Vec<String> {
+            let mut out = Vec::new();
+            fn walk(v: &Value, at: &str, out: &mut Vec<String>) {
+                if let Some(map) = v.as_object() {
+                    for (k, v) in map {
+                        out.push(format!("{at}.{k}"));
+                        walk(v, &format!("{at}.{k}"), out);
+                    }
+                }
+            }
+            walk(v, "", &mut out);
+            out.sort();
+            out
+        };
+        assert_eq!(keys(&shown), keys(&serde_json::to_value(&start).unwrap()));
+    }
+
+    #[test]
     fn every_error_has_a_text_in_every_language() {
         for e in [
             ManifestError::Newer,

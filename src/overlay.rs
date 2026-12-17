@@ -1,4 +1,4 @@
-//! Shared plumbing for the full-screen effect overlays (slingshot, "Catch me if you can").
+//! Shared plumbing for the full-screen effect overlays of the interactions.
 //!
 //! An overlay is a transparent, topmost window covering one monitor or all of
 //! them (see `monitors::Travel`). It ignores the mouse except right over the pet (so the pet can be
@@ -18,7 +18,7 @@ use std::rc::Rc;
 /// What the pet window should do once an overlay closes. Positions are the pet
 /// window's top-left corner in screen physical pixels.
 pub enum Outcome {
-    /// Nothing happened (e.g. a slingshot pull that was too short).
+    /// Nothing happened (e.g. a pull that was too short).
     Cancelled,
     /// Gets up here, and then walks to `home`, if there is one.
     Landed {
@@ -28,7 +28,7 @@ pub enum Outcome {
     },
     /// Grabbed with the mouse: continue as a regular drag from `cursor`.
     Caught { x: i32, y: i32, cursor: (i32, i32) },
-    /// Calmly stopped here (end of "Catch me if you can").
+    /// It rests here.
     Settled { x: i32, y: i32 },
     /// The monitors changed (or the pet was called back): it goes to the place
     /// where a resting pet belongs.

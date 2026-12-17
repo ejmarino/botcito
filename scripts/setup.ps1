@@ -10,7 +10,8 @@
     Dependencies:
       winget          used to install everything else
       rustup          Rust toolchain manager (Rustlang.Rustup)
-      Rust toolchain  the one pinned in rust-toolchain.toml, with its components
+      Rust toolchain  the one pinned in rust-toolchain.toml, with its components and
+                      the WebAssembly target of the interaction plugins
       MSVC C++ tools  linker for the MSVC target (Visual Studio Build Tools, C++ workload)
       Windows SDK     libraries, plus fxc.exe (gpui compiles its shaders) and rc.exe
       Inno Setup 6    builds the installer (installer\build.ps1)
@@ -369,7 +370,7 @@ if ($script:needNewTerminal -or $installedAny) {
     Write-Host 'PATH was refreshed for this session. Open a new terminal so other windows see the new tools.' -ForegroundColor Yellow
 }
 if (-not $bad) {
-    Write-Host 'Ready. Build with:  cargo build --release   (installer: .\installer\build.ps1)' -ForegroundColor Green
+    Write-Host 'Ready. Build with:  .\scripts\build.ps1 -NoInstaller   (installer: .\installer\build.ps1)' -ForegroundColor Green
     exit 0
 }
 if ($Check) {

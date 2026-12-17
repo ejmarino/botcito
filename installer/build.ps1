@@ -1,4 +1,4 @@
-# Builds the release binary and the installer: dist\botcito-setup-<version>.exe
+# Builds the release binary, the interaction plugins and the installer: dist\botcito-setup-<version>.exe
 # Requires Inno Setup 6 (winget install --id JRSoftware.InnoSetup -e --scope user).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,6 +20,7 @@ Push-Location $root
 try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+    & "$root\scripts\build-plugins.ps1"
     # Where cargo builds: target, unless CARGO_TARGET_DIR says otherwise.
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     $build = Join-Path (Resolve-Path $target) 'release'
