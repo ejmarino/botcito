@@ -37,21 +37,39 @@ otto/
 | `spriteVersionNumber` | Optional. Missing or `1` = v1 atlas (9 rows); `2` = v2 atlas (11 rows, see below). Botcito reads it only as a hint: the image decides. |
 
 Codex itself installs pets to `${CODEX_HOME:-~/.codex}/pets/<id>/`, so any folder
-from there can be loaded in Botcito via **Options → Choose folder...**.
+from there appears in Botcito's list, in **Options → Assistants**. Botcito calls
+them *assistants*; the format keeps its name.
+
+### As a zip
+
+**Options → Assistants → Import zip...** installs a package from a `.zip` into the
+assistants folder (`%USERPROFILE%\.codex\pets`, unless another one was chosen).
+`pet.json` and the spritesheet can be at the root of the zip or inside a folder.
+Before writing anything, Botcito checks that:
+
+- there is exactly one `pet.json`, it is valid, and it has an `id`;
+- `spritesheetPath` is a `.webp` or `.png` that is in the zip, next to `pet.json` or below;
+- the picture is exactly 1536 × 1872 (v1) or 1536 × 2288 (v2), no standard row is
+  empty, and in v2 the 16 look poses are drawn;
+- the zip has up to 32 MB and 2000 entries, and the spritesheet up to 20 MB.
+
+Only `pet.json`, the spritesheet and an optional `animations.json` are taken. If
+the folder already has an assistant with that id, Botcito asks first, and moves
+the old one to `.botcito-backups` inside the same folder.
 
 ### `personality.md` (optional, Botcito only)
 
 Plain text (Markdown is fine) with the pet's default personality: how it is and
 how it talks in Botcito's chat. Botcito uses it only as the starting text of
-**Options → Personality and memory → Personality** while the user has not saved
+**Options → Assistants → Personality** while the user has not saved
 a personality of their own; without the file, the `description` from `pet.json`
 is used instead. Botcito never writes into the pet folder: the user's own text
 is saved in `%APPDATA%\botcito\pets\<id>\PERSONALITY.md`.
 
 The file does not change the format for Codex, which ignores files it does not
 know, and a package without it loads in Botcito exactly as before. The bundled
-Otto and Gesia ship one (`assets/pets/<id>/personality.md`), embedded in the
-binary like their `pet.json`.
+Otto and Gesia ship one (`assets/pets/<id>/personality.md`). Importing a zip
+leaves it out: that text goes to Claude, so it should not arrive unseen.
 
 `id` also names the pet's data folder in Botcito (`%APPDATA%\botcito\pets\<id>`,
 reduced to `[a-z0-9-]`; the folder name is used when `id` is missing), so two
@@ -129,7 +147,7 @@ The table below lists Botcito's **default** animation recipes. Any pet can
 override them with an optional `animations.json` (in the pet folder, or in
 `%APPDATA%\botcito\pets\<id>\` to tune a pet without touching its package);
 see [pet-recipes.md](pet-recipes.md) for the schema, the action names and how
-to reload a pet after editing it.
+to change them from Options.
 
 Every Botcito state that plays a guide row uses the guide's per-frame timings
 exactly (pinned by `pet_view::tests::every_animation_uses_the_pinned_timings`).
@@ -175,7 +193,7 @@ mouse elsewhere does not count.
 
 Besides `pet.json` and the spritesheet, Botcito reads two optional files that
 Codex ignores: `personality.md` (see above) and `animations.json` (see
-[pet-recipes.md](pet-recipes.md)). Botcito never writes into the pet folder.
+[pet-recipes.md](pet-recipes.md)). Botcito never changes the files of a pet folder.
 
 ## Sources
 
