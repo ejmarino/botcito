@@ -111,6 +111,8 @@ pub enum AgentEvent {
     PermissionMode(String),
     /// The command the user sent only works in Claude Code's terminal UI.
     TerminalOnly,
+    /// The pet's memory changed (its memory tool); shown as a notice with Undo.
+    Memory(crate::pet_data::MemoryChange),
     /// Suggested answers (the stub's buttons); the label is sent as a message.
     Options(Vec<String>),
     TurnDone,

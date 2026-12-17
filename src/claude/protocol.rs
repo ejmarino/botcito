@@ -41,7 +41,14 @@ pub enum StreamEvent {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlRequest {
     CanUseTool(Box<ToolRequest>),
-    Other { subtype: String },
+    /// A JSON-RPC message for an in-process ("sdk") MCP server.
+    McpMessage {
+        server_name: String,
+        message: Value,
+    },
+    Other {
+        subtype: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -206,6 +213,14 @@ fn stream_event(e: &Value) -> StreamEvent {
 
 fn control_request(r: &Value) -> ControlRequest {
     let subtype = s(r, "subtype").unwrap_or_default();
+    if subtype == "mcp_message"
+        && let (Some(server_name), Some(message)) = (s(r, "server_name"), r.get("message"))
+    {
+        return ControlRequest::McpMessage {
+            server_name,
+            message: message.clone(),
+        };
+    }
     if subtype != "can_use_tool" {
         return ControlRequest::Other { subtype };
     }
@@ -389,6 +404,15 @@ pub fn deny(message: &str) -> Value {
 }
 
 /// An error answer, for control requests Botcito does not handle.
+/// A successful answer to an `mcp_message` request.
+pub fn mcp_response(request_id: &str, message: Value) -> String {
+    json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": request_id, "response": {"mcp_response": message}}
+    })
+    .to_string()
+}
+
 pub fn error_response(request_id: &str, error: &str) -> String {
     json!({
         "type": "control_response",
@@ -418,6 +442,7 @@ pub(crate) mod tests {
             ("interrupt", include_str!("fixtures/interrupt.ndjson")),
             ("nopersist", include_str!("fixtures/nopersist.ndjson")),
             ("perm-allow", include_str!("fixtures/perm-allow.ndjson")),
+            ("mcp-remember", include_str!("fixtures/mcp-remember.ndjson")),
             ("plan-approve", include_str!("fixtures/plan-approve.ndjson")),
             ("plan-reject", include_str!("fixtures/plan-reject.ndjson")),
             ("read", include_str!("fixtures/read.ndjson")),

@@ -936,6 +936,8 @@ impl ChatView {
                 self.open_card(ev, cx)
             }
             AgentEvent::CardCancelled(id) => self.cancel_card(&id, cx),
+            // TEMP: memory notices arrive with tasks section 5.
+            AgentEvent::Memory(_) => {}
             AgentEvent::Options(o) => {
                 if let Some(m) = self.streaming() {
                     m.options = o;

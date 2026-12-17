@@ -19,9 +19,9 @@
 
 ## 4. Memory tool
 
-- [ ] 4.1 Add `--mcp-config` and `--allowedTools` for the Botcito server only in non-temporary sessions, and the `--disallowedTools` deny rules (or the permission-handler fallback from 1.2) in all sessions. Verify with `launch_args` tests for temporary and normal sessions.
-- [ ] 4.2 Handle `mcp_message` for server `botcito` in `session.rs`: `initialize`, `tools/list` (remember, forget with schemas), `tools/call` through `pet_data`, error replies for anything else; emit a memory-change event. Verify by replaying the 1.1 fixture in a session test.
-- [ ] 4.3 Render `mcp__botcito__*` tool uses as memory notices instead of tool cards. Verify: fixture replay shows a notice event, not a tool card.
+- [x] 4.1 Add `--mcp-config` and `--allowedTools` for the Botcito server only in non-temporary sessions, and the `--disallowedTools` deny rules (or the permission-handler fallback from 1.2) in all sessions. Verify with `launch_args` tests for temporary and normal sessions.
+- [x] 4.2 Handle `mcp_message` for server `botcito` in `session.rs`: `initialize`, `tools/list` (remember, forget with schemas), `tools/call` through `pet_data`, error replies for anything else; emit a memory-change event. Verify by replaying the 1.1 fixture in a session test.
+- [x] 4.3 Render `mcp__botcito__*` tool uses as memory notices instead of tool cards. Verify: fixture replay shows a notice event, not a tool card.
 
 ## 5. Chat
 

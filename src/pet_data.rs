@@ -165,6 +165,25 @@ pub enum Refusal {
     Duplicate,
 }
 
+/// A change to a pet's memory made during a conversation (shown in the chat
+/// with Undo).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryChange {
+    /// Data id of the pet.
+    pub pet: String,
+    pub kind: MemoryChangeKind,
+    /// The line saved or removed, with its date.
+    pub line: MemoryLine,
+    /// Where the line was (forgotten) or was put (saved).
+    pub position: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryChangeKind {
+    Saved,
+    Forgotten,
+}
+
 /// What a `forget` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forgot {
