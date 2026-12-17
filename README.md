@@ -115,7 +115,7 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_FAKE_CLAUDE_VERSION` | Pretend `claude --version` printed this, e.g. `2.1.100` shows the "needs an update" card. |
 | `BOTCITO_CHAT_SEND` | Send this message as soon as the chat opens (scripted UI tests and screenshots). |
 | `BOTCITO_CHAT_DRAFT` | Start with this text in the input, e.g. `/con` to show the command list. |
-| `BOTCITO_CHAT_ACTIONS` | Comma-separated actions run when the chat opens: `new`, `temporary`, `history` (open the list), `terminal` (Continue in terminal). |
+| `BOTCITO_CHAT_ACTIONS` | Comma-separated actions run when the chat opens: `new`, `temporary`, `history` (open the list), `terminal` (Continue in terminal), `model-menu` and `mode-menu` (open those pickers). |
 | `BOTCITO_SLOWMO=8` | Stretch the chat window's open and close transitions. |
 | `BOTCITO_ALLOW_SECOND_INSTANCE=1` | Start even when another Botcito is running. Pair it with a temporary `APPDATA` so the two never share settings, memory or sessions. |
 
