@@ -329,5 +329,12 @@
   "settings.auto_wake": "{list} (minutes), or 0 for never",
   "settings.drag_max_fps": "{list}, or 0 for no limit",
   "settings.idle_mode": "\"still\" or \"floating\"",
-  "settings.yes_no": "true or false"
+  "settings.yes_no": "true or false",
+  "plugin_error.code": "plugin.wasm is not valid: {error}",
+  "plugin_error.imports": "its code asks for something from outside ({name}), and plugins can't have that",
+  "plugin_error.export": "its code does not have \"{name}\" as Botcito needs it",
+  "plugin_failure.too_slow": "it took too long to answer",
+  "plugin_failure.crashed": "its code failed: {error}",
+  "plugin_failure.answer": "it answered with something that is not valid ({what})",
+  "plugin_failure.action": "it asked for an animation that does not exist: \"{name}\""
 }

@@ -11,9 +11,9 @@ Approved by the owner on 2026-12-17, with WebAssembly and without a confirmation
 
 ## 2. Running a plugin
 
-- [ ] 2.1 Add `crates/action-plugin` with the data types, the trait and the exports (design D4). Verify: unit tests that write and read each type, and a minimal plugin that builds for WebAssembly.
-- [ ] 2.2 Add `src/interactions/` with loading, calls and limits on `wasmi` (design D1, D4). Verify with small hostile modules: endless loop, crash, too much memory, an import, a missing export, a pointer outside its memory, a list that is too long.
-- [ ] 2.3 Check every answer and guarantee the end (design D3). Verify with unit tests for each of the 7 rules, with `NaN`, infinite and very large values, and a random plugin over every monitor layout of the existing tests: the body is never outside the area.
+- [x] 2.1 Add `crates/action-plugin` with the data types, the trait and the exports (design D4). Verify: unit tests that write and read each type, and a minimal plugin that builds for WebAssembly.
+- [x] 2.2 Add `src/interactions/` with loading, calls and limits on `wasmi` (design D1, D4). Verify with small hostile modules: endless loop, crash, too much memory, an import, a missing export, a pointer outside its memory, a list that is too long.
+- [x] 2.3 Check every answer and guarantee the end (design D3). Verify with unit tests for each of the 7 rules, with `NaN`, infinite and very large values, and a random plugin over every monitor layout of the existing tests: the body is never outside the area.
 - [ ] 2.4 One overlay view that draws any plugin's list. Verify: screenshots of both modes next to today's.
 
 ## 3. The two plugins

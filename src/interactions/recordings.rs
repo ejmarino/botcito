@@ -6,8 +6,8 @@
 //! `BOTCITO_RECORD=1 cargo test recordings` writes the files again. Only do it
 //! when a mode is meant to change.
 
-use super::Play;
 use super::view::start_data;
+use super::{Native, Play};
 use crate::monitors::testing::{mon, owner};
 use crate::monitors::{Layout, PetShape};
 use action_plugin::{Circle, Drawing, End, Input, Interaction, Rng, Settings, Shape, Start, Step};
@@ -362,12 +362,13 @@ fn run(
             button,
             keys,
         };
-        let step = play.tick(&input);
+        let step = play.tick(&input).unwrap();
         let (w, h) = script.shape.window(step.scale);
         let b = script.shape.body_in((w as f32, h as f32));
         center = (step.pos.0 + (b.0 + b.2) / 2., step.pos.1 + (b.1 + b.3) / 2.);
         // The screen is drawn every other step, a bit later.
-        let drawn = (n % 2 == 0).then(|| play.draw(time + 0.003, script.layout.0[0].scale));
+        let drawn =
+            (n % 2 == 0).then(|| play.draw(time + 0.003, script.layout.0[0].scale).unwrap());
         see(&input, &step, drawn.as_ref());
         if step.end.is_some() {
             break;
@@ -441,11 +442,11 @@ fn check(id: &str, scripts: Vec<Script>, make: &dyn Fn(Start) -> Box<dyn Play>) 
 }
 
 fn slingshot(start: Start) -> Box<dyn Play> {
-    Box::new(crate::slingshot::Slingshot::start(start))
+    Box::new(Native(crate::slingshot::Slingshot::start(start)))
 }
 
 fn catch_me(start: Start) -> Box<dyn Play> {
-    Box::new(crate::stalked::CatchMe::start(start))
+    Box::new(Native(crate::stalked::CatchMe::start(start)))
 }
 
 #[test]

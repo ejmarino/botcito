@@ -2,11 +2,16 @@
 //! for a while. Botcito owns the window, the mouse and the end; the interaction
 //! says where the assistant goes and what to draw.
 
+mod guard;
+// Used from the next step on.
+#[allow(dead_code)]
+mod runtime;
 mod view;
 
 #[cfg(test)]
 mod recordings;
 
+pub use runtime::Failure;
 #[cfg(debug_assertions)]
 pub use view::FakeMouse;
 pub use view::{Launch, open};
@@ -16,20 +21,28 @@ use std::time::Duration;
 
 /// A running interaction.
 pub trait Play {
-    fn tick(&mut self, input: &Input) -> Step;
-    fn draw(&mut self, time: f64, scale: f32) -> Drawing;
+    fn tick(&mut self, input: &Input) -> Result<Step, Failure>;
+    fn draw(&mut self, time: f64, scale: f32) -> Result<Drawing, Failure>;
 }
 
-impl<T: Interaction> Play for T {
-    fn tick(&mut self, input: &Input) -> Step {
-        Interaction::tick(self, input)
+/// An interaction inside this program.
+pub struct Native<T>(pub T);
+
+impl<T: Interaction> Play for Native<T> {
+    fn tick(&mut self, input: &Input) -> Result<Step, Failure> {
+        Ok(self.0.tick(input))
     }
 
-    fn draw(&mut self, time: f64, scale: f32) -> Drawing {
+    fn draw(&mut self, time: f64, scale: f32) -> Result<Drawing, Failure> {
         let mut out = Drawing::default();
-        Interaction::draw(self, time, scale, &mut out);
-        out
+        self.0.draw(time, scale, &mut out);
+        Ok(out)
     }
+}
+
+/// An interaction was stopped because it went wrong.
+fn failed(id: &str, why: Failure, _: &mut gpui::App) {
+    eprintln!("botcito: the interaction \"{id}\" failed: {why:?}");
 }
 
 /// How the user can grab the assistant while an interaction runs.

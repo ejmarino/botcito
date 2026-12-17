@@ -357,6 +357,11 @@ impl Recipes {
         &self.by_action[action.index()]
     }
 
+    /// The recipe of an action by its name, and whether it follows the speed.
+    pub fn named(&self, name: &str) -> Option<(&Recipe, bool)> {
+        Action::from_name(name).map(|a| (self.get(a), a.speed_driven()))
+    }
+
     pub(crate) fn set(&mut self, action: Action, recipe: Recipe) {
         self.by_action[action.index()] = recipe;
     }

@@ -1,13 +1,14 @@
 //! The overlay of a running interaction: it reads the mouse and the keys, asks
 //! the interaction where the assistant is and what to draw, and draws it.
 
-use super::{Grab, Play};
+use super::guard::Guard;
+use super::{Failure, Grab, Play};
 use crate::app::AppState;
-use crate::monitors::{Extent, PetShape, Travel};
+use crate::monitors::{Layout, PetShape, Travel};
 use crate::overlay::{self, Catcher, Outcome};
 use crate::pet::Pet;
 use crate::platform::{self, Handle, Rect};
-use action_plugin::{Assistant, Circle, Color, End, Input, Line, Settings, Shape, Start, Step};
+use action_plugin::{Assistant, Circle, Color, End, Input, Line, Settings, Shape, Start};
 use gpui::{
     App, BoxShadow, Context, Div, Hsla, IntoElement, ParentElement, PathBuilder, Render, Styled,
     Task, Window, canvas, div, hsla, img, point, px,
@@ -70,49 +71,55 @@ pub fn start_data(
     }
 }
 
-/// Opens the overlay with the interaction that `make` creates.
+/// Starts the interaction that `make` creates and opens its overlay. Nothing
+/// opens if it fails.
 pub fn open(
     launch: Launch,
+    id: String,
     grab: Grab,
     settings: Settings,
-    make: impl FnOnce(Start) -> Box<dyn Play> + 'static,
+    make: impl FnOnce(&Start) -> Result<Box<dyn Play>, Failure>,
     cx: &mut App,
-) {
+) -> Result<(), Failure> {
     let state = cx.global::<AppState>();
     let shape = state.pet_shape();
-    let max_fps = state.prefs().drag_max_fps;
-    let range = state.config.slingshot_range;
-    let travel = state.layout.travel(range, shape.body_at(launch.pet_rect));
+    let body = shape.body_at(launch.pet_rect);
+    let travel = state.layout.travel(state.config.slingshot_range, body);
+    let start = start_data(
+        &travel,
+        shape,
+        launch.pet.area,
+        launch.pet_rect,
+        launch.cursor,
+        scale_near(&state.layout, body.center()),
+        fastrand::u32(..),
+        state.prefs().drag_max_fps,
+        settings,
+    );
+    let play = make(&start)?;
     overlay::open(travel.overlay, cx, move |window, cx| {
-        let start = start_data(
-            &travel,
-            shape,
-            launch.pet.area,
-            launch.pet_rect,
-            launch.cursor,
-            window.scale_factor(),
-            fastrand::u32(..),
-            max_fps,
-            settings,
-        );
-        InteractionView::new(launch, grab, start, make, window, cx)
+        InteractionView::new(launch, id, grab, start, play, window, cx)
     });
+    Ok(())
+}
+
+/// Scale of the monitor under the point, or of the closest one.
+fn scale_near(layout: &Layout, p: (f32, f32)) -> f32 {
+    layout.monitor_at(p).map_or(1., |m| m.scale)
 }
 
 pub struct InteractionView {
+    id: String,
     play: Box<dyn Play>,
+    /// What the interaction answers goes through here.
+    guard: Guard,
     pet: Rc<Pet>,
     pet_handle: Handle,
     pet_hidden: bool,
-    shape: PetShape,
     grab: Grab,
     catcher: Catcher,
     /// Screen rectangle of the overlay.
     area: Rect,
-    /// Where the assistant is, and its size and body there.
-    now: Step,
-    win: (f32, f32),
-    body: (f32, f32, f32, f32),
     /// Monitor change the overlay was opened after.
     layout_gen: u64,
     started: Instant,
@@ -130,9 +137,10 @@ pub struct InteractionView {
 impl InteractionView {
     fn new(
         launch: Launch,
+        id: String,
         grab: Grab,
         start: Start,
-        make: impl FnOnce(Start) -> Box<dyn Play>,
+        play: Box<dyn Play>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -147,27 +155,17 @@ impl InteractionView {
                 }
             }
         });
-        let craft = start.craft();
-        let shape = PetShape {
-            body: start.assistant.body,
-            size: start.assistant.size,
-        };
         let now = Instant::now();
         Self {
+            id,
+            play,
+            guard: Guard::new(&start),
             pet: launch.pet,
             pet_handle: launch.pet_handle,
             pet_hidden: false,
-            shape,
             grab,
             catcher: Catcher::new(window),
             area: start.travel.overlay,
-            now: Step {
-                // Until the interaction says otherwise.
-                in_hand: true,
-                ..Step::at(&craft, "rest", 0.)
-            },
-            win: craft.win,
-            body: craft.body,
             layout_gen: cx.global::<AppState>().layout_gen,
             started: now,
             last_tick: now,
@@ -178,15 +176,8 @@ impl InteractionView {
             anchor: start.cursor,
             #[cfg(debug_assertions)]
             frames: Vec::new(),
-            play: make(start),
             _ticker: ticker,
         }
-    }
-
-    /// The body where the assistant is now, overlay px.
-    fn body_now(&self) -> Extent {
-        let (l, t, r, b) = self.body;
-        Extent::new(l, t, r, b).moved(self.now.pos.0, self.now.pos.1)
     }
 
     /// The mouse in overlay px, its button and the keys of the interactions.
@@ -196,12 +187,12 @@ impl InteractionView {
             let t = self.started.elapsed();
             return match fake {
                 FakeMouse::Pull((x, y)) => {
-                    let sf = self.now.scale;
+                    let sf = self.guard.now.scale;
                     let at = (self.anchor.0 + x * sf, self.anchor.1 + y * sf);
                     (at, t <= fake_hold(), true)
                 }
                 FakeMouse::Near((x, y)) if t < Duration::from_secs(3) => {
-                    let c = self.body_now().center();
+                    let c = self.guard.body().center();
                     ((c.0 + x, c.1 + y), false, true)
                 }
                 FakeMouse::Near(_) => ((-1e6, -1e6), false, true),
@@ -245,31 +236,33 @@ impl InteractionView {
         // A new press on the assistant grabs it. The overlay only stops letting
         // clicks through while the cursor is over it, so that press is not
         // delivered to the window underneath.
-        if !self.now.in_hand {
-            let b = self.body_now();
+        if !self.guard.now.in_hand {
+            let b = self.guard.body();
             let enabled = now.duration_since(self.started) >= self.grab.after;
-            let pad = self.grab.margin * self.now.scale;
+            let pad = self.grab.margin * self.guard.now.scale;
             let body = (b.l, b.t, b.r, b.b);
             if let Some(cursor) = self.catcher.check_if(enabled, self.area, body, pad) {
-                let (x, y) = self.screen_pos(self.now.pos);
+                let (x, y) = self.screen_pos(self.guard.now.pos);
                 self.finish(Outcome::Caught { x, y, cursor }, window, cx);
                 return false;
             }
         }
 
         let (cursor, button, keys) = self.mouse(cx);
-        let step = self.play.tick(&Input {
+        let input = Input {
             time: now.duration_since(self.started).as_secs_f64(),
             dt,
             cursor,
             button,
             keys,
-        });
-        if step.scale != self.now.scale {
-            let (w, h) = self.shape.window(step.scale);
-            self.win = (w as f32, h as f32);
-            self.body = self.shape.body_in(self.win);
+        };
+        let known = |action: &str| self.pet.recipes.named(action).is_some();
+        let answer = self.play.tick(&input);
+        if let Err(e) = answer.and_then(|step| self.guard.take(&input, step, known)) {
+            self.fail(e, window, cx);
+            return false;
         }
+        let step = &self.guard.now;
         let (x, y) = self.screen_pos(step.pos);
         let outcome = step.end.map(|end| match end {
             End::Cancelled => Outcome::Cancelled,
@@ -281,13 +274,20 @@ impl InteractionView {
                 home: Some(self.screen_pos((hx, hy))),
             },
         });
-        self.now = step;
         if let Some(outcome) = outcome {
             self.finish(outcome, window, cx);
             return false;
         }
         cx.notify();
         true
+    }
+
+    /// The interaction failed: the assistant rests at its last good place.
+    fn fail(&mut self, why: Failure, window: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.screen_pos(self.guard.now.pos);
+        self.finish(Outcome::Settled { x, y }, window, cx);
+        let id = self.id.clone();
+        cx.defer(move |cx| super::failed(&id, why, cx));
     }
 
     fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
@@ -348,30 +348,38 @@ fn fake_hold() -> Duration {
 
 /// The frame of an action `progress` into it.
 fn frame_of(pet: &Pet, action: &str, progress: f64) -> (usize, usize) {
-    let Some(action) = crate::recipes::Action::from_name(action) else {
+    let Some((r, follows_speed)) = pet.recipes.named(action) else {
         return (0, 0);
     };
-    let r = pet.recipes.get(action);
-    let col = if action.speed_driven() {
+    let progress = progress.clamp(0., 1e9);
+    let col = if follows_speed {
         r.cycle(progress as usize)
     } else {
-        r.frame(Duration::from_secs_f64(progress.max(0.)), None).0
+        r.frame(Duration::from_secs_f64(progress), None).0
     };
     (r.row, col)
 }
 
 impl Render for InteractionView {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         #[cfg(debug_assertions)]
-        self.frames.push((now, self.now.in_hand));
+        self.frames.push((now, self.guard.now.in_hand));
         let sf = window.scale_factor();
         let time = now.duration_since(self.started).as_secs_f64();
-        let mut shapes = self.play.draw(time, sf).0;
-        if !shapes.contains(&Shape::Assistant) {
-            shapes.push(Shape::Assistant);
-        }
-
+        let drawing = self.play.draw(time, sf);
+        let shapes = match drawing.and_then(|d| self.guard.check_drawing(d)) {
+            Ok(d) if !self.finished => d.0,
+            // One last picture, with the assistant alone.
+            Ok(_) => vec![Shape::Assistant],
+            Err(e) => {
+                if !self.finished {
+                    self.finished = true;
+                    cx.defer_in(window, |this, window, cx| this.fail(e, window, cx));
+                }
+                vec![Shape::Assistant]
+            }
+        };
         let mut root = div().size_full().relative();
         let mut lines: Vec<Line> = Vec::new();
         for shape in shapes {
@@ -385,14 +393,15 @@ impl Render for InteractionView {
             root = match shape {
                 Shape::Circle(c) => root.child(circle(&c, sf)),
                 _ => {
-                    let (r, c) = frame_of(&self.pet, &self.now.action, self.now.progress);
+                    let (now, win) = (&self.guard.now, self.guard.win);
+                    let (r, c) = frame_of(&self.pet, &now.action, now.progress);
                     root.child(
                         img(self.pet.frame(r, c).image.clone())
                             .absolute()
-                            .left(px(self.now.pos.0 / sf))
-                            .top(px(self.now.pos.1 / sf))
-                            .w(px(self.win.0 / sf))
-                            .h(px(self.win.1 / sf)),
+                            .left(px(now.pos.0 / sf))
+                            .top(px(now.pos.1 / sf))
+                            .w(px(win.0 / sf))
+                            .h(px(win.1 / sf)),
                     )
                 }
             };

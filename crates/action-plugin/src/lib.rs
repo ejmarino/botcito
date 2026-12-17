@@ -6,6 +6,8 @@
 //! multiplied by a scale: the one of the assistant's monitor for what moves,
 //! the one of the overlay for what is only drawn.
 
+pub mod abi;
+pub mod exports;
 pub mod math;
 mod shapes;
 

@@ -363,6 +363,11 @@ impl Travel {
         self.monitors.iter().find(|m| m.full.holds(p))
     }
 
+    /// Display scales of the monitors.
+    pub fn scales(&self) -> impl Iterator<Item = f32> + '_ {
+        self.monitors.iter().map(|m| m.scale)
+    }
+
     /// Display scale of the monitor under the point.
     pub fn scale_at(&self, p: (f32, f32)) -> Option<f32> {
         self.monitor_at(p).map(|m| m.scale)
@@ -739,6 +744,18 @@ pub mod testing {
     pub fn corner() -> Layout {
         Layout(vec![mon(0, 0, 1920, 1080), mon(1920, 1080, 3840, 2160)])
     }
+
+    pub fn layouts() -> Vec<Layout> {
+        vec![
+            one(),
+            owner(),
+            stacked(),
+            l_shape(),
+            gap(1),
+            corner(),
+            left_and_above(),
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -992,15 +1009,7 @@ mod tests {
     fn random_walks_never_leave_the_travel_area() {
         let mut rng = fastrand::Rng::with_seed(7);
         let mut rnd = |lo: f32, hi: f32| lo + rng.f32() * (hi - lo);
-        for l in [
-            one(),
-            owner(),
-            stacked(),
-            l_shape(),
-            gap(1),
-            corner(),
-            left_and_above(),
-        ] {
+        for l in layouts() {
             let a = all(&l);
             let mut b = Extent::new(700.3, 300.7, 807.5, 442.3);
             for i in 0..4000 {

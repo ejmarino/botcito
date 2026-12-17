@@ -1109,11 +1109,15 @@ fn start_interaction(what: Press, launch: Launch, cx: &mut App) {
         )
     };
     let settings = Settings(settings.as_object().cloned().unwrap_or_default());
-    let make: fn(action_plugin::Start) -> Box<dyn interactions::Play> = match what {
-        Press::Slingshot => |s| Box::new(crate::slingshot::Slingshot::start(s)),
-        _ => |s| Box::new(crate::stalked::CatchMe::start(s)),
+    let make = |s: &action_plugin::Start| -> Result<Box<dyn interactions::Play>, _> {
+        use interactions::Native;
+        let start = s.clone();
+        Ok(match what {
+            Press::Slingshot => Box::new(Native(crate::slingshot::Slingshot::start(start))),
+            _ => Box::new(Native(crate::stalked::CatchMe::start(start))),
+        })
     };
-    interactions::open(launch, grab, settings, make, cx);
+    let _ = interactions::open(launch, format!("{what:?}"), grab, settings, make, cx);
 }
 
 /// What decides whether the pet may follow the mouse at all.
