@@ -92,6 +92,8 @@ pub struct Config {
     pub pet_dir: Option<PathBuf>,
     /// Id of the bundled pet used when `pet_dir` is `None` (e.g. `"otto"`, `"gesia"`).
     pub bundled_pet: String,
+    /// The user's folder of assistants. `None` is `%USERPROFILE%\.codex\pets`.
+    pub assistants_dir: Option<PathBuf>,
     /// Pet size relative to the native 192x208 cell.
     pub scale: f32,
     /// Seconds without interaction before the pet falls asleep.
@@ -166,6 +168,7 @@ impl Default for Config {
         Self {
             pet_dir: None,
             bundled_pet: crate::pet::DEFAULT_BUNDLED.to_string(),
+            assistants_dir: None,
             scale: 0.7,
             sleep_after_secs: 120,
             blink_every_secs: 5,
@@ -280,6 +283,24 @@ mod tests {
         assert!(cfg.gaze_follow);
         assert_eq!(cfg.auto_wake_minutes, 15);
         assert!(AUTO_WAKE_CHOICES.contains(&cfg.auto_wake_minutes));
+    }
+
+    #[test]
+    fn old_files_select_the_same_assistant() {
+        let load = |text: &str| Config::from_json(text).unwrap();
+        let bundled = load(r#"{"bundled_pet":"gesia","scale":0.5}"#);
+        assert_eq!(
+            (bundled.bundled_pet.as_str(), &bundled.pet_dir),
+            ("gesia", &None)
+        );
+        assert_eq!(bundled.assistants_dir, None);
+        let folder = load(r#"{"pet_dir":"D:\\pets\\mine","bundled_pet":"otto"}"#);
+        assert_eq!(folder.pet_dir, Some(PathBuf::from("D:\\pets\\mine")));
+        let cfg = Config {
+            assistants_dir: Some("D:\\pets".into()),
+            ..folder
+        };
+        assert_eq!(load(&serde_json::to_string(&cfg).unwrap()), cfg);
     }
 
     #[test]

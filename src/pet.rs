@@ -1,10 +1,11 @@
 //! Loading codex-pet packages (`pet.json` + spritesheet). See `docs/codex-pet-format.md`.
 
-use crate::recipes::{FILE, Recipes, Source};
-use anyhow::{Context as _, Result, bail};
+use crate::i18n::Message;
+use crate::recipes::{FILE, Recipes, Source, Which};
 use gpui::RenderImage;
 use image::{Frame, ImageBuffer, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,47 +32,108 @@ pub mod row {
     pub const REVIEW: usize = 8;
 }
 
-/// Pets embedded in the binary:
-/// `(id, pet.json, spritesheet, personality.md, animations.json)`.
-/// The first one is the default.
-const BUNDLED: &[(&str, &str, &[u8], &str, &str)] = &[
-    (
-        "otto",
-        include_str!("../assets/pets/otto/pet.json"),
-        include_bytes!("../assets/pets/otto/spritesheet.webp"),
-        include_str!("../assets/pets/otto/personality.md"),
-        include_str!("../assets/pets/otto/animations.json"),
-    ),
-    (
-        "gesia",
-        include_str!("../assets/pets/gesia/pet.json"),
-        include_bytes!("../assets/pets/gesia/spritesheet.webp"),
-        include_str!("../assets/pets/gesia/personality.md"),
-        include_str!("../assets/pets/gesia/animations.json"),
-    ),
-];
-
 /// Optional file in a pet package with the default personality.
 pub const PERSONALITY_SEED_FILE: &str = "personality.md";
-
-/// Ids of the bundled pets, default first.
-pub fn bundled_ids() -> impl Iterator<Item = &'static str> {
-    BUNDLED.iter().map(|(id, _, _, _, _)| *id)
-}
 
 /// Id of the default bundled pet.
 pub const DEFAULT_BUNDLED: &str = "otto";
 
-#[derive(Debug, Deserialize)]
+/// The folder with the bundled pets, one subfolder each, next to the program.
+pub fn bundled_dir() -> PathBuf {
+    #[cfg(test)]
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    #[cfg(not(test))]
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    dir.join("pets")
+}
+
+/// `pet.json`.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Manifest {
+pub struct Manifest {
     id: Option<String>,
     display_name: Option<String>,
     description: Option<String>,
     spritesheet_path: Option<String>,
     /// codex-pet atlas version (absent or 1 = v1, 2 = v2). Only a hint: the
     /// image decides whether look poses are used.
-    sprite_version_number: Option<u32>,
+    pub sprite_version_number: Option<u32>,
+}
+
+impl Manifest {
+    pub fn parse(json: &str) -> Result<Manifest, PetError> {
+        serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| PetError::Json {
+            line: e.line(),
+            column: e.column(),
+        })
+    }
+
+    /// Reads the `pet.json` of a pet folder.
+    pub fn read(dir: &Path) -> Result<Manifest, PetError> {
+        let path = dir.join("pet.json");
+        let json = std::fs::read_to_string(&path).map_err(|e| PetError::file(&path, e))?;
+        Self::parse(&json)
+    }
+
+    /// The spritesheet, relative to the pet folder.
+    pub fn sheet(&self) -> &str {
+        self.spritesheet_path
+            .as_deref()
+            .unwrap_or("spritesheet.webp")
+    }
+
+    /// The id, unless it is missing or blank.
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref().filter(|i| !i.trim().is_empty())
+    }
+
+    pub fn display_name(&self) -> Option<&str> {
+        self.display_name.as_deref().or(self.id())
+    }
+}
+
+/// Why a pet can't be loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PetError {
+    Missing(String),
+    Unreadable { file: String, error: String },
+    Json { line: usize, column: usize },
+    NotAPicture,
+    SheetSize { w: u32, h: u32 },
+    NoIdleFrames,
+}
+
+impl PetError {
+    fn file(path: &Path, e: std::io::Error) -> PetError {
+        let file = path.display().to_string();
+        match e.kind() {
+            ErrorKind::NotFound => PetError::Missing(file),
+            _ => PetError::Unreadable {
+                file,
+                error: e.to_string(),
+            },
+        }
+    }
+
+    pub fn message(&self) -> Message {
+        match self {
+            PetError::Missing(file) => Message::new("pet_error.missing").arg("file", file),
+            PetError::Unreadable { file, error } => Message::new("pet_error.unreadable")
+                .arg("file", file)
+                .arg("error", error),
+            PetError::Json { line, column } => Message::new("pet_error.json")
+                .arg("line", line)
+                .arg("column", column),
+            PetError::NotAPicture => Message::new("pet_error.not_a_picture"),
+            PetError::SheetSize { w, h } => {
+                Message::new("pet_error.sheet_size").arg("w", w).arg("h", h)
+            }
+            PetError::NoIdleFrames => Message::new("pet_error.no_idle_frames"),
+        }
+    }
 }
 
 /// Which frame of a pet to show: a cell of the standard rows, or a look pose.
@@ -94,6 +156,8 @@ pub struct PetFrame {
     pub runs_with_shadow: Vec<Run>,
 }
 
+/// A loaded pet. The pictures are shared, so a clone with other recipes is cheap.
+#[derive(Clone)]
 pub struct Pet {
     pub id: String,
     pub display_name: String,
@@ -101,12 +165,12 @@ pub struct Pet {
     /// Text of the package's optional `personality.md`.
     pub personality_file: Option<String>,
     /// `rows[row][col]`; each row only holds its non-empty leading cells.
-    pub rows: Vec<Vec<PetFrame>>,
+    pub rows: Arc<Vec<Vec<PetFrame>>>,
     /// The 16 look poses of a v2 atlas, indexed by direction (0 = up,
     /// clockwise). `None` unless all 16 cells are drawn.
-    pub look: Option<Box<[PetFrame; LOOK_DIRS]>>,
+    pub look: Option<Arc<[PetFrame; LOOK_DIRS]>>,
     /// First idle frame, RGBA, used for the tray icon.
-    pub icon_source: RgbaImage,
+    pub icon_source: Arc<RgbaImage>,
     /// Bounding box of the solid body in the first idle frame, cell pixels
     /// `(x0, y0, x1, y1)`, end exclusive. Used for collisions.
     pub body: (u32, u32, u32, u32),
@@ -115,82 +179,102 @@ pub struct Pet {
     /// Animation recipes: built-in defaults with the pet's `animations.json`
     /// files layered on top.
     pub recipes: Recipes,
+    /// The package's `animations.json`, as it was when the pet was loaded.
+    own_recipes: Source,
 }
 
-/// Reads an optional recipe file for layering.
-fn recipe_source(label: String, path: &Path) -> Source {
-    let text = match std::fs::read_to_string(path) {
+/// Reads an optional text file: `Ok(None)` when it is not there.
+pub fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
         Ok(t) => Ok(Some(t)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
-    };
-    Source { label, text }
-}
-
-/// The pet's user data folder, where the owner may put an `animations.json`
-/// that overrides the package's. Tests never read the real one.
-fn user_data_dir(data_id: &str) -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
     }
-    Some(crate::pet_data::PetData::open(data_id).dir().to_path_buf())
 }
 
 impl Pet {
-    /// A bundled pet by id; unknown ids fall back to the default pet.
+    /// The copy of the default pet inside the program, for when no pet can be
+    /// loaded: without one there would be nothing to show or click.
+    pub fn built_in() -> Pet {
+        let mut pet = Self::from_parts(
+            include_str!("../assets/pets/otto/pet.json"),
+            include_bytes!("../assets/pets/otto/spritesheet.webp"),
+            DEFAULT_BUNDLED,
+        )
+        .expect("the built-in pet is valid");
+        pet.personality_file = Some(include_str!("../assets/pets/otto/personality.md").into());
+        pet.own_recipes.text = Ok(Some(
+            include_str!("../assets/pets/otto/animations.json").into(),
+        ));
+        pet.with_user_recipes()
+    }
+
+    /// A bundled pet, by id.
+    #[cfg(test)]
     pub fn bundled(id: &str) -> Pet {
-        let (bid, json, sheet, personality, animations) = BUNDLED
-            .iter()
-            .find(|(i, _, _, _, _)| *i == id)
-            .unwrap_or(&BUNDLED[0]);
-        let mut pet = Self::from_parts(json, sheet, bid).expect("bundled pet is valid");
-        pet.personality_file = Some(personality.to_string());
-        let user = user_data_dir(&pet.data_id());
-        let package = Source {
-            label: format!("{FILE} (bundled {bid})"),
-            text: Ok(Some(animations.to_string())),
-        };
-        pet.load_recipes(vec![package], user.as_deref());
-        pet
+        Pet::load_dir(&bundled_dir().join(id)).unwrap()
     }
 
-    /// Display name of a bundled pet, read from its `pet.json`.
-    pub fn bundled_display_name(id: &str) -> String {
-        BUNDLED
-            .iter()
-            .find(|(i, _, _, _, _)| *i == id)
-            .and_then(|(_, json, _, _, _)| serde_json::from_str::<Manifest>(json).ok())
-            .and_then(|m| m.display_name)
-            .unwrap_or_else(|| id.to_string())
-    }
-
-    /// Personality seed of a bundled pet, without decoding its spritesheet.
-    pub fn bundled_personality(id: &str) -> String {
-        BUNDLED
-            .iter()
-            .find(|(i, _, _, _, _)| *i == id)
-            .map(|(_, _, _, p, _)| p.trim().to_string())
-            .unwrap_or_default()
-    }
-
-    pub fn load_dir(dir: &Path) -> Result<Pet> {
-        let mut pet = Self::load_package(dir)?;
-        let user = user_data_dir(&pet.data_id());
-        let package = recipe_source(format!("{} (pet folder)", FILE), &dir.join(FILE));
-        pet.load_recipes(vec![package], user.as_deref());
-        Ok(pet)
-    }
-
-    /// Layers `package` sources, then the user data folder's file, over the
-    /// built-in recipes.
-    fn load_recipes(&mut self, mut sources: Vec<Source>, user_dir: Option<&Path>) {
-        if let Some(dir) = user_dir {
-            sources.push(recipe_source(
-                format!("{} (user folder)", FILE),
-                &dir.join(FILE),
-            ));
+    /// Otto's pictures, with or without the look poses, and `own` as its
+    /// `animations.json`.
+    #[cfg(test)]
+    pub fn for_tests(own: Option<&str>, has_look: bool) -> Pet {
+        static OTTO: std::sync::OnceLock<Pet> = std::sync::OnceLock::new();
+        let mut pet = OTTO.get_or_init(|| Pet::bundled(DEFAULT_BUNDLED)).clone();
+        if !has_look {
+            pet.look = None;
         }
-        self.recipes = Recipes::resolve(self.has_look(), &self.row_counts(), &sources);
+        pet.own_recipes.text = Ok(own.map(str::to_string));
+        pet.with_user_recipes()
+    }
+
+    /// Loads a pet folder, with the user's recipes on top.
+    pub fn load_dir(dir: &Path) -> Result<Pet, PetError> {
+        Ok(Self::load_package(dir)?.with_user_recipes())
+    }
+
+    /// The same pet with the user's `animations.json` as it is now.
+    pub fn with_user_recipes(&self) -> Pet {
+        // Tests never read the real user folder.
+        if cfg!(test) {
+            return self.with_recipes_in(None);
+        }
+        self.with_recipes_in(Some(self.data().dir()))
+    }
+
+    pub(crate) fn with_recipes_in(&self, user_dir: Option<&Path>) -> Pet {
+        let mut sources = vec![self.own_recipes.clone()];
+        sources.extend(user_dir.map(crate::recipe_copy::user_source));
+        Pet {
+            recipes: Recipes::resolve(self.has_look(), &self.row_counts(), &sources),
+            ..self.clone()
+        }
+    }
+
+    /// The same pet without the user's file.
+    pub fn original(&self) -> Pet {
+        self.with_recipes_in(None)
+    }
+
+    /// The package's `animations.json` can't be used at all.
+    pub fn own_recipes_broken(&self) -> bool {
+        use crate::recipes::What;
+        self.original().recipes.warnings.iter().any(|w| {
+            !matches!(
+                w.what,
+                What::UnknownField(_) | What::UnknownAction(_) | What::Action { .. }
+            )
+        })
+    }
+
+    /// The pet's personality, memory and recipes of the user.
+    pub fn data(&self) -> crate::pet_data::PetData {
+        crate::pet_data::PetData::open(&self.data_id())
+    }
+
+    /// Whether both show the very same loaded pictures.
+    pub fn same_pictures(&self, other: &Pet) -> bool {
+        Arc::ptr_eq(&self.rows, &other.rows)
     }
 
     /// Drawn cells of each row, rows 0-10 (look rows count 8 when present).
@@ -203,19 +287,12 @@ impl Pet {
         counts
     }
 
-    /// `pet.json`, the spritesheet and `personality.md` of a pet folder.
-    fn load_package(dir: &Path) -> Result<Pet> {
-        let json_path = dir.join("pet.json");
-        let json = std::fs::read_to_string(&json_path)
-            .with_context(|| format!("{} not found", json_path.display()))?;
-        let manifest: Manifest = serde_json::from_str(&json).context("pet.json is not valid")?;
-        let sheet_name = manifest
-            .spritesheet_path
-            .clone()
-            .unwrap_or_else(|| "spritesheet.webp".into());
-        let sheet_path = dir.join(&sheet_name);
-        let bytes = std::fs::read(&sheet_path)
-            .with_context(|| format!("{} not found", sheet_path.display()))?;
+    /// The files of a pet folder.
+    fn load_package(dir: &Path) -> Result<Pet, PetError> {
+        let path = dir.join("pet.json");
+        let json = std::fs::read_to_string(&path).map_err(|e| PetError::file(&path, e))?;
+        let sheet = dir.join(Manifest::parse(&json)?.sheet());
+        let bytes = std::fs::read(&sheet).map_err(|e| PetError::file(&sheet, e))?;
         let folder = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -225,6 +302,7 @@ impl Pet {
         pet.personality_file = std::fs::read_to_string(dir.join(PERSONALITY_SEED_FILE))
             .ok()
             .filter(|t| !t.trim().is_empty());
+        pet.own_recipes.text = read_optional(&dir.join(FILE));
         Ok(pet)
     }
 
@@ -243,16 +321,14 @@ impl Pet {
     }
 
     /// `fallback_id` is used when `pet.json` has no `id` (the folder name).
-    fn from_parts(json: &str, sheet: &[u8], fallback_id: &str) -> Result<Pet> {
-        let manifest: Manifest = serde_json::from_str(json).context("pet.json is not valid")?;
+    pub fn from_parts(json: &str, sheet: &[u8], fallback_id: &str) -> Result<Pet, PetError> {
+        let manifest = Manifest::parse(json)?;
         let sheet = image::load_from_memory(sheet)
-            .context("could not decode the spritesheet")?
+            .map_err(|_| PetError::NotAPicture)?
             .into_rgba8();
         let (w, h) = sheet.dimensions();
         if w % CELL_W != 0 || h % CELL_H != 0 || h / CELL_H < MIN_ROWS {
-            bail!(
-                "unexpected spritesheet size {w}x{h} (expected a grid of {CELL_W}x{CELL_H} cells with at least {MIN_ROWS} rows, e.g. 1536x1872)"
-            );
+            return Err(PetError::SheetSize { w, h });
         }
         let cols = w / CELL_W;
         let mut rows = Vec::new();
@@ -269,7 +345,7 @@ impl Pet {
             rows.push(frames);
         }
         if rows[row::IDLE].is_empty() {
-            bail!("the idle row (row 0) is empty");
+            return Err(PetError::NoIdleFrames);
         }
         let look = load_look(&sheet, cols);
         let declared_v2 = manifest.sprite_version_number == Some(2);
@@ -298,22 +374,23 @@ impl Pet {
         if area == 0 {
             (x0, y0, x1, y1) = (0, 0, CELL_W, CELL_H);
         }
-        let id = manifest
-            .id
-            .clone()
-            .filter(|i| !i.trim().is_empty())
-            .unwrap_or_else(|| fallback_id.to_string());
+        let id = manifest.id().unwrap_or(fallback_id).to_string();
         Ok(Pet {
             display_name: manifest.display_name.clone().unwrap_or_else(|| id.clone()),
             description: manifest.description.clone().unwrap_or_default(),
             personality_file: None,
             id,
             recipes: Recipes::defaults(look.is_some()),
-            rows,
+            rows: Arc::new(rows),
             look,
-            icon_source,
+            icon_source: Arc::new(icon_source),
             body: (x0, y0, x1, y1),
             area: area.max(1),
+            own_recipes: Source {
+                file: Which::Assistant,
+                text: Ok(None),
+                base: None,
+            },
         })
     }
 
@@ -348,7 +425,7 @@ impl Pet {
 
     /// Square RGBA icon of `size`x`size` pixels cropped around the idle sprite.
     pub fn icon_rgba(&self, size: u32) -> (Vec<u8>, u32, u32) {
-        let src = &self.icon_source;
+        let src = &*self.icon_source;
         let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
         for (x, y, p) in src.enumerate_pixels() {
             if p[3] > 16 {
@@ -373,7 +450,7 @@ impl Pet {
 }
 
 /// Rows 9-10 as 16 look poses, only when the sheet has them and every cell is drawn.
-fn load_look(sheet: &RgbaImage, cols: u32) -> Option<Box<[PetFrame; LOOK_DIRS]>> {
+fn load_look(sheet: &RgbaImage, cols: u32) -> Option<Arc<[PetFrame; LOOK_DIRS]>> {
     let rows = sheet.height() / CELL_H;
     if rows < LOOK_ROW + 2 || cols < 8 {
         return None;
@@ -388,7 +465,7 @@ fn load_look(sheet: &RgbaImage, cols: u32) -> Option<Box<[PetFrame; LOOK_DIRS]>>
         cells.push(cell);
     }
     let frames: Vec<PetFrame> = cells.into_iter().map(make_frame).collect();
-    frames.try_into().ok().map(Box::new)
+    frames.try_into().ok().map(Arc::new)
 }
 
 fn make_frame(cell: RgbaImage) -> PetFrame {
@@ -494,10 +571,23 @@ fn to_render_image(mut img: RgbaImage) -> Arc<RenderImage> {
 mod tests {
     use super::*;
 
+    const OTTO_JSON: &str = include_str!("../assets/pets/otto/pet.json");
+    const OTTO_SHEET: &[u8] = include_bytes!("../assets/pets/otto/spritesheet.webp");
+
+    /// Every folder in `assets/pets`.
+    fn bundled_ids() -> Vec<String> {
+        let ids: Vec<String> = std::fs::read_dir(bundled_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert!(ids.iter().any(|i| i == DEFAULT_BUNDLED) && ids.len() >= 2);
+        ids
+    }
+
     #[test]
     fn bundled_pets_match_the_codex_layout() {
         for id in bundled_ids() {
-            let pet = Pet::bundled(id);
+            let pet = Pet::bundled(&id);
             assert_eq!(pet.id, id);
             let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
             // v2 art: the idle row has one more frame than the guide's 6.
@@ -508,7 +598,7 @@ mod tests {
 
     #[test]
     fn bundled_sheet_cropped_to_nine_rows_has_no_look() {
-        let src = image::load_from_memory(BUNDLED[0].2).unwrap().into_rgba8();
+        let src = image::load_from_memory(OTTO_SHEET).unwrap().into_rgba8();
         let v1 = imageops::crop_imm(&src, 0, 0, src.width(), MIN_ROWS * CELL_H).to_image();
         let mut bytes = Vec::new();
         v1.write_to(
@@ -516,7 +606,7 @@ mod tests {
             image::ImageFormat::Png,
         )
         .unwrap();
-        let pet = Pet::from_parts(BUNDLED[0].1, &bytes, "otto").unwrap();
+        let pet = Pet::from_parts(OTTO_JSON, &bytes, "otto").unwrap();
         assert!(!pet.has_look());
         assert_eq!(pet.frame_count(row::IDLE), 7);
     }
@@ -524,10 +614,9 @@ mod tests {
     #[test]
     fn bundled_pets_seed_from_their_personality_file() {
         for id in bundled_ids() {
-            let pet = Pet::bundled(id);
+            let pet = Pet::bundled(&id);
             assert!(pet.personality_file.is_some(), "{id}");
             assert!(pet.personality_seed().contains(&pet.display_name), "{id}");
-            assert_eq!(Pet::bundled_personality(id), pet.personality_seed());
         }
     }
 
@@ -538,13 +627,13 @@ mod tests {
             .join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("pet.json"), json).unwrap();
-        std::fs::write(dir.join("spritesheet.webp"), BUNDLED[0].2).unwrap();
+        std::fs::write(dir.join("spritesheet.webp"), OTTO_SHEET).unwrap();
         dir
     }
 
     #[test]
     fn package_without_personality_file_loads_as_before_and_seeds_from_description() {
-        let dir = package("my-pet", BUNDLED[0].1);
+        let dir = package("my-pet", OTTO_JSON);
         let pet = Pet::load_dir(&dir).unwrap();
         assert_eq!(pet.id, "otto");
         assert_eq!(pet.display_name, "Otto");
@@ -569,7 +658,7 @@ mod tests {
     /// A sheet built from the first bundled sheet: `rows` rows, where row
     /// `dst` is a copy of row `src` for each `(dst, src)` in `copies`.
     fn sheet_bytes(rows: u32, copies: &[(u32, u32)], blank: &[(u32, u32)]) -> Vec<u8> {
-        let src = image::load_from_memory(BUNDLED[0].2).unwrap().into_rgba8();
+        let src = image::load_from_memory(OTTO_SHEET).unwrap().into_rgba8();
         let mut out = RgbaImage::new(8 * CELL_W, rows * CELL_H);
         let keep = (src.height() / CELL_H).min(rows);
         let top = imageops::crop_imm(&src, 0, 0, 8 * CELL_W, keep * CELL_H).to_image();
@@ -648,7 +737,7 @@ mod tests {
         use crate::recipes::{Action, Recipes};
         let defaults = Recipes::defaults(true);
         for id in bundled_ids() {
-            let pet = Pet::bundled(id);
+            let pet = Pet::bundled(&id);
             assert!(
                 pet.recipes.warnings.is_empty(),
                 "{id}: {:?}",
@@ -666,14 +755,12 @@ mod tests {
     #[test]
     fn recipe_files_layer_user_over_package_over_defaults() {
         use crate::recipes::{Action, default_recipe};
-        let dir = package("recipe-pet", BUNDLED[0].1);
+        let dir = package("recipe-pet", OTTO_JSON);
         let user = dir.parent().unwrap().join("user");
         std::fs::create_dir_all(&user).unwrap();
         let load = |dir: &Path, user: &Path| {
-            let mut pet = Pet::load_package(dir).unwrap();
-            let pkg = recipe_source("pkg".into(), &dir.join(FILE));
-            pet.load_recipes(vec![pkg], Some(user));
-            pet
+            let pet = Pet::load_package(dir).unwrap();
+            pet.with_recipes_in(Some(user))
         };
         let sleep = |pet: &Pet| pet.recipes.get(Action::Sleep).looped.clone();
         let default_sleep = default_recipe(Action::Sleep, true).looped;
@@ -707,7 +794,44 @@ mod tests {
     }
 
     #[test]
-    fn unknown_bundled_id_falls_back_to_default() {
-        assert_eq!(Pet::bundled("nope").id, DEFAULT_BUNDLED);
+    fn the_built_in_pet_equals_the_bundled_default() {
+        let (a, b) = (Pet::built_in(), Pet::bundled(DEFAULT_BUNDLED));
+        assert_eq!((&a.id, &a.description), (&b.id, &b.description));
+        assert_eq!(a.personality_seed(), b.personality_seed());
+        assert_eq!(a.recipes, b.recipes);
+        assert!(a.has_look() && !a.same_pictures(&b));
+        assert!(a.with_user_recipes().same_pictures(&a));
+    }
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        let dir = package("bad", "{\n  \"id\": \"x\"\n  \"displayName\": 1 }");
+        let error = || Pet::load_dir(&dir).err().unwrap();
+        assert_eq!(error(), PetError::Json { line: 3, column: 3 });
+        let no_sheet = r#"{"id":"x","spritesheetPath":"other.webp"}"#;
+        std::fs::write(dir.join("pet.json"), no_sheet).unwrap();
+        assert!(matches!(error(), PetError::Missing(f) if f.ends_with("other.webp")));
+        std::fs::write(dir.join("other.webp"), "not a picture").unwrap();
+        assert_eq!(error(), PetError::NotAPicture);
+        std::fs::remove_file(dir.join("pet.json")).unwrap();
+        assert!(matches!(error(), PetError::Missing(f) if f.ends_with("pet.json")));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn every_error_has_a_text_in_every_language() {
+        for e in [
+            PetError::Missing("f".into()),
+            PetError::Unreadable {
+                file: "f".into(),
+                error: "e".into(),
+            },
+            PetError::Json { line: 1, column: 2 },
+            PetError::NotAPicture,
+            PetError::SheetSize { w: 1, h: 2 },
+            PetError::NoIdleFrames,
+        ] {
+            e.message().check_in_every_language();
+        }
     }
 }

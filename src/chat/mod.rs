@@ -1345,6 +1345,12 @@ impl ChatView {
             }
         }
 
+        // The user edited the pet's recipes.
+        let current = &cx.global::<AppState>().pet;
+        if !Rc::ptr_eq(current, &self.pet) && current.same_pictures(&self.pet) {
+            self.pet = current.clone();
+        }
+
         if let Some((chat, pet)) = self.follow_monitors(cx) {
             out.set_rect = Some(chat);
             out.set_pet = Some(pet);

@@ -362,6 +362,17 @@ impl PetView {
         )
     }
 
+    /// Moving, or in an overlay: new recipes wait until it ends.
+    pub fn busy(&self) -> bool {
+        self.in_overlay || self.drag.is_some() || !self.walk_path.is_empty()
+    }
+
+    /// The same pet with other recipes: it goes on with what it was doing.
+    pub fn set_recipes(&mut self, pet: Rc<Pet>, cx: &mut Context<Self>) {
+        self.pet = pet;
+        self.force_redraw(cx);
+    }
+
     /// Re-applies size, always-on-top, shadow and pet after a settings change.
     pub fn apply_config(
         &mut self,

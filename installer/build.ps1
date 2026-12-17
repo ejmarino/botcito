@@ -20,7 +20,10 @@ Push-Location $root
 try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-    & $iscc "/DAppVersion=$version" "$PSScriptRoot\botcito.iss"
+    # Where cargo builds: target, unless CARGO_TARGET_DIR says otherwise.
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    $build = Join-Path (Resolve-Path $target) 'release'
+    & $iscc "/DAppVersion=$version" "/DBuildDir=$build" "$PSScriptRoot\botcito.iss"
     if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
     Write-Host "Installer: $root\dist\botcito-setup-$version.exe"
 } finally {

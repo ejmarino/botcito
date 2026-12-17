@@ -7,6 +7,17 @@
 
 pub use imp::*;
 
+/// Opens a file or a folder as a double click would, without blocking. If no
+/// program is set for the file, Windows asks which one to use.
+pub async fn open_path(path: std::path::PathBuf) -> Result<(), String> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    // Its own thread: Windows may show a dialog, and that takes messages.
+    std::thread::spawn(move || {
+        let _ = tx.send(open_path_blocking(&path));
+    });
+    rx.await.unwrap_or_else(|_| Err("?".into()))
+}
+
 /// Screen rectangle in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -549,6 +560,49 @@ mod imp {
         }
     }
 
+    pub fn open_path_blocking(path: &std::path::Path) -> Result<(), String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_NO_ASSOCIATION};
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
+        use windows::Win32::UI::Shell::{
+            OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+            SHELLEXECUTEINFOW, SHOpenWithDialog, ShellExecuteExW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let file = PCWSTR(file.as_ptr());
+        // SAFETY: `file` lives until the end, and COM is only closed if it opened.
+        let result = unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                lpFile: file,
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            let mut result = ShellExecuteExW(&mut info);
+            if matches!(&result, Err(e) if e.code() == ERROR_NO_ASSOCIATION.to_hresult()) {
+                let ask = OPENASINFO {
+                    pcszFile: file,
+                    pcszClass: PCWSTR::null(),
+                    oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC,
+                };
+                result = SHOpenWithDialog(None, &ask);
+            }
+            if com.is_ok() {
+                CoUninitialize();
+            }
+            result
+        };
+        match result {
+            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => Err(e.message()),
+            _ => Ok(()),
+        }
+    }
+
     /// Returns false when another Botcito is already running in this session.
     pub fn acquire_single_instance() -> bool {
         use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
@@ -646,6 +700,9 @@ mod imp {
     }
     pub fn system_ui_language() -> Option<String> {
         std::env::var("LANG").ok()
+    }
+    pub fn open_path_blocking(_path: &std::path::Path) -> Result<(), String> {
+        Err("not supported".into())
     }
     pub fn set_autostart(_enabled: bool) {}
     pub fn acquire_single_instance() -> bool {

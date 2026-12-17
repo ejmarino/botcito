@@ -1,4 +1,4 @@
-//! The per-pet part of Options: personality, "what to remember" and memory.
+//! The part of the Assistants tab about the current assistant: personality, "what to remember" and memory.
 //! See `openspec/changes/pet-personality-memory`. Edits apply from the next
 //! conversation start; nothing here talks to a running conversation.
 
@@ -8,11 +8,12 @@ use crate::chat::input::{InputEvent, TextInput};
 use crate::i18n::{t, tf};
 use crate::pet_data::{Memory, MemoryState, PetData, Refusal, TEXT_LIMIT};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Focusable, FontWeight, IntoElement,
-    ParentElement, SharedString, Styled, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, Focusable, IntoElement, ParentElement,
+    SharedString, Styled, Subscription, Window, div, prelude::*, px,
 };
+use std::collections::HashMap;
 
-/// A pet whose texts can be edited here.
+/// The assistant whose texts are edited here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PetEntry {
     /// Data id (folder under `pets\`).
@@ -22,28 +23,39 @@ pub struct PetEntry {
     pub seed: String,
 }
 
-/// The bundled pets plus the current pet when it comes from a folder.
-pub fn pet_entries(cx: &App) -> Vec<PetEntry> {
-    let state = cx.global::<AppState>();
-    let mut out: Vec<PetEntry> = crate::pet::bundled_ids()
-        .map(|id| PetEntry {
-            id: crate::pet_data::normalize_id(id),
-            name: crate::pet::Pet::bundled_display_name(id),
-            seed: crate::pet::Pet::bundled_personality(id),
-        })
-        .collect();
-    let current = PetEntry {
-        id: state.pet.data_id(),
-        name: state.pet.display_name.clone(),
-        seed: state.pet.personality_seed(),
-    };
-    match out.iter_mut().find(|e| e.id == current.id) {
-        // A folder pet with a bundled id shares its data; show its own seed.
-        Some(e) if state.config.pet_dir.is_some() => *e = current,
-        Some(_) => {}
-        None => out.push(current),
+impl PetEntry {
+    fn current(cx: &App) -> PetEntry {
+        let pet = &cx.global::<AppState>().pet;
+        PetEntry {
+            id: pet.data_id(),
+            name: pet.display_name.clone(),
+            seed: pet.personality_seed(),
+        }
     }
-    out
+}
+
+/// Texts that were typed and not saved, kept while Options is open. The key is
+/// the assistant and whether it is the personality or "what to remember".
+#[derive(Debug, Default)]
+struct Drafts(HashMap<(String, bool), String>);
+
+impl Drafts {
+    /// The user goes to another assistant with `typed` in the field.
+    fn leave(&mut self, id: &str, personality: bool, typed: &str, saved: &str) {
+        let key = (id.to_string(), personality);
+        if typed == saved {
+            self.0.remove(&key);
+        } else {
+            self.0.insert(key, typed.to_string());
+        }
+    }
+
+    /// The text to show, now that the user is back.
+    fn enter(&self, id: &str, personality: bool, saved: &str) -> String {
+        self.0
+            .get(&(id.to_string(), personality))
+            .map_or_else(|| saved.to_string(), Clone::clone)
+    }
 }
 
 /// Characters left before the limit (negative when over it).
@@ -52,7 +64,8 @@ pub fn chars_left(text: &str) -> i64 {
 }
 
 pub struct PetSection {
-    selected: String,
+    selected: PetEntry,
+    drafts: Drafts,
     personality: Entity<TextInput>,
     remember: Entity<TextInput>,
     /// The line being edited: (index, input).
@@ -80,9 +93,9 @@ impl PetSection {
             cx.observe(&personality, |_, _, cx| cx.notify()),
             cx.observe(&remember, |_, _, cx| cx.notify()),
         ];
-        let selected = cx.global::<AppState>().pet.data_id();
         let mut s = Self {
-            selected,
+            selected: PetEntry::current(cx),
+            drafts: Drafts::default(),
             personality,
             remember,
             line_edit: None,
@@ -94,47 +107,66 @@ impl PetSection {
         s
     }
 
-    fn entry(&self, cx: &App) -> PetEntry {
-        let entries = pet_entries(cx);
-        entries
-            .iter()
-            .find(|e| e.id == self.selected)
-            .cloned()
-            .unwrap_or_else(|| entries[0].clone())
-    }
-
     fn data(&self) -> PetData {
-        PetData::open(&self.selected)
+        PetData::open(&self.selected.id)
     }
 
-    /// Fills the fields with the selected pet's texts.
-    fn load<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
-        let entry = self.entry(cx);
+    /// The text as it would be without what the user is typing.
+    fn saved(&self, personality: bool) -> String {
         let data = self.data();
-        let personality = data.personality().unwrap_or(entry.seed);
-        let remember = data.remember_text().unwrap_or_default();
-        self.personality
-            .update(cx, |i, cx| i.set_text(personality, window, cx));
-        self.remember
-            .update(cx, |i, cx| i.set_text(remember, window, cx));
-        self.line_edit = None;
-        self.confirm_clear = false;
+        if personality {
+            data.personality()
+                .unwrap_or_else(|| self.selected.seed.clone())
+        } else {
+            data.remember_text().unwrap_or_default()
+        }
     }
 
-    pub fn select<V: 'static>(&mut self, id: String, window: &mut Window, cx: &mut Context<V>) {
-        self.selected = id;
-        self.notice = None;
-        self.load(window, cx);
-        cx.notify();
-    }
-
-    fn save_text<V: 'static>(&mut self, personality: bool, cx: &mut Context<V>) {
-        let input = if personality {
+    fn input(&self, personality: bool) -> &Entity<TextInput> {
+        if personality {
             &self.personality
         } else {
             &self.remember
-        };
-        let text = input.read(cx).text().to_string();
+        }
+    }
+
+    /// Fills the fields with the current assistant's texts.
+    fn load<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
+        for personality in [true, false] {
+            let saved = self.saved(personality);
+            let text = self.drafts.enter(&self.selected.id, personality, &saved);
+            self.input(personality)
+                .update(cx, |i, cx| i.set_text(text, window, cx));
+        }
+        self.line_edit = None;
+        self.confirm_clear = false;
+        self.notice = None;
+    }
+
+    /// Shows the assistant that is on the screen now. Returns whether it is
+    /// another one.
+    pub fn follow_assistant<V: 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> bool {
+        let current = PetEntry::current(cx);
+        if current == self.selected {
+            return false;
+        }
+        for personality in [true, false] {
+            let typed = self.input(personality).read(cx).text().to_string();
+            let saved = self.saved(personality);
+            self.drafts
+                .leave(&self.selected.id, personality, &typed, &saved);
+        }
+        self.selected = current;
+        self.load(window, cx);
+        true
+    }
+
+    fn save_text<V: 'static>(&mut self, personality: bool, cx: &mut Context<V>) {
+        let text = self.input(personality).read(cx).text().to_string();
         if chars_left(&text) < 0 {
             self.notice = Some((t("options.pets.too_long_error"), true));
             cx.notify();
@@ -175,13 +207,9 @@ impl PetSection {
                 true,
             ),
         });
-        let entry = self.entry(cx);
-        let (input, text) = if personality {
-            (&self.personality, entry.seed)
-        } else {
-            (&self.remember, String::new())
-        };
-        input.update(cx, |i, cx| i.set_text(text, window, cx));
+        let text = self.saved(personality);
+        self.input(personality)
+            .update(cx, |i, cx| i.set_text(text, window, cx));
         cx.notify();
     }
 
@@ -255,35 +283,9 @@ impl PetSection {
         cx: &mut Context<V>,
         on: impl Fn(&mut V) -> &mut PetSection + Copy + 'static,
     ) -> Vec<AnyElement> {
-        let entry = self.entry(cx);
+        let entry = self.selected.clone();
         let data = self.data();
-        let mut out: Vec<AnyElement> = Vec::new();
-        out.push(
-            div()
-                .pt_4()
-                .pb_1()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t("options.pets.title"))
-                .into_any_element(),
-        );
-        // Pet picker.
-        let picker = div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .children(pet_entries(cx).into_iter().map(|e| {
-                let id = e.id.clone();
-                button(
-                    SharedString::from(format!("pet-pick-{}", e.id)),
-                    e.name.clone(),
-                    e.id == self.selected,
-                    cx.listener(move |v, _: &ClickEvent, window, cx| {
-                        on(v).select(id.clone(), window, cx)
-                    }),
-                )
-            }));
-        out.push(super::row(t("options.pets.pet"), picker).into_any_element());
-
+        let mut out: Vec<AnyElement> = vec![super::heading(t("options.pets.title"))];
         // Personality and "what to remember".
         for personality in [true, false] {
             let (label, help, input, saved) = if personality {
@@ -302,6 +304,12 @@ impl PetSection {
                 )
             };
             let left = chars_left(input.read(cx).text());
+            let unsaved = input.read(cx).text() != self.saved(personality);
+            let badge = if unsaved {
+                Some(t("options.pets.unsaved"))
+            } else {
+                (!saved).then(|| t("options.pets.default_badge"))
+            };
             let counter = if left >= 0 {
                 div()
                     .text_color(muted())
@@ -330,12 +338,7 @@ impl PetSection {
                             .justify_between()
                             .items_center()
                             .child(div().text_color(text_color()).child(label))
-                            .children((!saved).then(|| {
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(muted())
-                                    .child(t("options.pets.default_badge"))
-                            })),
+                            .children(badge.map(super::note)),
                     )
                     .child(div().text_size(px(12.)).text_color(muted()).child(help))
                     .child(
@@ -713,6 +716,22 @@ fn refusal_text(r: &Refusal) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsaved_texts_wait_for_their_assistant() {
+        let mut d = Drafts::default();
+        assert_eq!(d.enter("otto", true, "Calm"), "Calm");
+        d.leave("otto", true, "Calm and", "Calm");
+        d.leave("otto", false, "Names", "Names");
+        // Gesia has her own.
+        assert_eq!(d.enter("gesia", true, "Curious"), "Curious");
+        d.leave("gesia", true, "Curious", "Curious");
+        assert_eq!(d.enter("otto", true, "Calm"), "Calm and");
+        assert_eq!(d.enter("otto", false, "Names"), "Names");
+        // Saved meanwhile: nothing is pending.
+        d.leave("otto", true, "Calm and", "Calm and");
+        assert_eq!(d.enter("otto", true, "Other"), "Other");
+    }
 
     #[test]
     fn counter() {

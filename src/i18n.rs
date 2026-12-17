@@ -87,6 +87,74 @@ pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
     s
 }
 
+/// A text of the locale files with its values. It is made where something
+/// happens, and turned into words where it is shown, in the language of then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    key: &'static str,
+    args: Vec<(&'static str, Arg)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Arg {
+    Text(String),
+    Message(Message),
+}
+
+impl Message {
+    pub fn new(key: &'static str) -> Self {
+        Self {
+            key,
+            args: Vec::new(),
+        }
+    }
+
+    pub fn arg(mut self, name: &'static str, value: impl ToString) -> Self {
+        self.args.push((name, Arg::Text(value.to_string())));
+        self
+    }
+
+    /// A value that is itself a text of the locale files.
+    pub fn nested(mut self, name: &'static str, value: Message) -> Self {
+        self.args.push((name, Arg::Message(value)));
+        self
+    }
+
+    pub fn text(&self) -> String {
+        let mut s = t(self.key);
+        for (name, arg) in &self.args {
+            let value = match arg {
+                Arg::Text(t) => t.clone(),
+                Arg::Message(m) => m.text(),
+            };
+            s = s.replace(&format!("{{{name}}}"), &value);
+        }
+        s
+    }
+
+    /// Every locale has the text, with exactly these placeholders.
+    #[cfg(test)]
+    pub fn check_in_every_language(&self) {
+        for (code, table) in tables() {
+            let text = table
+                .get(self.key)
+                .unwrap_or_else(|| panic!("{code}.json is missing {}", self.key));
+            let mut left = text.clone();
+            for (name, _) in &self.args {
+                let mark = format!("{{{name}}}");
+                assert!(text.contains(&mark), "{code} {}: no {mark}", self.key);
+                left = left.replace(&mark, "");
+            }
+            assert!(!left.contains('{'), "{code} {}: {left}", self.key);
+        }
+        for (_, arg) in &self.args {
+            if let Arg::Message(m) = arg {
+                m.check_in_every_language();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +165,21 @@ mod tests {
         for (code, table) in tables() {
             for key in en.keys() {
                 assert!(table.contains_key(key), "{code}.json is missing {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_character_is_called_an_assistant() {
+        for (code, table) in tables() {
+            for (key, text) in table {
+                let mut text = text.to_lowercase();
+                for ok in ["codex-pet", "{pet}", "pet.json"] {
+                    text = text.replace(ok, "");
+                }
+                let mut words = text.split(|c: char| !c.is_alphanumeric());
+                let old = words.find(|w| ["pet", "pets", "mascota", "mascotas"].contains(w));
+                assert_eq!(old, None, "{code}.json {key}");
             }
         }
     }
