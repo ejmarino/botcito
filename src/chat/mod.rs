@@ -382,6 +382,11 @@ pub struct ChatView {
     selection: Option<select::Selection>,
     /// Text of the selectable runs drawn in the last frame.
     run_texts: select::RunTexts,
+    /// "Copied" tooltip after a right-click copy: where and when.
+    copied_tip: Option<(gpui::Point<Pixels>, Instant)>,
+    /// Top of the composer in the last frame (window coordinates), to fit
+    /// the popovers above it.
+    composer_top: Rc<std::cell::Cell<Option<Pixels>>>,
     /// Windows animations are on: use the sparkle transition.
     effects: bool,
     /// Seed of this window's spark layout.
@@ -551,6 +556,8 @@ impl ChatView {
             last_user: None,
             selection: None,
             run_texts: Default::default(),
+            copied_tip: None,
+            composer_top: Default::default(),
             effects: platform::animations_enabled(),
             seed: fastrand::u64(..),
             _ticker: ticker,
@@ -589,6 +596,8 @@ impl ChatView {
                     "temporary" => view.new_conversation(true, window, cx),
                     "history" => view.history_open = true,
                     "terminal" => view.continue_in_terminal(cx),
+                    "model-menu" => view.menu = Some(pickers::Menu::Model),
+                    "mode-menu" => view.menu = Some(pickers::Menu::Mode),
                     _ => {}
                 }
             }
@@ -722,6 +731,26 @@ impl ChatView {
             return;
         }
         self.stop(cx);
+    }
+
+    /// Right-click on a message: copy the selection if there is one, else
+    /// the whole message, and show "Copied" next to the pointer.
+    fn copy_on_right_click(&mut self, ix: usize, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let selected = self
+            .selection
+            .map(|s| s.text(&self.run_texts.borrow()))
+            .unwrap_or_default();
+        let text = if !selected.is_empty() {
+            selected
+        } else {
+            self.messages.get(ix).map(Message::text).unwrap_or_default()
+        };
+        if text.trim().is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.copied_tip = Some((at, Instant::now()));
+        cx.notify();
     }
 
     /// Ctrl+C with message text selected.
@@ -1870,9 +1899,11 @@ impl ChatView {
     fn composer(
         &self,
         width: Pixels,
+        popover_max: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let top_cell = self.composer_top.clone();
         let focused = self.input.focus_handle(cx).is_focused(window);
         let replying = self.is_replying();
         let can_send = !self.input.read(cx).is_empty() && !replying && !self.blocked();
@@ -1917,14 +1948,31 @@ impl ChatView {
                 self.slash_view(cx)
                     .or_else(|| self.menu_view(cx))
                     .map(|pop| {
+                        // Always inside the window: as tall as the room above
+                        // the composer allows, scrolling when the list is longer.
                         div()
                             .absolute()
                             .left_0()
                             .right_0()
                             .bottom(gpui::relative(1.))
                             .pb(px(6.))
-                            .child(pop)
+                            .child(
+                                div()
+                                    .id("popover-scroll")
+                                    .max_h(popover_max)
+                                    .overflow_y_scroll()
+                                    .rounded(px(10.))
+                                    .child(pop),
+                            )
                     }),
+            )
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| top_cell.set(Some(bounds.top())),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .child(
                 div()
@@ -2180,6 +2228,13 @@ impl Render for ChatView {
         let (frame, _) = frame_at(self.anim, self.anim_start, now);
 
         let count = self.messages.len();
+        // Room for popovers: from under the top bar down to the composer.
+        let popover_max = self
+            .composer_top
+            .get()
+            .map(|top| top - panel.top() - px(TOP_BAR) - px(16.))
+            .unwrap_or(px(240.))
+            .max(px(60.));
         self.run_texts.borrow_mut().clear();
         // While the "/" list shows, the input hands Up/Down/Enter/Tab to it.
         let slash = self.slash_query(cx);
@@ -2204,7 +2259,17 @@ impl Render for ChatView {
                 let snap = m.clone();
                 self.message(ix, &snap, ix + 1 == count, cx)
             };
-            log = log.child(el);
+            log = log.child(
+                div()
+                    .w_full()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.copy_on_right_click(ix, ev.position, cx)
+                        }),
+                    )
+                    .child(el),
+            );
         }
 
         let panel_el = div()
@@ -2253,7 +2318,7 @@ impl Render for ChatView {
                     .rounded_b(px(12.))
                     .child(self.history_view(cx))
             }))
-            .child(self.composer(composer_w, window, cx));
+            .child(self.composer(composer_w, popover_max, window, cx));
 
         let pet_hit = div()
             .id("chat-pet")
@@ -2291,6 +2356,26 @@ impl Render for ChatView {
             .children(self.sparkles(panel, now));
         if matches!(self.phase, Phase::Open { .. }) && self.gesture.is_none() {
             root = root.children(self.edges(panel, pet_top + px(by0 as f32 * sy), body_left, cx));
+        }
+        if let Some((at, since)) = self.copied_tip {
+            if since.elapsed() < Duration::from_millis(1200) {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(at.x + px(12.))
+                        .top(at.y - px(30.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(theme::ink())
+                        .text_color(theme::ground())
+                        .font_family(theme::FONT)
+                        .text_size(px(12.))
+                        .child(crate::i18n::t("chat.copied")),
+                );
+            } else {
+                self.copied_tip = None;
+            }
         }
         if self.phase == Phase::Minimized {
             // The pet is on the desktop in its own window meanwhile.
