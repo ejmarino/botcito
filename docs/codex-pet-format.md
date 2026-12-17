@@ -23,6 +23,7 @@ otto/
   "id": "otto",
   "displayName": "Otto",
   "description": "Agente interno de IDEA: metódico, preciso y confiable.",
+  "spriteVersionNumber": 2,
   "spritesheetPath": "spritesheet.webp"
 }
 ```
@@ -33,7 +34,7 @@ otto/
 | `displayName`         | Human name.                                                                       |
 | `description`         | One-line description.                                                             |
 | `spritesheetPath`     | Spritesheet path relative to the folder (usually `spritesheet.webp`).             |
-| `spriteVersionNumber` | Optional. Missing or `1` = v1 atlas (9 rows); `2` = v2 atlas (11 rows, see below). |
+| `spriteVersionNumber` | Optional. Missing or `1` = v1 atlas (9 rows); `2` = v2 atlas (11 rows, see below). Botcito reads it only as a hint: the image decides. |
 
 Codex itself installs pets to `${CODEX_HOME:-~/.codex}/pets/<id>/`, so any folder
 from there can be loaded in Botcito via **Options → Choose folder...**.
@@ -79,51 +80,86 @@ packages with the same `id` share personality and memory.
 | 7   | `running`       | 6      | 120 each, last 220                     | Busy working on a task                   |
 | 8   | `review`        | 6      | 150 each, last 280                     | Reviewing / focused                      |
 
-v2 atlases add rows 9 and 10 with 16 "look direction" poses (0° to 337.5°
-clockwise in 22.5° steps). Botcito currently only uses rows 0-8, so v1 and v2
-pets both work.
+### Look rows (v2)
+
+v2 atlases add rows 9 and 10 with 16 "look direction" poses: row 9 columns 0-7
+are 0°, 22.5°, ... 157.5°, and row 10 columns 0-7 are 180° ... 337.5°, clockwise
+with 0° pointing up. All 16 cells are used and have no timing: each is a still
+pose chosen by where the mouse is. When the pointer is on or near the pet (the
+"deadzone"), the pet shows its normal idle frame.
+
+Botcito loads the look poses when the spritesheet has at least 11 rows and all
+16 look cells are drawn. A `pet.json` that says `2` with a 9-row image loads as
+a v1 pet, and an 11-row image with a missing look cell also loads without look
+poses: such pets never follow the mouse and behave as v1 pets.
 
 There is **no dedicated sleep or blink row** in the format. The blink is part of
 the idle loop.
 
-## What we verified on the bundled Otto pet
+## What we verified on the bundled pets
 
-`assets/pets/otto/spritesheet.webp` is 1536 × 1872 RGBA, i.e. the v1 layout.
-Counting the non-empty cells of each row (any pixel with alpha > 0) gives:
+The bundled Otto and Gesia are v2 packages: `assets/pets/<id>/spritesheet.webp`
+is 1536 × 2288 RGBA (8 × 11 cells) and `pet.json` says `"spriteVersionNumber": 2`.
+Counting the non-empty leading cells of each row (any pixel with alpha > 0) gives,
+for both:
 
-| Row | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|-----|---|---|---|---|---|---|---|---|---|
-| Non-empty cells | 6 | 8 | 8 | 4 | 5 | 8 | 6 | 6 | 6 |
+| Row | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|-----|---|---|---|---|---|---|---|---|---|---|----|
+| Non-empty cells | **7** | 8 | 8 | 4 | 5 | 8 | 6 | 6 | 6 | 8 | 8 |
 
-which matches the table above exactly (this is also checked by a unit test,
-`pet::tests::bundled_pets_match_the_codex_layout`). Visually:
+This matches the guide except the idle row, which has one extra frame (a small
+glance in column 6). Botcito loads it and keeps the blink on columns 0-5 with the
+guide's timings, so column 6 is unused. A unit test checks this layout
+(`pet::tests::bundled_pets_match_the_codex_layout`). Visually:
 
-- Row 0 (idle): eyes open → half closed → closed → half → open → glance. A blink.
-- Rows 1/2: Otto leans and runs to the right / left.
-- Row 5 (failed): sad eyes, then slumps with eyes closed (cols 4-6), then looks up.
+- Row 0 (idle): eyes open → half closed → closed → half → open → open, plus a glance.
+- Rows 1/2: the pet leans and runs to the right / left.
+- Row 5 (failed): sad, slumping.
+- Row 6 (waiting): drawn as **falling asleep**: eyes open (col 0), drowsy (cols 1-2), eyes closed (cols 3-5).
+- Rows 9/10: the head turns towards each of the 16 directions; the pet stays on the same spot of the cell.
+
+The earlier v1 sheets (1536 × 1872, rows 0-8 with 6 idle frames) are in git history.
 
 Botcito does not rely on the fixed counts: it counts the non-empty leading cells
 of each row at load time and clamps to what the pet provides.
 
 ## How Botcito uses the rows
 
+Every Botcito state that plays a guide row uses the guide's per-frame timings
+exactly (pinned by `pet_view::tests::every_animation_uses_the_pinned_timings`).
+Botcito's own uses of part of a row are not timed by the guide; they are marked
+"Botcito timing" below.
+
 | Botcito behaviour               | Row / frames used                                              |
 |---------------------------------|----------------------------------------------------------------|
-| Resting                         | Row 0, frame 0 held                                            |
-| Blink (random, around the configured average) | Row 0 played once with the timings above                       |
+| Resting                         | Row 0, frame 0 held (Botcito timing)                           |
+| Blink (random, around the configured average) | Row 0 columns 0-5 played once with the guide timings |
+| Following the mouse (v2 pets, awake, no chat window, option on) | Rows 9/10, the pose closest to the pointer's direction, turning one 22.5° step at most every 50 ms; row 0 frame 0 when the pointer is on or near the pet. Starts after 0.6 s of mouse movement, stops after 2 s still. |
 | Dragging to the right / left    | Row 1 / row 2; one frame per ~14 px dragged, capped by the max fps setting |
 | Clicked while awake             | Row 3 (waving) played twice                                    |
-| Falling asleep                  | Row 5 frames 0-4, slowed down                                  |
-| Sleeping                        | Row 5 frames 4-5 (eyes closed) looped slowly, plus floating "z"s |
+| Falling asleep (v2 pets)        | Row 6 (waiting) columns 0-2 once, 150 ms each (guide)          |
+| Sleeping (v2 pets)              | Row 6 columns 3-5 looped, 150/150/260 ms (guide), plus floating "z"s |
+| Waking up on its own (v2 pets)  | Row 6 columns 2, 1, 0, 150 ms each (guide), then resting       |
+| Falling asleep (v1 pets)        | Row 5 frames 0-4, slowed down (Botcito timing)                 |
+| Sleeping (v1 pets)              | Row 5 frames 4-5 (eyes closed) looped slowly, plus floating "z"s (Botcito timing) |
+| Waking up on its own (v1 pets)  | Row 5 frames 4 → 0, slowed down (Botcito timing), then resting |
 | Clicked while asleep (wake up)  | Row 4 (jumping) once, then back to resting                     |
 | Slingshot: being pulled back    | Row 3 (waving) looped                                           |
 | Slingshot: flying               | Row 1 / row 2 by horizontal direction, cycling faster with speed (capped by the max fps setting) |
 | Slingshot: landed               | Row 5 frame 5 (knocked out), then row 4 to get up              |
 | Stalked: annoyed / slow         | Row 3 (waving) looped, plus a red "!" while annoyed            |
 | Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
-| Walking back home               | Row 1 / row 2 looped at 120 ms per frame                       |
+| Walking back home               | Row 1 / row 2 looped with the guide timings (120 ms, last 220) |
+| Chat: working on a reply        | Row 7 (running) looped with the guide timings (120 ms, last 220) |
+| Chat: waiting for an answer to a card | Row 6 (waiting) looped with the guide timings (150 ms, last 260) |
+| Chat: reply done                | Row 8 (review) once with the guide timings (150 ms, last 280)  |
+| Chat: something failed          | Row 5 frames 0-2, the last one held (Botcito timing)           |
 
-Rows 6-8 (waiting, running, review) are loaded but not used yet.
+The pet wakes up on its own after **Options → Wake up on its own every**
+(15 min by default, random ±25%, can be Off), and falls asleep again after
+**Fall asleep after** without activity. Activity means clicking or dragging the
+pet (including the slingshot and stalked modes) and using the chat; moving the
+mouse elsewhere does not count.
 
 ## Sources
 
