@@ -282,10 +282,10 @@ impl PetSection {
         &mut self,
         cx: &mut Context<V>,
         on: impl Fn(&mut V) -> &mut PetSection + Copy + 'static,
-    ) -> Vec<AnyElement> {
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let entry = self.selected.clone();
         let data = self.data();
-        let mut out: Vec<AnyElement> = vec![super::heading(t("options.pets.title"))];
+        let mut out: Vec<AnyElement> = Vec::new();
         // Personality and "what to remember".
         for personality in [true, false] {
             let (label, help, input, saved) = if personality {
@@ -408,8 +408,8 @@ impl PetSection {
             );
         }
 
-        out.extend(self.memory_rows(&entry, &data, cx, on));
-        out
+        let memory = self.memory_rows(&entry, &data, cx, on);
+        (out, memory)
     }
 
     fn memory_rows<V: 'static>(
@@ -429,13 +429,8 @@ impl PetSection {
                 .flex()
                 .justify_between()
                 .items_center()
-                .pt_3()
                 .pb_1()
-                .child(
-                    div()
-                        .text_color(text_color())
-                        .child(t("options.memory.title")),
-                )
+                .child(div())
                 .child(
                     div()
                         .flex()

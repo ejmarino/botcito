@@ -357,5 +357,11 @@
   "plugin_error.too_big": "{file} pesa más de {max}",
   "plugin_error.unreadable": "no se puede leer {file}: {error}",
   "plugin_error.duplicate": "otra interacción ya tiene el id \"{id}\"",
-  "plugin_error.action_in_use": "otra interacción ya tiene la animación \"{name}\", con otros cuadros"
+  "plugin_error.action_in_use": "otra interacción ya tiene la animación \"{name}\", con otros cuadros",
+  "options.app": "Aplicación",
+  "assistants.group_assistant": "El asistente",
+  "assistants.group_ai": "Inteligencia artificial",
+  "assistants.choice": "Elección",
+  "interactions.usage": "Cómo se usan",
+  "assistants.character": "Personalidad y qué recordar"
 }

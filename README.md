@@ -197,7 +197,8 @@ upgrades and uninstall rely on it.
 Right-click the tray icon (Otto's face) to open the menu:
 
 - **Options**
-  Three tabs. **Assistants** has the list and everything about the chosen one:
+  Three sections, in a column on the left. **Assistants** groups what is about the
+  assistant itself and what is about its artificial intelligence. It has the list and everything about the chosen one:
   - **Assistant**: the ones that come with Botcito and the ones in your folder.
     Choosing one switches to it at once. One that can't be used says why.
   - **Import zip...**: installs an assistant from a zip (see below).
@@ -421,6 +422,10 @@ docs/               codex-pet format, recipes, how to write a plugin, screenshot
 | Options, Assistants (Español)                   | Options, Assistants (English)                   |
 |-------------------------------------------------|-------------------------------------------------|
 | ![](docs/screenshots/options-assistants-es.png) | ![](docs/screenshots/options-assistants-en.png) |
+
+| Options, Assistants: its artificial intelligence (Español) | (English) |
+|---|---|
+| ![](docs/screenshots/options-assistants-ai-es.png) | ![](docs/screenshots/options-assistants-ai-en.png) |
 
 | Options, Interactions (Español)                   | Options, Interactions (English)                   |
 |---------------------------------------------------|---------------------------------------------------|

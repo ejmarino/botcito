@@ -88,13 +88,39 @@ fn row(label: String, control: impl IntoElement) -> impl IntoElement {
         .child(control)
 }
 
-/// The title of a group of settings.
-fn heading(text: String) -> AnyElement {
+/// A group of settings in a box, with its title.
+fn section(title: String, rows: Vec<AnyElement>) -> AnyElement {
     div()
-        .pt_4()
-        .pb_1()
+        .flex()
+        .flex_col()
+        .px_4()
+        .pt_3()
+        .pb_2()
+        .mb_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(border())
+        .bg(surface())
+        .child(
+            div()
+                .pb_1()
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+/// The title over some sections that belong together.
+fn group(title: String) -> AnyElement {
+    div()
+        .pt_2()
+        .pb_2()
+        .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text)
+        .text_color(muted())
+        .child(title.to_uppercase())
         .into_any_element()
 }
 
@@ -212,6 +238,38 @@ pub enum Tab {
     General,
     Assistants,
     Interactions,
+}
+
+impl Tab {
+    const ALL: [Tab; 3] = [Tab::General, Tab::Assistants, Tab::Interactions];
+
+    fn title(self) -> String {
+        t(match self {
+            Tab::General => "options.tab_general",
+            Tab::Assistants => "options.tab_assistants",
+            Tab::Interactions => "options.tab_interactions",
+        })
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::General => "icons/settings.svg",
+            Tab::Assistants => "icons/assistant.svg",
+            Tab::Interactions => "icons/interactions.svg",
+        }
+    }
+}
+
+fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
+    gpui::svg()
+        .path(path)
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn sidebar_bg() -> Hsla {
+    c(0xeef1f4, 0x010409)
 }
 
 pub struct OptionsView {
@@ -384,7 +442,6 @@ impl OptionsView {
     /// The "Claude" part of Options: payment mode, key, CLI path.
     fn claude_section(&mut self, cfg: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        out.push(heading(t("options.claude.title")));
         let mode = cfg.claude.mode;
         out.push(
             row(
@@ -536,38 +593,42 @@ impl Render for OptionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::appearance::apply(window, cx);
         let tab = cx.global::<AppState>().options_tab;
-        let tab_button = |id: &'static str, label: &str, to: Tab| {
-            button(
-                id,
-                t(label),
-                tab == to,
-                cx.listener(move |this, _: &ClickEvent, window, cx| this.show_tab(to, window, cx)),
-            )
+        let item = |to: Tab| {
+            let selected = tab == to;
+            let fg = if selected {
+                gpui::white()
+            } else {
+                text_color()
+            };
+            div()
+                .id(("tab", to as usize))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py(px(7.))
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(fg)
+                .when(selected, |d| d.bg(accent()))
+                .when(!selected, |d| d.hover(|s| s.bg(divider())))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.show_tab(to, window, cx)
+                }))
+                .child(icon(to.icon(), 16., fg))
+                .child(to.title())
         };
-        let tabs = div()
+        let sidebar = div()
             .flex()
+            .flex_col()
             .flex_none()
+            .w(px(200.))
             .gap_1()
-            .px_5()
-            .pt_4()
-            .pb_3()
-            .border_b_1()
+            .p_3()
+            .bg(sidebar_bg())
+            .border_r_1()
             .border_color(border())
-            .child(tab_button(
-                "tab-general",
-                "options.tab_general",
-                Tab::General,
-            ))
-            .child(tab_button(
-                "tab-assistants",
-                "options.tab_assistants",
-                Tab::Assistants,
-            ))
-            .child(tab_button(
-                "tab-interactions",
-                "options.tab_interactions",
-                Tab::Interactions,
-            ));
+            .children(Tab::ALL.map(item));
         let rows = match tab {
             Tab::General => self.general_tab(cx),
             Tab::Assistants => self.assistants_tab(cx),
@@ -576,25 +637,35 @@ impl Render for OptionsView {
         let close = button("close", t("options.close"), true, |_, window, _| {
             window.remove_window()
         });
-        page(window, t("options.title")).child(tabs).child(
-            div()
-                .id(("tab", tab as usize))
-                .track_scroll(&self.scroll[tab as usize])
-                .overflow_y_scroll()
-                .flex_1()
-                .min_h_0()
-                .px_5()
-                .pb_5()
-                .pt_1()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(rows)
-                        .child(div().flex().justify_end().pt_3().child(close)),
-                ),
-        )
+        let title = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pb_3()
+            .text_size(px(22.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(icon(tab.icon(), 22., accent()))
+            .child(tab.title());
+        let content = div()
+            .id(("page", tab as usize))
+            .track_scroll(&self.scroll[tab as usize])
+            .overflow_y_scroll()
+            .flex_1()
+            .min_w_0()
+            .px_6()
+            .py_5()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(title)
+                    .children(rows)
+                    .child(div().flex().justify_end().pt_1().child(close)),
+            );
+        page(window, t("options.title"))
+            .flex_row()
+            .child(sidebar)
+            .child(content)
     }
 }
 
@@ -604,8 +675,8 @@ impl OptionsView {
         let cfg = cx.global::<AppState>().config.clone();
 
         // Claude (payment mode, key, program)
-        let mut children = self.claude_section(&cfg, cx);
-        children.push(div().pt_3().into_any_element());
+        let claude = self.claude_section(&cfg, cx);
+        let mut children: Vec<AnyElement> = Vec::new();
 
         children.push(
             row(
@@ -673,18 +744,15 @@ impl OptionsView {
         }
         children.push(row(t("options.language"), langs).into_any_element());
 
-        children.push(
-            div()
-                .pt_3()
-                .text_size(px(11.))
-                .text_color(muted())
-                .child(tf(
-                    "options.saved_to",
-                    &[("path", &Config::path().display().to_string())],
-                ))
-                .into_any_element(),
+        let saved_to = tf(
+            "options.saved_to",
+            &[("path", &Config::path().display().to_string())],
         );
-        children
+        vec![
+            section(t("options.claude.title"), claude),
+            section(t("options.app"), children),
+            note(saved_to).pb_3().into_any_element(),
+        ]
     }
 }
 

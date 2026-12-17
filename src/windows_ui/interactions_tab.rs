@@ -3,8 +3,7 @@
 //! plugin. See `openspec/changes/interaction-plugins`.
 
 use super::{
-    OptionsView, accent, border, button, danger, heading, muted, note, row, stepper, surface,
-    switch,
+    OptionsView, accent, border, button, danger, muted, note, row, section, stepper, switch,
 };
 use crate::app::{self, AppState};
 use crate::config::{Config, FlightRange, Modifiers};
@@ -21,10 +20,10 @@ impl OptionsView {
     pub(super) fn interactions_tab(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let state = cx.global::<AppState>();
         let cfg = &state.config;
-        let mut out = active_rows(cfg, &state.plugins);
-        out.extend(keys_rows(cfg.interaction_keys));
-        out.push(range_row(cfg.slingshot_range));
-        out.push(heading(t("interactions.found")));
+        let mut usage = active_rows(cfg, &state.plugins);
+        usage.extend(keys_rows(cfg.interaction_keys));
+        usage.push(range_row(cfg.slingshot_range));
+        let mut out = Vec::new();
         if state.plugins.is_empty() {
             let text = tf(
                 "interactions.none",
@@ -43,7 +42,10 @@ impl OptionsView {
                 .map(|(i, p)| card(i, p, cfg)),
         );
         out.extend(self.plugin_folder_rows(cx));
-        out
+        vec![
+            section(t("interactions.usage"), usage),
+            section(t("interactions.found"), out),
+        ]
     }
 
     fn plugin_folder_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -65,7 +67,8 @@ impl OptionsView {
                 .items_center()
                 .justify_between()
                 .gap_4()
-                .pt_4()
+                .pt_1()
+                .pb_2()
                 .child(text)
                 .child(div().flex_none().child(open))
                 .into_any_element(),
@@ -209,7 +212,7 @@ fn card(i: usize, p: &Plugin, cfg: &Config) -> AnyElement {
         .rounded_md()
         .border_1()
         .border_color(if is_active { accent() } else { border() })
-        .bg(surface())
+        .bg(super::page_bg())
         .child(
             div()
                 .flex()

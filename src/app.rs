@@ -527,7 +527,7 @@ pub fn open_options(cx: &mut App) {
         return;
     }
     let task = cx.open_window(
-        dialog_options(t("options.title"), 560., 860., cx),
+        dialog_options(t("options.title"), 860., 800., cx),
         |window, cx| {
             cx.new(|cx| {
                 // Follow Windows light/dark changes live.

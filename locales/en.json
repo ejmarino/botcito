@@ -357,5 +357,11 @@
   "plugin_error.too_big": "{file} is bigger than {max}",
   "plugin_error.unreadable": "{file} can't be read: {error}",
   "plugin_error.duplicate": "another interaction already has the id \"{id}\"",
-  "plugin_error.action_in_use": "another interaction already has the animation \"{name}\", with other frames"
+  "plugin_error.action_in_use": "another interaction already has the animation \"{name}\", with other frames",
+  "options.app": "Application",
+  "assistants.group_assistant": "The assistant",
+  "assistants.group_ai": "Artificial intelligence",
+  "assistants.choice": "Choice",
+  "interactions.usage": "How to use them",
+  "assistants.character": "Personality and what to remember"
 }
