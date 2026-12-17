@@ -505,6 +505,21 @@ impl Recipes {
     /// skipped with a warning, never an error.
     pub fn resolve(has_look: bool, counts: &[usize], sources: &[Source]) -> Recipes {
         let mut out = Recipes::defaults(has_look);
+        // Flight and escape frames cycle only through the drawn cells, as
+        // before recipes (dragging clamps to the last cell instead).
+        for a in [
+            Action::SlingshotFlightRight,
+            Action::SlingshotFlightLeft,
+            Action::StalkedEscapeRight,
+            Action::StalkedEscapeLeft,
+        ] {
+            let mut r = out.get(a).clone();
+            let n = counts.get(r.row).copied().unwrap_or(0);
+            if n > 0 {
+                r.looped.retain(|f| f.0 < n);
+                out.set(a, r);
+            }
+        }
         for src in sources {
             let text = match &src.text {
                 Ok(None) => continue,
@@ -744,6 +759,19 @@ mod tests {
     }
 
     #[test]
+    fn flight_and_escape_cycle_through_drawn_cells_and_drag_keeps_eight() {
+        // A sheet whose running rows have only 6 drawn frames.
+        let counts = [6, 6, 6, 4, 5, 8, 6, 6, 6];
+        let rs = Recipes::resolve(false, &counts, &[]);
+        for a in [Action::SlingshotFlightRight, Action::StalkedEscapeLeft] {
+            assert_eq!(rs.get(a).cycle(6), 0, "{a:?}");
+            assert_eq!(rs.get(a).cycle(7), 1, "{a:?}");
+        }
+        // Dragging keeps the 8-frame order (the renderer clamps), as before.
+        assert_eq!(rs.get(Action::DragRight).cycle(7), 7);
+    }
+
+    #[test]
     fn rows_without_frames_are_rejected() {
         // A v1 sheet: no look rows.
         let counts = [6, 8, 8, 4, 5, 8, 6, 6, 6];
@@ -832,13 +860,15 @@ mod tests {
                 (0..8).collect::<Vec<_>>()
             );
         }
-        // Slingshot aim and stalked annoyed: the waving loop (140, last 280).
-        let pet = crate::pet::Pet::bundled(crate::pet::DEFAULT_BUNDLED);
+        // Slingshot aim and stalked annoyed: the waving loop (140, last 280),
+        // as `Pet::waving_col` played it.
         for a in [Action::SlingshotAim, Action::StalkedAnnoyed] {
             let d = default_recipe(a, true);
-            for t in [0, 139, 140, 420, 699, 700, 1500] {
-                assert_eq!(d.frame(ms(t), None).0, pet.waving_col(ms(t)), "{a:?} {t}");
-            }
+            let cols: Vec<usize> = [0, 139, 140, 420, 699, 700, 1500]
+                .iter()
+                .map(|t| d.frame(ms(*t), None).0)
+                .collect();
+            assert_eq!(cols, [0, 0, 1, 3, 3, 0, 0], "{a:?}");
         }
         // Slingshot landed: failed col 5, held.
         assert_eq!(
@@ -848,7 +878,7 @@ mod tests {
         // Gaze: one step every 50 ms, idle face in the deadzone.
         assert_eq!(
             Gaze::default().step_ms,
-            crate::gaze::STEP_EVERY.as_millis() as u64
+            crate::gaze::DEFAULT_STEP.as_millis() as u64
         );
         assert_eq!(Gaze::default().deadzone, (row::IDLE, 0));
     }

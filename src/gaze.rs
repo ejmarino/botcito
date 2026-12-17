@@ -20,7 +20,8 @@ const SAMPLE_SLACK: Duration = Duration::from_millis(40);
 /// Extra degrees past a pose boundary before switching to the next pose.
 pub const HYSTERESIS: f32 = 4.0;
 /// The shown pose turns one step (22.5°) at most this often.
-pub const STEP_EVERY: Duration = Duration::from_millis(50);
+/// Default turning step; a pet's `gaze` recipe may change it.
+pub const DEFAULT_STEP: Duration = Duration::from_millis(50);
 
 const DIRS: usize = 16;
 const STEP_DEG: f32 = 360.0 / DIRS as f32;
@@ -48,6 +49,8 @@ pub struct Tracker {
     target: Option<Pose>,
     shown: Option<Pose>,
     last_step: Option<Instant>,
+    /// Time per turning step (the pet's `gaze` recipe); `None` = `DEFAULT_STEP`.
+    step: Option<Duration>,
 }
 
 impl Tracker {
@@ -57,7 +60,19 @@ impl Tracker {
 
     /// Forgets everything: following needs a new streak of movement.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            step: self.step,
+            ..Self::default()
+        };
+    }
+
+    /// Sets the time per 22.5° turning step.
+    pub fn set_step(&mut self, step: Duration) {
+        self.step = Some(step);
+    }
+
+    fn step(&self) -> Duration {
+        self.step.unwrap_or(DEFAULT_STEP)
     }
 
     /// Whether the pet is following the mouse right now.
@@ -138,7 +153,7 @@ impl Tracker {
             (Some(Pose::Dir(a)), Pose::Dir(b)) if a != b => {
                 if self
                     .last_step
-                    .is_some_and(|t| now.saturating_duration_since(t) < STEP_EVERY)
+                    .is_some_and(|t| now.saturating_duration_since(t) < self.step())
                 {
                     Pose::Dir(a)
                 } else {
@@ -375,7 +390,7 @@ mod tests {
             };
             if d != *seen.last().unwrap() {
                 if let Some(prev) = last_change {
-                    assert!(now - prev >= STEP_EVERY);
+                    assert!(now - prev >= DEFAULT_STEP);
                 }
                 last_change = Some(now);
                 seen.push(d);

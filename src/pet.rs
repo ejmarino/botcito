@@ -315,15 +315,6 @@ impl Pet {
         self.rows.get(row).map_or(0, |r| r.len())
     }
 
-    /// Column of the waving row (row 3) to show after `elapsed` of looping it,
-    /// with the codex timings: 140 ms per frame, 280 ms on the last one.
-    pub fn waving_col(&self, elapsed: std::time::Duration) -> usize {
-        let count = self.rows.get(row::WAVING).map_or(1, |f| f.len()).max(1);
-        let cycle = 140 * (count as u128 - 1) + 280;
-        let t = elapsed.as_millis() % cycle;
-        ((t / 140) as usize).min(count - 1)
-    }
-
     /// Whether the pet has the 16 look poses of a codex-pet v2 atlas.
     pub fn has_look(&self) -> bool {
         self.look.is_some()

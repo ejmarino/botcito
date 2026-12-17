@@ -386,6 +386,10 @@ impl PetView {
         let ((r, c), _) = self.current_frame(now);
         match (self.anim, self.gaze.pose()) {
             (Anim::Rest, Some(Pose::Dir(d))) => FrameRef::Look(d),
+            (Anim::Rest, Some(Pose::Idle)) => {
+                let (r, c) = self.pet.recipes.gaze.deadzone;
+                FrameRef::Cell(r, c)
+            }
             _ => FrameRef::Cell(r, c),
         }
     }
@@ -420,6 +424,8 @@ impl PetView {
         );
         let grow = r.h / 2;
         let deadzone = (r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow);
+        self.gaze
+            .set_step(Duration::from_millis(self.pet.recipes.gaze.step_ms));
         self.gaze.update(now, platform::cursor_pos(), eye, deadzone);
     }
 
@@ -1095,16 +1101,5 @@ mod tests {
         assert!(!w.due(now + Duration::from_secs(3600)));
         w.arm(now, 0, 0.5);
         assert!(!w.due(now + Duration::from_secs(3600)), "off");
-    }
-
-    #[test]
-    fn waving_col_follows_the_guide() {
-        let pet = Pet::bundled(crate::pet::DEFAULT_BUNDLED);
-        let col = |ms| pet.waving_col(Duration::from_millis(ms));
-        assert_eq!(
-            [col(0), col(139), col(140), col(420), col(699)],
-            [0, 0, 1, 3, 3]
-        );
-        assert_eq!(col(700), 0, "cycle is 3 x 140 + 280");
     }
 }
