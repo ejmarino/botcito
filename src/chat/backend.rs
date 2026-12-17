@@ -21,6 +21,10 @@ pub enum Role {
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
     pub pet_name: String,
+    /// The pet's data id (personality and memory folder).
+    pub pet_id: String,
+    /// Personality used while the user has not saved one.
+    pub personality_seed: String,
     /// Working folder.
     pub cwd: PathBuf,
     /// Claude session id (new, or one to continue).

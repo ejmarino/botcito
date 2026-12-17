@@ -3,6 +3,7 @@
 
 pub mod credentials;
 pub mod process;
+pub mod prompt;
 pub mod protocol;
 pub mod runner;
 pub mod session;

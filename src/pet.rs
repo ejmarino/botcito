@@ -140,14 +140,12 @@ impl Pet {
     }
 
     /// The id used for the pet's data folder (personality and memory).
-    #[allow(dead_code)] // TEMP: used from section 3 on.
     pub fn data_id(&self) -> String {
         crate::pet_data::normalize_id(&self.id)
     }
 
     /// The personality used while the user has not saved one: the package's
     /// `personality.md`, else the `pet.json` description.
-    #[allow(dead_code)] // TEMP: used from section 3 on.
     pub fn personality_seed(&self) -> String {
         match &self.personality_file {
             Some(t) => t.trim().to_string(),

@@ -148,8 +148,9 @@ impl ChatView {
             return;
         }
         if !self.current.forgotten {
+            let pet = self.pet.data_id();
             self.store
-                .touch(&self.current.id, text, &self.cwd, history::now());
+                .touch(&self.current.id, text, &self.cwd, &pet, history::now());
         }
         self.current.started = true;
     }

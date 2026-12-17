@@ -665,6 +665,8 @@ impl ChatView {
             let c = &cx.global::<AppState>().config.claude;
             SessionConfig {
                 pet_name: self.pet.display_name.clone(),
+                pet_id: self.pet.data_id(),
+                personality_seed: self.pet.personality_seed(),
                 cwd: self.cwd.clone(),
                 session_id: self.current.id.clone(),
                 resume: self.current.started,

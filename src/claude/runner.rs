@@ -3,6 +3,7 @@
 //! through [`SessionState`], and restarts it with `--resume` if it exits.
 
 use super::process::{Auth, ClaudeProcess, ProcessEvent, child_env};
+use super::prompt::{self, PromptParts, RunFile};
 use super::protocol::parse_line;
 use super::session::{SessionState, default_plans_dir};
 use super::setup::{self, Ready, SetupProblem};
@@ -12,17 +13,17 @@ use crate::config::{ClaudeMode, ClaudeSettings};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt, StreamExt};
 use gpui::App;
+use std::path::{Path, PathBuf};
 
 pub struct ClaudeBackend;
 
 impl ChatBackend for ClaudeBackend {
     fn open(&self, cfg: SessionConfig, cx: &mut App) -> (Session, UnboundedReceiver<AgentEvent>) {
         let settings = cx.global::<crate::app::AppState>().config.claude.clone();
-        let persona = crate::i18n::tf("chat.persona", &[("pet", &cfg.pet_name)]);
         let (cmd_tx, cmd_rx) = unbounded();
         let (tx, rx) = unbounded();
         cx.background_executor()
-            .spawn(run(cfg, settings, persona, cmd_rx, tx))
+            .spawn(run(cfg, settings, cmd_rx, tx))
             .detach();
         (Session::new(cmd_tx), rx)
     }
@@ -44,10 +45,11 @@ pub fn new_session_id() -> String {
     )
 }
 
-/// Command-line arguments for one `claude` process.
+/// Command-line arguments for one `claude` process. `prompt_file` holds the
+/// appended system prompt (too long for a `cmd /c` command line).
 pub fn launch_args(
     cfg: &SessionConfig,
-    persona: &str,
+    prompt_file: &Path,
     session_id: &str,
     resume: bool,
 ) -> Vec<String> {
@@ -71,8 +73,8 @@ pub fn launch_args(
             .clone()
             .unwrap_or_else(|| "default".into()),
     );
-    a.push("--append-system-prompt".into());
-    a.push(persona.into());
+    a.push("--append-system-prompt-file".into());
+    a.push(prompt_file.to_string_lossy().into_owned());
     if resume {
         a.push("--resume".into());
     } else {
@@ -93,6 +95,19 @@ struct Live {
     process: ClaudeProcess,
     lines: UnboundedReceiver<ProcessEvent>,
     state: SessionState,
+    /// Removed when the process ends (when `Live` is dropped).
+    _prompt: RunFile,
+}
+
+/// Writes the pet's prompt, built from its current files, to `run\`.
+fn write_prompt(cfg: &SessionConfig, run_dir: &Path, session_id: &str) -> std::io::Result<RunFile> {
+    let pet = crate::pet_data::PetData::open(&cfg.pet_id);
+    let parts = PromptParts::read(&pet, &cfg.pet_name, &cfg.personality_seed, cfg.temporary);
+    RunFile::write(
+        run_dir,
+        &format!("{session_id}.prompt.md"),
+        &prompt::build(&parts),
+    )
 }
 
 enum Input {
@@ -101,15 +116,17 @@ enum Input {
 }
 
 /// Starts `claude` and sends `initialize` (commands and models for the UI).
+/// The prompt is rebuilt at every start, so edits apply to the next one.
 fn start(
     ready: &Ready,
     cfg: &SessionConfig,
-    persona: &str,
+    run_dir: &Path,
     session_id: &str,
     resume: bool,
     auth: &Auth,
 ) -> std::io::Result<Live> {
-    let args = launch_args(cfg, persona, session_id, resume);
+    let prompt = write_prompt(cfg, run_dir, session_id)?;
+    let args = launch_args(cfg, prompt.path(), session_id, resume);
     let env = child_env(std::env::vars(), auth);
     let (process, lines) = ClaudeProcess::spawn(&ready.program, &args, &cfg.cwd, env)?;
     let mut state = SessionState::new(Some(cfg.cwd.clone()), default_plans_dir());
@@ -118,13 +135,13 @@ fn start(
         process,
         lines,
         state,
+        _prompt: prompt,
     })
 }
 
 async fn run(
     mut cfg: SessionConfig,
     settings: ClaudeSettings,
-    persona: String,
     mut cmds: UnboundedReceiver<Command>,
     tx: UnboundedSender<AgentEvent>,
 ) {
@@ -155,9 +172,10 @@ async fn run(
     };
     // `has_turn`: a message was sent under this id, so a restart must resume it.
     let session_id = cfg.session_id.clone();
+    let run_dir: PathBuf = prompt::default_run_dir();
     let mut has_turn = cfg.resume;
     // Start now, so the "/" list has the commands before the first message.
-    let mut live: Option<Live> = start(&ready, &cfg, &persona, &session_id, has_turn, &auth).ok();
+    let mut live: Option<Live> = start(&ready, &cfg, &run_dir, &session_id, has_turn, &auth).ok();
     let mut turn_active = false;
 
     loop {
@@ -174,7 +192,7 @@ async fn run(
             Input::Cmd(Some(cmd)) => match cmd {
                 Command::Send(text) => {
                     if live.is_none() {
-                        match start(&ready, &cfg, &persona, &session_id, has_turn, &auth) {
+                        match start(&ready, &cfg, &run_dir, &session_id, has_turn, &auth) {
                             Ok(l) => live = Some(l),
                             Err(e) => {
                                 let _ = tx.unbounded_send(AgentEvent::TurnFailed(e.to_string()));
@@ -285,6 +303,8 @@ mod tests {
     fn cfg() -> SessionConfig {
         SessionConfig {
             pet_name: "Otto".into(),
+            pet_id: "otto".into(),
+            personality_seed: "Seed".into(),
             cwd: r"C:\work".into(),
             session_id: "abc".into(),
             resume: false,
@@ -305,8 +325,14 @@ mod tests {
 
     #[test]
     fn first_launch_and_resume_args() {
-        let a = launch_args(&cfg(), "persona", "abc", false);
+        let file = Path::new(r"C:\data\run\abc.prompt.md");
+        let a = launch_args(&cfg(), file, "abc", false);
         let pos = |k: &str| a.iter().position(|x| x == k).unwrap();
+        assert_eq!(
+            a[pos("--append-system-prompt-file") + 1],
+            r"C:\data\run\abc.prompt.md"
+        );
+        assert!(!a.contains(&"--append-system-prompt".to_string()));
         assert_eq!(a[pos("--permission-prompt-tool") + 1], "stdio");
         assert_eq!(a[pos("--permission-mode") + 1], "default");
         assert_eq!(a[pos("--session-id") + 1], "abc");
@@ -319,9 +345,10 @@ mod tests {
             ..cfg()
         };
         assert!(
-            launch_args(&temp, "p", "abc", false).contains(&"--no-session-persistence".to_string())
+            launch_args(&temp, file, "abc", false)
+                .contains(&"--no-session-persistence".to_string())
         );
-        let a = launch_args(&cfg(), "persona", "abc", true);
+        let a = launch_args(&cfg(), file, "abc", true);
         assert!(a.contains(&"--resume".to_string()));
         assert!(!a.contains(&"--session-id".to_string()));
     }

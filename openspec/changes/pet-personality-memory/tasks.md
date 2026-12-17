@@ -13,9 +13,9 @@
 
 ## 3. Prompt assembly
 
-- [ ] 3.1 Add locale texts A (base pet text, including "personality is changed in Options"), C (default memory criteria) and the temporary read-only text, in `en.json` and `es.json`. Verify: the locale key check/test passes for both languages.
-- [ ] 3.2 Build the appended prompt (A, personality, name line, C or read-only text, REMEMBER.md, capped memory with "N more not loaded") and write it to `run\<session-id>.prompt.md`; pass the file in `launch_args`; delete on exit and clean stale files at startup. Verify with `launch_args` tests and a test for the 100-line/8,000-character cap.
-- [ ] 3.3 Add the pet id to `SessionConfig` and `sessions.json` (`pet`, optional). Verify: old `sessions.json` still loads (test) and resumed sessions use the current files.
+- [x] 3.1 Add locale texts A (base pet text, including "personality is changed in Options"), C (default memory criteria) and the temporary read-only text, in `en.json` and `es.json`. Verify: the locale key check/test passes for both languages.
+- [x] 3.2 Build the appended prompt (A, personality, name line, C or read-only text, REMEMBER.md, capped memory with "N more not loaded") and write it to `run\<session-id>.prompt.md`; pass the file in `launch_args`; delete on exit and clean stale files at startup. Verify with `launch_args` tests and a test for the 100-line/8,000-character cap.
+- [x] 3.3 Add the pet id to `SessionConfig` and `sessions.json` (`pet`, optional). Verify: old `sessions.json` still loads (test) and resumed sessions use the current files.
 
 ## 4. Memory tool
 

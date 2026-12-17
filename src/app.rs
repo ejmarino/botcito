@@ -42,6 +42,8 @@ struct Tray {
 pub fn run(cx: &mut App) {
     let mut config = Config::load();
     i18n::set_language(&config.language);
+    // Prompt files of a run that did not end cleanly.
+    crate::claude::prompt::clean_stale(&crate::claude::prompt::default_run_dir());
 
     let (pet, pet_error) = match &config.pet_dir {
         Some(dir) => match Pet::load_dir(dir) {
