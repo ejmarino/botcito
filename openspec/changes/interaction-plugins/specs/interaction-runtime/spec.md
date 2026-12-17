@@ -14,7 +14,7 @@ A plugin SHALL receive the assistant's shape and place, the monitors, the cursor
 - **THEN** Botcito refuses to load it
 
 ### Requirement: The assistant is always on screen
-Whatever a plugin returns, the assistant SHALL be drawn opaque, in its real size and inside the area allowed by the range setting. The only exception SHALL be while the button that started the interaction is still held, when it may follow the mouse outside that area. At the end, its place SHALL follow the same rules as after a drag.
+Whatever a plugin returns, the assistant SHALL be drawn opaque, in its real size and inside the area allowed by the range setting. The only exception SHALL be while the button that started the interaction is still held, when it may follow the mouse outside that area. At the end, its place, and the point it walks to, SHALL follow the same rules as after a drag.
 
 #### Scenario: Plugin sends it away
 - **WHEN** a plugin returns a position far outside every monitor
@@ -40,7 +40,7 @@ A press on the assistant SHALL grab it and end the interaction. A plugin SHALL b
 - **THEN** after 30 seconds the assistant is resting normally
 
 ### Requirement: A failing plugin does not affect Botcito
-Each call to a plugin SHALL have a limit of work and memory. When a plugin fails, exceeds a limit or returns something that is not valid, the interaction SHALL end with the assistant at its last valid place, and Botcito SHALL keep running. The tab SHALL show the reason and a button to try again, and the plugin SHALL NOT start until then or until a restart.
+Each call to a plugin SHALL have a limit of work and memory. When a plugin fails, exceeds a limit or returns something that is not valid, the interaction SHALL end with the assistant at its last valid place, and Botcito SHALL keep running. The tab SHALL show the reason and a button to try again, and the plugin SHALL NOT start until then, until its files change or until a restart.
 
 #### Scenario: Endless loop
 - **WHEN** a plugin enters an endless loop

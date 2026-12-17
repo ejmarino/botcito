@@ -28,7 +28,7 @@ What a mode needs from the app: position, size and body of the assistant, the mo
 - **One active interaction, one set of keys**: Ctrl by default. Keys + left button down starts the active one. Keys + right button shows the list, and choosing one makes it the active one.
 - **New tab "Interacciones" / "Interactions"**: active interaction, keys, how far it may go, and each detected plugin with its settings. The tab and the right-button list change the same setting.
 - **Botcito stays in charge**: it owns the window, the mouse, the monitors, where the assistant may be, and the end. The user can always grab the assistant or use "bring back", whatever the plugin does.
-- **Plugins from outside are off** until the user enables them, and again if their files change.
+- **Plugins from outside are available as soon as they are found**, marked as external and with their author. The owner chose this instead of a confirmation. Being available does not make one active: the user still chooses it.
 - **Both modes behave the same as now.**
 
 ## The main decision: WebAssembly
@@ -42,12 +42,12 @@ A plugin is code, so the question is where that code runs. I built a throwaway p
 | A bug in the plugin | Botcito closes (tried) | The other program closes | The interaction ends and Botcito goes on (tried) |
 | An endless loop | Botcito hangs (tried) | Botcito has to notice and kill it | Stopped after about 10 ms (tried) |
 | What a bad plugin can do | Anything you can: read files, use the internet | The same | Only compute and draw. It has no way to reach files, internet, keyboard or other programs |
-| Added to Botcito (31 MB today) | Almost nothing | Almost nothing | 2 MB |
+| Added to Botcito (22 MB today) | Almost nothing | Almost nothing | 2 MB |
 | Size of a plugin | 170 KB | 340 KB | 52 KB |
 | Writing one | Rust or C, with care for memory | Any language, plus the conversation with Botcito | Rust with a small helper crate. Other languages that make WebAssembly also work |
 | Compiler version | A plain Rust DLL needs exactly Botcito's compiler. A C interface avoids that | Does not matter | Does not matter |
 
-**I recommend WebAssembly.** All three are fast enough: the slowest uses about 0.2% of a frame. The difference is what happens when a plugin is bad. With a DLL, a stranger's mistake closes Botcito, and a stranger's bad intention has the whole computer. With WebAssembly neither is possible by design, and the 2 MB are the price. It is still what the owner asked for: a library, built apart, that Botcito finds in a folder.
+**WebAssembly, approved by the owner.** All three are fast enough: the slowest uses about 0.2% of a frame. The difference is what happens when a plugin is bad. With a DLL, a stranger's mistake closes Botcito, and a stranger's bad intention has the whole computer. With WebAssembly neither is possible by design, and the 2 MB are the price. It is still what the owner asked for: a library, built apart, that Botcito finds in a folder.
 
 The heaviest case is the slingshot's dotted line, which simulates up to 4 seconds of flight for every frame drawn: 1.1 ms (99% under 1.5 ms), against 0.13 ms as native code. It fits in a frame.
 
@@ -66,20 +66,20 @@ Every other setting is kept: after a launch, trajectory, escape speed, propulsio
 
 ### New Capabilities
 - `interaction-selection`: the keys, the active interaction, the right-button list, the tab and moving from the old settings.
-- `interaction-plugin-packages`: folders, manifest, versions, duplicates, enabling, and how the bundled ones are built and installed.
+- `interaction-plugin-packages`: folders, manifest, versions, duplicates, and how the bundled ones are built and installed.
 - `interaction-runtime`: what Botcito keeps, what a plugin does, limits and failures, and the two modes staying the same.
 
 ### Modified Capabilities
-<!-- None: openspec/specs/ is empty. This change replaces these requirements of open changes. `catch-me-mode`: "Start with keys and a press" (one set of keys for all), "Never the same keys as the slingshot" (no longer possible) and where its settings are. `multi-monitor`: where the range setting is. `pet-animation-recipes`: the `slingshot_*` and `stalked_*` defaults come from the plugins, with the same names and values. -->
+<!-- None: openspec/specs/ is empty. This change replaces these requirements of changes that are done but not archived. `catch-me-mode`: "Start with keys and a press" (one set of keys for all), "Never the same keys as the slingshot" (no longer possible) and where its settings are. `multi-monitor`: where the range setting is. `pet-animation-recipes`: the `slingshot_*` and `stalked_*` defaults come from the plugins, with the same names and values. `assistant-animation-editing`: the copy that "Edit animations" makes also has the actions of the installed plugins, and installing or removing a plugin does not count as a change of the original. -->
 
 ## Impact
 
 - The repo becomes a Cargo workspace: `botcito`, `crates/pet-space` (today's `monitors.rs` and `flight.rs`), `crates/action-plugin` (helper crate for plugins), `action-plugins/slingshot` and `action-plugins/catch-me`.
 - `src/slingshot.rs` and `src/stalked.rs` leave the app. New `src/interactions/` finds, runs and draws plugins.
-- `src/pet_view.rs`, `src/overlay.rs`, `src/config.rs`, `src/recipes.rs`, `src/windows_ui.rs`, `src/chat/mod.rs`, locale files.
+- `src/pet_view.rs`, `src/overlay.rs`, `src/config.rs`, `src/recipes.rs`, `src/recipe_copy.rs`, `src/app.rs`, `src/windows_ui.rs` and a new tab in `src/windows_ui/`, `src/chat/mod.rs`, locale files.
 - New dependencies: `wasmi` 2.0.6 (an interpreter written in Rust, 32 crates in the prototype's lock file) and `libm` for the plugins.
 - `rust-toolchain.toml` (the `wasm32-unknown-unknown` target, which `scripts/setup.ps1` already knows how to install), `scripts/build.ps1`, a new `scripts/build-plugins.ps1`, `installer/`.
-- New `docs/action-plugins.md`: how to write one.
+- New `docs/action-plugins.md`: how to write one, with a complete example in `docs/action-plugin-example/`.
 
 ## Non-goals
 

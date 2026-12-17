@@ -10,6 +10,13 @@ See `proposal.md` for today's wiring. Facts from the code that shape this design
 - While aiming, the slingshot lets the assistant go outside the allowed area, for example over the taskbar, because the user is holding it.
 - `assets/pets/*/animations.json` and users' files already use the names `slingshot_*` and `stalked_*`.
 
+Checked again after `assistants-tab` was merged:
+
+- Options has a `Tab` with General and Assistants, each with its own scroll. Interactions is the third one.
+- "Edit animations" writes a full copy of what the assistant plays, next to `animations.base.json`, the original of that moment. Only what differs from the base counts as the user's. See D14 for the actions of plugins.
+- Size and animation speed limit can be different for one assistant (`Prefs`). The slingshot uses the assistant's speed limit, and "Agarrame si podés" still reads the general one. Both plugins receive the assistant's. For an assistant without its own limit it is the same number.
+- A bundled folder next to the program already exists for the assistants (`pets`), copied by `build.rs` and by the installer.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -59,29 +66,29 @@ A WebAssembly module can only reach what it imports. **Version 1 offers no impor
 On every step, Botcito checks the answer before using it:
 
 1. Position, speed and scale must be real numbers, and the scale must be that of one of the monitors.
-2. The body must be inside the allowed area. If not, it is moved to the nearest place inside. The exception is while the button that started the interaction is still held, as in aiming: the assistant is in the user's hand, and it may go anywhere in the overlay.
+2. The body must be inside the allowed area. If not, it is moved to the nearest place inside. The exception is while the plugin says that the assistant is in the user's hand, as in aiming, **and** the button that started the interaction has not been released since: then it may go anywhere in the overlay and a little outside.
 3. The assistant is always drawn, opaque and in its real size. If the list does not include it, it goes on top.
-4. A new press on it grabs it and ends the interaction. A plugin can ask to ignore presses for at most the first second (today's rule in "Agarrame si podés").
+4. A new press on it grabs it and ends the interaction. A plugin can ask to ignore presses for at most the first second (`grab_after_ms`, today's rule in "Agarrame si podés"), and choose how far around the body a press counts (`grab_margin`, 0 to 20 px: today 8 in the slingshot and 4 in the other).
 5. "Bring the pet back" and monitor changes end it, as today.
 6. If the assistant has not moved for 30 seconds and no button is held, it ends there.
-7. Where it ends goes through the same `user_place` rule as a drop, so it is always reachable.
+7. Where it ends goes through the same `user_place` rule as a drop, so it is always reachable. So does the point it walks to. Today that one is not checked, and a launch from the very edge could leave the assistant almost hidden.
 
-Any failure (error, time limit, invalid answer) ends the interaction at the last valid place. The plugin is marked as failed, with the reason in the tab, and does not start again until the user presses "Try again" or Botcito restarts.
+Any failure (error, time limit, invalid answer) ends the interaction at the last valid place. The plugin is marked as failed, with the reason in the tab, and does not start again until the user presses "Try again", its files change or Botcito restarts.
 
 ### D4. Interface, version 1
-The module exports its memory and these functions. `crates/action-plugin` hides all of it: a plugin author writes a `trait Interaction { start, tick, draw }` in plain Rust.
+The module exports its memory and these functions. `crates/action-plugin` hides all of it: a plugin author writes a `trait Interaction { start, tick, draw }` in plain Rust. Every field is described in `docs/action-plugins.md`.
 
 | Export | When | Data |
 |--------|------|------|
 | `botcito_api() -> u32` | On load | `1` |
 | `botcito_alloc(len) -> ptr` | Before passing data | |
-| `botcito_start(ptr, len)` | Once, on the press | JSON: assistant (position, cell, body, size, area in pixels), monitors, allowed area, cursor, settings, random seed, frame limit |
-| `botcito_tick(ptr) -> ptr` | Every 8 ms | In: seconds since the start and since the last step, cursor, left button held, keys held. Out: position, speed, scale, action and its progress, end |
-| `botcito_draw(ptr) -> ptr` | Every drawn frame | In: seconds since the start. Out: a list of 64-byte records (circle, line, assistant), drawn in order |
+| `botcito_start(ptr, len)` | Once, on the press | JSON: assistant (place, body, size, solid pixels), monitors, allowed area, cursor, settings, random seed, animation speed limit |
+| `botcito_tick(ptr) -> ptr` | Every 8 ms | In: seconds since the start and since the last step, cursor, left button held, keys held. Out: position, scale, name of the action and its progress, in the user's hand or not, end |
+| `botcito_draw(ptr) -> ptr` | Every drawn frame | In: seconds since the start, scale of the overlay. Out: a list of 80-byte records (circle, line, assistant), drawn in order |
 
-Positions are pixels from the corner of the overlay, as in today's code. An end is one of: cancelled, stay here, or get up and walk to a point. The plugin learns whether the keys are held, not which ones. `tick` and `draw` are separate because today's modes also move every 8 ms and draw when the screen asks.
+Positions are pixels from the corner of the overlay, as in today's code. An end is one of: cancelled (as if nothing had happened), rest here, get up here, or get up and walk to a point. The last two are today's two choices after a launch. An action goes by its name, and Botcito's own ones (`rest`, `wave`, `walk_right`...) can be used too. Its progress is in seconds, or in frames for the ones that advance with the speed. The speed of the assistant is not returned, because Botcito has no use for it. The records grew from the 64 bytes of the prototype to keep every colour exact. The plugin learns whether the keys are held, not which ones. `tick` and `draw` are separate because today's modes also move every 8 ms and draw when the screen asks.
 
-Limits per call: 20 million units of work (about 10 ms here, when a normal step takes 0.03 ms), 16 MB of memory, 2000 records. A file can't be bigger than 4 MB. Work limits count instructions, not time, so they do not depend on how busy the computer is.
+Limits per call, also while loading: 20 million units of work (about 10 ms here, when a normal step takes 0.03 ms), 16 MB of memory, 2000 records. A file can't be bigger than 4 MB. Work limits count instructions, not time, so they do not depend on how busy the computer is.
 
 ### D5. The manifest
 ```json
@@ -93,6 +100,7 @@ Limits per call: 20 million units of work (about 10 ms here, when a normal step 
   "name": { "en": "Catch me if you can", "es": "Agarrame si podés" },
   "description": { "en": "It runs away from the mouse.", "es": "Se escapa del mouse." },
   "grab_after_ms": 1000,
+  "grab_margin": 4,
   "settings": [
     { "key": "speed", "type": "number", "min": 25, "max": 300, "step": 25, "default": 100, "unit": "%",
       "name": { "en": "Escape speed", "es": "Velocidad de escape" } },
@@ -104,16 +112,17 @@ Limits per call: 20 million units of work (about 10 ms here, when a normal step 
         { "value": "bubbles", "name": { "en": "Bubbles", "es": "Burbujas" } } ] }
   ],
   "actions": {
-    "stalked_thrusters": { "row": "jumping", "loop": [[1, 180], [2, 260], [3, 180], [2, 260]] }
+    "stalked_thrusters": { "row": "jumping", "loop": [[1, 180], [2, 260], [3, 180], [2, 260]],
+                           "skip_missing": true }
   }
 }
 ```
 - Settings have three types, `toggle`, `choice` and `number`, which are the three controls Options already has. A saved value that is no longer valid becomes the default. Values are read when an interaction starts.
 - Plugin texts are in its manifest and not in `locales/`, because Botcito can't know them beforehand. The language falls back to English and then to the id. A test requires every language of `locales/` in the bundled manifests. Everything else in the tab is in the locale files.
-- `actions` are the plugin's default recipes, in the format of `animations.json`. An assistant can override them by name, as today. A name used by Botcito or by a plugin found earlier is refused. The default file that "Edit animations" creates includes them.
+- `actions` are the plugin's default recipes, in the format of `animations.json`. An assistant can override them by name, as today. See D14.
 
 ### D6. Finding plugins
-Subfolders with a `plugin.json`, first the bundled folder and then the user's, by folder name. Read at startup, when the tab opens, and when the right-button list opens. Code is loaded on first use, not when found.
+Subfolders with a `plugin.json`, first the bundled folder and then the user's, by folder name. Read at startup, when the tab opens, and when the right-button list opens. The module is checked when found, because the list has to say what is wrong, but none of its code runs until it is used. If the files of the active one changed since the last look, they are read again on the press, so whoever is writing a plugin can copy it and try it.
 
 | Case | Result |
 |------|--------|
@@ -121,24 +130,25 @@ Subfolders with a `plugin.json`, first the bundled folder and then the user's, b
 | `api` no longer supported | Listed, can't be used: "made for an older Botcito" |
 | Bad manifest, no `plugin.wasm`, bad module, missing exports, or it asks for imports | Listed with the reason, can't be used |
 | Same id twice | The first one is used, so an external plugin can't replace a bundled one. The other is listed as a duplicate |
-| The active one is missing, off or failed | The choice is kept and the tab says so. Keys + press act as a plain press |
+| The active one is missing, can't be used or failed | The choice is kept and the tab says so. Keys + press act as a plain press |
 
 `api` goes up only for changes that break existing plugins. Additions use new optional manifest fields and new optional exports.
 
-### D7. Enabling external plugins
-A plugin from `%APPDATA%\botcito\action-plugins` is listed but off, and is not loaded. "Enable" shows its author, its folder, what it can do (move and draw the assistant, see where the mouse is while it runs) and what it can't (files, internet, keyboard, other programs), and asks for confirmation. Botcito remembers its id with a SHA-256 of both files, calculated with Windows' own library. If a file changes, the plugin goes back to off and says that it changed.
+### D7. External plugins are available at once
+Decided by the owner: no confirmation, no off state and no remembered hash. A valid plugin in `%APPDATA%\botcito\action-plugins` is in the tab and in the right-button list as soon as it is found, marked as external, with its author. It is not chosen by itself: the user makes it active, like any other.
 
-The risk with WebAssembly is small, so this is more about not having surprises on the screen than about protection. Bundled plugins are on from the start. Someone who can replace them can replace `botcito.exe` too.
+What protects Botcito does not depend on asking: no imports (D1), limits on every call (D4), a check of every answer (D3), and a failed plugin is stopped and marked. The risk that stays is a plugin that draws something annoying, and one press on the assistant ends it.
+
+*Alternative, recommended at first and not chosen*: ask once, and again if the files change.
 
 ### D8. Settings and moving from the old ones
 ```json
 "interaction_keys": { "ctrl": true, "alt": false, "shift": false, "meta": false },
 "active_interaction": "slingshot",
 "interaction_settings": { "slingshot": { "return_home": true, "trajectory": true },
-                          "catch-me": { "speed": 100, "propulsion": "gas" } },
-"enabled_plugins": { "some-id": "sha256..." }
+                          "catch-me": { "speed": 100, "propulsion": "gas" } }
 ```
-A file without `interaction_keys` is converted as it is read, with the table in the proposal. `slingshot_range` keeps its name: it belongs to Botcito, because Botcito owns the area, and it applies to every interaction. The other old keys are not written again. Going back to an older Botcito works, with its default keys.
+A file without `interaction_keys` is converted as it is read, with the table in the proposal. `slingshot_range` keeps its name: it belongs to Botcito, because Botcito owns the area, and it applies to every interaction. Its choice moves to the new tab. The other old keys are not written again. What "Agarrame si podés" already converts from older files (`stalked_clicks`, `stalked_effect`, the same keys for both) is applied first. These settings are the same for every assistant: the ones that an assistant can have for itself in `animations.json` don't change. Going back to an older Botcito works, with its default keys.
 
 ### D9. Keys and buttons
 The keys must match exactly, as today. With none chosen, interactions are off, including the list.
@@ -194,6 +204,16 @@ The order of the work gives the proof:
 
 The debug variables `BOTCITO_THROW` and `BOTCITO_CATCH` stay. They become a pretend mouse in Botcito, so plugins have no test code.
 
+### D14. Animation actions of plugins
+`recipes.rs` keeps only Botcito's own actions. Those of plugins are known by name and come from the manifests, so `animations.json` files with `slingshot_*` and `stalked_*` work as they are.
+
+- An action whose loop is a list of bare columns advances with the speed, as today's four flight and escape ones. The others take `[column, ms]`.
+- Columns that the assistant's sheet does not have: skipped in the first kind and with `skip_missing`, which is what `stalked_thrusters` does today. Otherwise the last one drawn is shown, as in `slingshot_aim`.
+- Two plugins may declare the same action with the same default, so a copy of a bundled plugin with another id works. With a different default, or with the name of one of Botcito's own, the plugin found later can't be used, and the tab says which name.
+- The copy that "Edit animations" makes has the actions of every usable plugin. Installing or removing a plugin does not make the original "changed" in the sense of `assistants-tab`: only what is in the base and is different now counts. A file already edited is not touched, so a new plugin's actions have to be added by hand, as the guide says.
+- An edited action of a plugin that is not installed is listed as unknown, with a text that says that its interaction may be missing.
+- Recipes are resolved again when the plugins found change, once the assistant is not busy.
+
 ## Risks / Trade-offs
 
 - [A slower computer] → a normal step uses 0.2% of a frame here, so ten times slower still fits. The preview would be the first to suffer, and it has its own switch.
@@ -209,5 +229,4 @@ Settings are converted on the first start (D8). Assistants' `animations.json` fi
 
 ## Open Questions
 
-1. **What a plugin is.** Recommendation: WebAssembly, for the reasons in the proposal. If the owner prefers a DLL, the folders, the manifest, the tab and the list stay the same, but a bad plugin can close Botcito or use the computer freely, so enabling one would need a much stronger warning.
-2. **Ask before enabling an external plugin.** Recommendation: yes, once, and again if it changes. The alternative is to turn new ones on by themselves, which is defensible with WebAssembly but can surprise.
+None. The owner answered both: WebAssembly (D1), and external plugins without a confirmation (D7).
