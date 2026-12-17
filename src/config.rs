@@ -40,6 +40,17 @@ pub enum Thruster {
     Bubbles,
 }
 
+/// Which monitors a flying pet may cross.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FlightRange {
+    /// Every monitor, wherever they touch.
+    #[default]
+    All,
+    /// Only the one it starts on.
+    Monitor,
+}
+
 pub const MIN_STALKED_CLICKS: u32 = 3;
 pub const MAX_STALKED_CLICKS: u32 = 30;
 pub const MIN_STALKED_SPEED: u32 = 25;
@@ -91,6 +102,8 @@ pub struct Config {
     pub slingshot_keys: Modifiers,
     /// After a slingshot launch, walk back to where it was (true) or stay where it landed.
     pub slingshot_return_home: bool,
+    /// Where a thrown pet can go.
+    pub slingshot_range: FlightRange,
     /// Show the dotted trajectory preview while aiming.
     pub slingshot_trajectory: bool,
     /// Consecutive clicks that annoy the pet into stalked mode; 0 = off.
@@ -103,7 +116,8 @@ pub struct Config {
     pub start_with_windows: bool,
     /// `"auto"` or a language code from `locales/`.
     pub language: String,
-    /// Last window position (physical screen pixels, top-left).
+    /// Where the user left the pet (window top-left, physical screen pixels).
+    /// `None` follows the default place. Kept while its monitor is missing.
     pub position: Option<[i32; 2]>,
     /// Size of the chat panel (logical pixels), remembered after a resize.
     pub chat_size: Option<[f32; 2]>,
@@ -154,6 +168,7 @@ impl Default for Config {
                 ..Default::default()
             },
             slingshot_return_home: true,
+            slingshot_range: FlightRange::All,
             slingshot_trajectory: true,
             stalked_clicks: 10,
             stalked_speed: 100,
@@ -237,6 +252,26 @@ mod tests {
         assert!(cfg.gaze_follow);
         assert_eq!(cfg.auto_wake_minutes, 15);
         assert!(AUTO_WAKE_CHOICES.contains(&cfg.auto_wake_minutes));
+    }
+
+    #[test]
+    fn slingshot_range_defaults_to_all_monitors_and_round_trips() {
+        let old = r#"{"bundled_pet":"gesia","scale":0.5,"position":[-900,40]}"#;
+        let cfg: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.slingshot_range, FlightRange::All);
+        assert_eq!(cfg.bundled_pet, "gesia");
+        assert_eq!(cfg.scale, 0.5);
+        assert_eq!(cfg.position, Some([-900, 40]));
+        for (range, text) in [(FlightRange::All, "all"), (FlightRange::Monitor, "monitor")] {
+            let cfg = Config {
+                slingshot_range: range,
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&cfg).unwrap();
+            assert!(json.contains(&format!(r#""slingshot_range":"{text}""#)));
+            let back: Config = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, cfg);
+        }
     }
 
     #[test]

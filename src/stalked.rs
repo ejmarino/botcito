@@ -51,7 +51,11 @@ pub struct Start {
 
 pub fn start(start: Start, cx: &mut App) {
     let r = start.pet_rect;
-    let area = platform::work_area_at(r.x + r.w / 2, r.y + r.h / 2);
+    let state = cx.global::<AppState>();
+    let area = state
+        .layout
+        .monitor_at(state.pet_shape().body_at(r).center())
+        .map_or(r, |m| m.work);
     overlay::open(area, cx, move |window, cx| {
         StalkedView::new(start, area, window, cx)
     });
@@ -74,6 +78,8 @@ pub struct StalkedView {
     pet_handle: platform::Handle,
     pet_hidden: bool,
     area: Rect,
+    /// Monitor change the overlay was opened after.
+    layout_gen: u64,
     sf: f32,
     win: (f32, f32),
     body: (f32, f32, f32, f32),
@@ -125,6 +131,7 @@ impl StalkedView {
             pet: start.pet,
             pet_hidden: false,
             area,
+            layout_gen: cx.global::<AppState>().layout_gen,
             sf: window.scale_factor(),
             win: (r.w as f32, r.h as f32),
             body: (
@@ -163,6 +170,11 @@ impl StalkedView {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.finished {
+            return false;
+        }
+        if cx.global::<AppState>().layout_gen != self.layout_gen {
+            self.finished = true;
+            overlay::finish(Outcome::Interrupted, window, cx);
             return false;
         }
         self.sf = window.scale_factor();

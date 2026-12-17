@@ -10,8 +10,13 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
 
 - Borderless, transparent, always-on-top window with no taskbar button. Only the
   pet is visible, and clicks on transparent pixels go through to the window below.
-- Starts in the bottom-right corner, above the taskbar. Drag it anywhere; the
-  position is remembered between runs.
+- Starts in the bottom-right corner, above the taskbar. Drag it anywhere, on any
+  monitor; the position is remembered between runs.
+- It can't get lost. If its monitor is unplugged or the monitors are rearranged,
+  while Botcito runs or before it starts, the pet appears in the bottom-right
+  corner of the primary monitor. When its monitor comes back, so does the pet,
+  unless you moved it meanwhile. **Bring the pet back** in the tray menu does it
+  by hand, for example when it is on a screen that is turned off.
 - Blinks at random intervals around a configurable average (5 s by default).
 - Falls asleep after a configurable time without interaction (2 minutes by
   default), with floating "z"s. Click it to wake it up; click it while awake and
@@ -28,7 +33,9 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
   flying and flails its arms and legs that way. The speed depends on how far you pulled and on
   the pet's estimated mass: bigger pets and bigger sizes are heavier. It leaves a
   smoke trail, falls with gravity and bounces off the screen edges, throwing
-  sparks and a shock ring when it hits them hard. Once it stops on the floor it
+  sparks and a shock ring when it hits them hard. With several monitors it flies
+  across all of them: it passes where two monitors touch and bounces where there
+  is nothing on the other side (or it can stay on its monitor, configurable). Once it stops on the floor it
   gets up and walks back to the point where you released it, or stays where it
   landed (configurable).
   A very short pull cancels the shot. You can catch it at any moment while it
@@ -47,7 +54,7 @@ A small desktop pet for Windows, written in Rust with [gpui](https://gpui.rs)
 - Idle mode: *Still*, or *Floating*, where it slowly bobs up and down as if
   hovering in the air while its shadow stays on the ground.
 - Soft drop shadow (can be turned off).
-- System tray icon with **Options**, **About...** and **Quit**.
+- System tray icon with **Options**, **About...**, **Bring the pet back** and **Quit**.
 - English and Spanish UI. The language follows Windows by default.
 
 ## Build and run
@@ -117,6 +124,9 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_CHAT_DRAFT` | Start with this text in the input, e.g. `/con` to show the command list. |
 | `BOTCITO_CHAT_ACTIONS` | Comma-separated actions run when the chat opens: `new`, `temporary`, `history` (open the list), `terminal` (Continue in terminal), `model-menu` and `mode-menu` (open those pickers). |
 | `BOTCITO_SLOWMO=8` | Stretch the chat window's open and close transitions. |
+| `BOTCITO_THROW="x,y"` | Shortly after the start, pull the slingshot by that much (logical pixels) and let go. The time between drawn frames is printed when it lands. |
+| `BOTCITO_BRING_BACK=ms` | Use the tray's "Bring the pet back" that long after the start. |
+| `BOTCITO_LAYOUT=file` | Pretend the monitors in this text file, read again all the time, so plugging and unplugging can be tried. One monitor per line, the primary first: `left top right bottom`, the same four for the area without the taskbar, and the scale (`1.5` is 150%). |
 | `BOTCITO_ALLOW_SECOND_INSTANCE=1` | Start even when another Botcito is running. Pair it with a temporary `APPDATA` so the two never share settings, memory or sessions. |
 
 They let you see the setup cards without renaming the real `claude.exe`, which
@@ -173,6 +183,7 @@ Right-click the tray icon (Otto's face) to open the menu:
   - **Slingshot (hold while pressing)**: the keys to hold. If none is selected,
     slingshot mode is off.
   - **After a launch**: walk back to the launch point, or stay where it lands.
+  - **Launch range**: all monitors, or stay on its monitor.
   - **Show trajectory while aiming**: on/off.
   - **Annoyed after (clicks in a row)**: 3 to 30 clicks, or Off.
   - **Escape speed**: 25% to 300%.
@@ -181,6 +192,8 @@ Right-click the tray icon (Otto's face) to open the menu:
   - **Always on top**, **Soft shadow**, **Start with Windows**: on/off switches.
     *Start with Windows* writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Botcito`.
   - **Language**: Automatic, English or Español.
+- **Bring the pet back**: takes the pet to the bottom-right corner of the primary
+  monitor, whatever it is doing.
 - **About...**: app name, version, and the current pet's name and description.
 - **Quit**: saves the settings and exits.
 
@@ -288,7 +301,7 @@ in `src/platform.rs`, using the `windows` crate:
   steals focus.
 - **Click-through on transparent pixels**: `SetWindowRgn` with the outline of
   the current frame.
-- **The slingshot overlay**: a transparent window over the monitor's work area,
+- **The slingshot overlay**: a transparent window over the monitors the pet may cross,
   created only while a shot lasts. `WS_EX_LAYERED | WS_EX_TRANSPARENT` makes it
   ignore the mouse, so the desktop stays usable underneath. gpui draws
   everything in it: the fork and rubber bands (`canvas` + `PathBuilder`
@@ -308,6 +321,8 @@ src/app.rs          global state, tray menu, opening windows, applying settings
 src/pet_view.rs     the pet window: animation state machine, drag, click, sleep
 src/pet.rs          codex-pet loader (pet.json + spritesheet, shadow, hit regions)
 src/pet_data.rs     each pet's personality, "what to remember" and memory files
+src/monitors.rs     where the pet can be: valid positions, edges, the way home
+src/flight.rs       moving and bouncing in an overlay, size per monitor
 src/overlay.rs      shared full-screen overlay window (open, catch, hand back)
 src/slingshot.rs    slingshot overlay: aiming, physics, smoke, sparks
 src/stalked.rs      stalked mode overlay: escaping the mouse, fire/bubbles

@@ -22,6 +22,7 @@ mod typing;
 
 use crate::app::AppState;
 use crate::claude::setup::{self, SetupProblem};
+use crate::monitors::{Extent, Layout};
 use crate::pet::FrameRef;
 use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::pet_view::{Anim, double_click_window, float_lift, frame_at, sprite};
@@ -122,7 +123,7 @@ struct Geometry {
     overhang: i32,
 }
 
-fn geometry(pet: Rect, panel: [f32; 2], f: f32) -> Geometry {
+fn geometry(layout: &Layout, pet: Rect, panel: [f32; 2], f: f32) -> Geometry {
     let shadow = (SHADOW * f).round() as i32;
     let overhang = (pet.w as f32 * OVERHANG).round() as i32;
     let min_w = (MIN_PANEL_W * f).round() as i32;
@@ -130,7 +131,9 @@ fn geometry(pet: Rect, panel: [f32; 2], f: f32) -> Geometry {
     let mut pw = ((panel[0] * f).round() as i32).max(min_w);
     let mut ph = ((panel[1] * f).round() as i32).max(min_h);
     // Shrink the panel first if the screen is too small to the left or above.
-    let wa = platform::work_area_at(pet.x + pet.w / 2, pet.y + pet.h / 2);
+    let wa = layout
+        .monitor_at(Extent::from(pet).center())
+        .map_or(pet, |m| m.work);
     let right = pet.x + pet.w;
     let bottom = pet.y + pet.h;
     let room_w = right - wa.x - shadow - overhang;
@@ -155,6 +158,11 @@ fn geometry(pet: Rect, panel: [f32; 2], f: f32) -> Geometry {
     }
 }
 
+/// Whether the user can still get to the pet and to the bar that moves the chat.
+fn reachable(layout: &Layout, pet_body: Extent, top_bar: Extent) -> bool {
+    layout.is_valid(pet_body) && layout.is_valid(top_bar)
+}
+
 pub fn open(req: OpenRequest, cx: &mut App) {
     let f = req.scale_factor;
     let panel = cx
@@ -162,7 +170,7 @@ pub fn open(req: OpenRequest, cx: &mut App) {
         .config
         .chat_size
         .unwrap_or(DEFAULT_PANEL);
-    let geo = geometry(req.pet_rect, panel, f);
+    let geo = geometry(&cx.global::<AppState>().layout, req.pet_rect, panel, f);
     let r = geo.rect;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -191,9 +199,10 @@ pub fn open(req: OpenRequest, cx: &mut App) {
             cx.update(|cx| {
                 platform::set_visible(pet_handle, true);
                 if let Some(h) = cx.global::<AppState>().pet_window {
-                    let _ = h.update(cx, |v, _, cx| {
+                    let _ = h.update(cx, |v, window, cx| {
                         let r = platform::window_rect(pet_handle);
-                        v.end_chat((r.x, r.y), Anim::Rest, Instant::now(), cx)
+                        let still = (Anim::Rest, Instant::now());
+                        v.end_chat((r.x, r.y), false, still, window, cx)
                     });
                 }
             });
@@ -384,6 +393,8 @@ impl Message {
 struct TickOut {
     delay: Duration,
     set_rect: Option<Rect>,
+    /// New place of the hidden pet window, whose size the chat uses.
+    set_pet: Option<Rect>,
     show: bool,
     hide_pet: bool,
     remove: bool,
@@ -398,6 +409,14 @@ pub struct ChatView {
     shadow: i32,
     overhang: i32,
     scale_factor: f32,
+    /// Where Botcito itself put the pet (window corner); anywhere else means
+    /// the user moved the chat.
+    pet_home: (i32, i32),
+    /// The user moved the chat, even if it was fitted again afterwards.
+    moved: bool,
+    /// The last `AppState::layout_gen` and `recall_gen` this window reacted to.
+    layout_gen: u64,
+    recall_gen: u64,
     anim: Anim,
     anim_start: Instant,
     born: Instant,
@@ -537,9 +556,14 @@ impl ChatView {
                 let Ok(h) = this.read_with(cx, |this, _| this.handle) else {
                     break;
                 };
+                if let Some(r) = out.set_pet
+                    && let Ok(pet) = this.read_with(cx, |this, _| this.pet_handle)
+                {
+                    platform::place_window(pet, r);
+                }
                 if let Some(h) = h {
                     if let Some(r) = out.set_rect {
-                        platform::set_window_rect(h, r);
+                        platform::place_window(h, r);
                         let _ = this.update(cx, |this, cx| {
                             this.update_region();
                             cx.notify();
@@ -586,6 +610,13 @@ impl ChatView {
             shadow: geo.shadow,
             overhang: geo.overhang,
             scale_factor: req.scale_factor,
+            pet_home: (
+                geo.rect.x + geo.rect.w - req.pet_rect.w,
+                geo.rect.y + geo.rect.h - req.pet_rect.h,
+            ),
+            moved: false,
+            layout_gen: cx.global::<AppState>().layout_gen,
+            recall_gen: cx.global::<AppState>().recall_gen,
             anim: req.anim,
             anim_start: req.anim_start,
             pet_activity_noted: None,
@@ -673,6 +704,74 @@ impl ChatView {
     fn pet_size(&self) -> (i32, i32) {
         let r = platform::window_rect(self.pet_handle);
         (r.w, r.h)
+    }
+
+    /// The pet window's rectangle as drawn in this window.
+    fn pet_rect(&self) -> Rect {
+        let (w, h) = self.pet_size();
+        Rect {
+            x: self.rect.x + self.rect.w - w,
+            y: self.rect.y + self.rect.h - h,
+            w,
+            h,
+        }
+    }
+
+    /// Rebuilds the window around the pet at `pet`, fitted to its monitor.
+    fn fit_around(&mut self, pet: Rect, cx: &App) -> Rect {
+        let state = cx.global::<AppState>();
+        let panel = state.config.chat_size.unwrap_or(DEFAULT_PANEL);
+        let scale = state
+            .layout
+            .monitor_at(Extent::from(pet).center())
+            .map_or(self.scale_factor, |m| m.scale);
+        let geo = geometry(&state.layout, pet, panel, scale);
+        self.scale_factor = scale;
+        self.shadow = geo.shadow;
+        self.overhang = geo.overhang;
+        self.rect = geo.rect;
+        self.pet_home = (
+            geo.rect.x + geo.rect.w - pet.w,
+            geo.rect.y + geo.rect.h - pet.h,
+        );
+        self.rect
+    }
+
+    /// After a monitor change: moves the open chat to where the pet belongs if
+    /// the pet or the top bar can't be reached any more. Returns the new
+    /// rectangles of this window and the pet's.
+    fn follow_monitors(&mut self, cx: &App) -> Option<(Rect, Rect)> {
+        let state = cx.global::<AppState>();
+        if state.layout_gen == self.layout_gen || self.gesture.is_some() {
+            return None;
+        }
+        self.layout_gen = state.layout_gen;
+        let recalled = state.recall_gen != self.recall_gen;
+        self.recall_gen = state.recall_gen;
+        let shape = state.pet_shape();
+        if !recalled
+            && reachable(
+                &state.layout,
+                shape.body_at(self.pet_rect()),
+                self.top_bar_rect(),
+            )
+        {
+            return None;
+        }
+        let pet = state.layout.resting_place(state.config.position, &shape)?;
+        self.moved = false;
+        Some((self.fit_around(pet, cx), pet))
+    }
+
+    /// Screen rectangle of the top bar, which moves the chat.
+    fn top_bar_rect(&self) -> Extent {
+        let r = self.rect;
+        Extent::new(
+            (r.x + self.shadow) as f32,
+            (r.y + self.shadow) as f32,
+            (r.x + r.w - self.overhang) as f32,
+            (r.y + self.shadow) as f32 + TOP_BAR * self.scale_factor,
+        )
     }
 
     /// Clip the window to the panel (with its shadow) plus the pet's cell, so
@@ -881,20 +980,16 @@ impl ChatView {
     fn unpark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Rect> {
         let pet_window = cx.global::<AppState>().pet_window?;
         let taken = pet_window
-            .update(cx, |v, _, _| v.resume_chat())
+            .update(cx, |v, _, cx| v.resume_chat(cx))
             .ok()
             .flatten()?;
         let (pet_rect, anim, start) = taken;
         self.anim = anim;
         self.anim_start = start;
-        let r = self.rect;
-        let rect = Rect {
-            x: pet_rect.x + pet_rect.w - r.w,
-            y: pet_rect.y + pet_rect.h - r.h,
-            w: r.w,
-            h: r.h,
-        };
-        self.rect = rect;
+        let rect = self.fit_around(pet_rect, cx);
+        self.moved = false;
+        self.layout_gen = cx.global::<AppState>().layout_gen;
+        self.recall_gen = cx.global::<AppState>().recall_gen;
         self.phase = Phase::Open {
             since: Instant::now(),
             pet_hidden: false,
@@ -1248,6 +1343,14 @@ impl ChatView {
             }
         }
 
+        if let Some((chat, pet)) = self.follow_monitors(cx) {
+            out.set_rect = Some(chat);
+            out.set_pet = Some(pet);
+            out.delay = Duration::from_millis(8);
+            cx.notify();
+            return out;
+        }
+
         // Pending single click on the pet: close once no second click came.
         if let Some(t) = self.pending_click
             && now.duration_since(t) >= double_click_window()
@@ -1267,7 +1370,7 @@ impl ChatView {
 
         if let Some(g) = self.gesture {
             out.delay = Duration::from_millis(8);
-            out.set_rect = self.track_gesture(g, now, cx);
+            (out.set_rect, out.set_pet) = self.track_gesture(g, now, cx);
         } else {
             let (_, finished) = self.pet_frame(now);
             match self.anim {
@@ -1293,8 +1396,16 @@ impl ChatView {
         out
     }
 
-    fn track_gesture(&mut self, g: Gesture, now: Instant, cx: &mut Context<Self>) -> Option<Rect> {
-        let h = self.handle?;
+    /// Returns new rectangles for this window and for the hidden pet window.
+    fn track_gesture(
+        &mut self,
+        g: Gesture,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) -> (Option<Rect>, Option<Rect>) {
+        let Some(h) = self.handle else {
+            return (None, None);
+        };
         let cursor = platform::cursor_pos();
         let released = !platform::primary_button_down();
         let before = g;
@@ -1307,12 +1418,12 @@ impl ChatView {
             Gesture::Move { cursor: c0, rect } => {
                 if released {
                     self.gesture = None;
-                    return None;
+                    return self.dropped(h, cx);
                 }
                 self.rect.x = rect.x + cursor.0 - c0.0;
                 self.rect.y = rect.y + cursor.1 - c0.1;
                 platform::move_window(h, self.rect.x, self.rect.y);
-                None
+                (None, None)
             }
             Gesture::Resize {
                 edge,
@@ -1327,14 +1438,14 @@ impl ChatView {
                         (self.rect.h - 2 * self.shadow) as f32 / f,
                     ];
                     crate::app::update_config(cx, |c| c.chat_size = Some(panel));
-                    return None;
+                    return (None, None);
                 }
                 let r = self.resized(edge, rect, (cursor.0 - c0.0, cursor.1 - c0.1));
                 if r != self.rect {
                     self.rect = r;
-                    return Some(r);
+                    return (Some(r), None);
                 }
-                None
+                (None, None)
             }
             // A press on the pet that is still a click (see `past_click`).
             Gesture::Pet { .. } => {
@@ -1347,9 +1458,35 @@ impl ChatView {
                         self.pending_click = Some(now);
                     }
                 }
-                None
+                (None, None)
             }
         }
+    }
+
+    /// The chat was dropped after a drag. On a monitor with another scale it
+    /// takes the sizes it has there.
+    fn dropped(&mut self, h: Handle, cx: &App) -> (Option<Rect>, Option<Rect>) {
+        let state = cx.global::<AppState>();
+        let old = self.pet_rect();
+        let scale = state
+            .layout
+            .monitor_at(Extent::from(old).center())
+            .map_or(self.scale_factor, |m| m.scale);
+        if scale == self.scale_factor {
+            return (
+                (platform::window_rect(h) != self.rect).then_some(self.rect),
+                None,
+            );
+        }
+        let (w, hgt) = state.pet_shape().window(scale);
+        let pet = Rect {
+            x: old.x + old.w - w,
+            y: old.y + old.h - hgt,
+            w,
+            h: hgt,
+        };
+        self.moved = true;
+        (Some(self.fit_around(pet, cx)), Some(pet))
     }
 
     fn resized(&self, edge: Edge, r: Rect, (dx, dy): (i32, i32)) -> Rect {
@@ -1386,14 +1523,14 @@ impl ChatView {
 
     /// Gives the pet back to its own window, at the pixels it occupies here.
     fn hand_back(&mut self, cx: &mut Context<Self>) {
-        let (pw, ph) = self.pet_size();
-        let pos = (
-            self.rect.x + self.rect.w - pw,
-            self.rect.y + self.rect.h - ph,
-        );
-        let (anim, start) = (self.anim, self.anim_start);
+        let r = self.pet_rect();
+        let pos = (r.x, r.y);
+        let moved = self.moved || pos != self.pet_home;
+        let shown = (self.anim, self.anim_start);
         if let Some(h) = cx.global::<AppState>().pet_window {
-            let _ = h.update(cx, |v, _, cx| v.end_chat(pos, anim, start, cx));
+            let _ = h.update(cx, |v, window, cx| {
+                v.end_chat(pos, moved, shown, window, cx)
+            });
         }
         platform::set_visible(self.pet_handle, true);
     }
@@ -2615,6 +2752,57 @@ impl Render for ChatView {
             .top(pet_top),
         )
         .child(pet_hit)
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use crate::monitors::PetShape;
+    use crate::monitors::tests::owner;
+
+    const PET: PetShape = PetShape {
+        body: (30, 25, 163, 202),
+        size: 0.8,
+    };
+
+    fn fit(x: i32, y: i32) -> (Rect, Rect) {
+        let pet = owner().pet_rect(&PET, [x, y]);
+        (geometry(&owner(), pet, [900., 665.], 1.0).rect, pet)
+    }
+
+    #[test]
+    fn the_chat_fits_the_monitor_of_the_pet() {
+        // With room, the pet keeps its place at the bottom right corner.
+        for (x, y) in [(1700, 850), (2800, 1080), (2800, -100)] {
+            let (chat, pet) = fit(x, y);
+            assert_eq!(
+                (chat.x + chat.w, chat.y + chat.h),
+                (pet.x + pet.w, pet.y + pet.h)
+            );
+        }
+        // On the portrait monitor it never reaches over to the primary.
+        for (x, y) in [(2800, 1080), (2300, 500), (1930, -600)] {
+            let (chat, _) = fit(x, y);
+            assert!(chat.x >= 1920 && chat.y >= -615, "{chat:?}");
+        }
+        // Near the left and top edges the chat stays on screen.
+        let (chat, _) = fit(5, 5);
+        assert_eq!((chat.x, chat.y), (0, 0));
+    }
+
+    #[test]
+    fn an_unreachable_pet_or_top_bar_is_noticed() {
+        let l = owner();
+        let body = |x, y| PET.body_at(l.pet_rect(&PET, [x, y]));
+        let bar = |x: f32, y: f32| Extent::new(x, y, x + 800., y + 36.);
+        assert!(reachable(&l, body(2800, 1080), bar(2000., 400.)));
+        // The pet below the screen, or the bar above it.
+        assert!(!reachable(&l, body(1000, 1200), bar(200., 500.)));
+        assert!(!reachable(&l, body(1000, 500), bar(200., -100.)));
+        // The portrait monitor is gone.
+        let one = Layout(vec![l.0[0]]);
+        assert!(!reachable(&one, body(2800, 1080), bar(2000., 400.)));
     }
 }
 

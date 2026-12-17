@@ -3,8 +3,8 @@
 use crate::app::{self, AppState};
 use crate::claude::credentials;
 use crate::config::{
-    AUTO_WAKE_CHOICES, ClaudeMode, Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE,
-    MAX_SLEEP_MINUTES, MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE,
+    AUTO_WAKE_CHOICES, ClaudeMode, Config, DRAG_FPS_CHOICES, FlightRange, IdleMode, MAX_BLINK_SECS,
+    MAX_SCALE, MAX_SLEEP_MINUTES, MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE,
     MIN_SLEEP_MINUTES, MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
 use crate::i18n::{self, t, tf};
@@ -729,6 +729,31 @@ impl Render for OptionsView {
                     .child(button("sl-stay", t("options.stay"), !home, |_, _, cx| {
                         app::update_config(cx, |c| c.slingshot_return_home = false)
                     })),
+            )
+            .into_any_element(),
+        );
+
+        let range_button = |id: &'static str, label: String, range: FlightRange| {
+            button(id, label, cfg.slingshot_range == range, move |_, _, cx| {
+                app::update_config(cx, |c| c.slingshot_range = range)
+            })
+        };
+        children.push(
+            row(
+                t("options.slingshot_range"),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(range_button(
+                        "range-all",
+                        t("options.range_all"),
+                        FlightRange::All,
+                    ))
+                    .child(range_button(
+                        "range-monitor",
+                        t("options.range_monitor"),
+                        FlightRange::Monitor,
+                    )),
             )
             .into_any_element(),
         );

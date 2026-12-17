@@ -8,7 +8,7 @@
 pub use imp::*;
 
 /// Screen rectangle in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -16,16 +16,59 @@ pub struct Rect {
     pub h: i32,
 }
 
+/// Moves and resizes a window so it ends exactly at `r`. Entering a monitor
+/// with another scale makes gpui resize the window to what Windows suggests;
+/// the second call, already on that monitor, has the last word.
+/// Call it outside gpui updates (it re-enters the window procedure).
+pub fn place_window(h: Handle, r: Rect) {
+    for _ in 0..2 {
+        if window_rect(h) != r {
+            set_window_rect(h, r);
+        }
+    }
+}
+
+/// Parses the `BOTCITO_LAYOUT` file (debug builds): one monitor per line,
+/// `left top right bottom  work-left work-top work-right work-bottom  scale`,
+/// with the primary one first.
+#[cfg(debug_assertions)]
+fn parse_layout(text: &str) -> crate::monitors::Layout {
+    let rect = |v: &[f32]| Rect {
+        x: v[0] as i32,
+        y: v[1] as i32,
+        w: (v[2] - v[0]) as i32,
+        h: (v[3] - v[1]) as i32,
+    };
+    crate::monitors::Layout(
+        text.lines()
+            .map(|l| {
+                l.split_whitespace()
+                    .filter_map(|n| n.parse().ok())
+                    .collect::<Vec<f32>>()
+            })
+            .filter(|v| v.len() == 9)
+            .enumerate()
+            .map(|(i, v)| crate::monitors::Monitor {
+                full: rect(&v[0..4]),
+                work: rect(&v[4..8]),
+                scale: v[8],
+                primary: i == 0,
+            })
+            .collect(),
+    )
+}
+
 #[cfg(windows)]
 mod imp {
     use super::Rect;
+    use crate::monitors::{Layout, Monitor};
     use crate::pet::Run;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
     use windows::Win32::Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, HGDIOBJ, MONITOR_DEFAULTTONULL,
-        MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, RGN_OR, SetWindowRgn,
+        CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
+        HGDIOBJ, HMONITOR, MONITORINFO, RGN_OR, SetWindowRgn,
     };
     use windows::Win32::System::Registry::{
         HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
@@ -83,12 +126,7 @@ mod imp {
     pub fn window_rect(h: Handle) -> Rect {
         let mut r = RECT::default();
         unsafe { GetWindowRect(hwnd(h), &mut r).ok() };
-        Rect {
-            x: r.left,
-            y: r.top,
-            w: r.right - r.left,
-            h: r.bottom - r.top,
-        }
+        rect_of(r)
     }
 
     pub fn move_window(h: Handle, x: i32, y: i32) {
@@ -156,47 +194,61 @@ mod imp {
         }
     }
 
-    fn monitor_work_area(x: i32, y: i32, fallback_primary: bool) -> Option<Rect> {
-        unsafe {
-            let flags = if fallback_primary {
-                MONITOR_DEFAULTTOPRIMARY
-            } else {
-                MONITOR_DEFAULTTONULL
-            };
-            let mon = MonitorFromPoint(POINT { x, y }, flags);
-            if mon.is_invalid() {
-                return None;
-            }
+    fn rect_of(r: RECT) -> Rect {
+        Rect {
+            x: r.left,
+            y: r.top,
+            w: r.right - r.left,
+            h: r.bottom - r.top,
+        }
+    }
+
+    /// The active monitors, in a fixed order so two readings can be compared.
+    pub fn monitors() -> Layout {
+        use windows::Win32::Foundation::LPARAM;
+        use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+        use windows::core::BOOL;
+
+        // Debug builds: pretend another layout, read again on every call, so
+        // plugging and unplugging can be tried without touching the displays.
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("BOTCITO_LAYOUT") {
+            return std::fs::read_to_string(path)
+                .map(|s| super::parse_layout(&s))
+                .unwrap_or_default();
+        }
+
+        unsafe extern "system" fn add(mon: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+            // SAFETY: `out` is the vector passed below, alive during the call.
+            let out = unsafe { &mut *(out.0 as *mut Vec<Monitor>) };
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            if !GetMonitorInfoW(mon, &mut info).as_bool() {
-                return None;
+            if unsafe { GetMonitorInfoW(mon, &mut info) }.as_bool() {
+                let (mut x, mut y) = (96, 96);
+                let _ = unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+                out.push(Monitor {
+                    full: rect_of(info.rcMonitor),
+                    work: rect_of(info.rcWork),
+                    scale: x as f32 / 96.0,
+                    primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+                });
             }
-            let r = info.rcWork;
-            Some(Rect {
-                x: r.left,
-                y: r.top,
-                w: r.right - r.left,
-                h: r.bottom - r.top,
-            })
+            true.into()
         }
-    }
-
-    /// Work area (screen minus taskbar) of the primary monitor.
-    pub fn primary_work_area() -> Rect {
-        monitor_work_area(0, 0, true).unwrap_or(Rect {
-            x: 0,
-            y: 0,
-            w: 1280,
-            h: 720,
-        })
-    }
-
-    /// Work area of the monitor containing the point (primary monitor as fallback).
-    pub fn work_area_at(x: i32, y: i32) -> Rect {
-        monitor_work_area(x, y, true).unwrap_or_else(primary_work_area)
+        let mut found: Vec<Monitor> = Vec::new();
+        unsafe {
+            let _ = EnumDisplayMonitors(
+                None,
+                None,
+                Some(add),
+                LPARAM(&mut found as *mut Vec<Monitor> as isize),
+            );
+        }
+        found.sort_by_key(|m| (m.full.x, m.full.y));
+        Layout(found)
     }
 
     pub fn set_visible(h: Handle, visible: bool) {
@@ -249,11 +301,6 @@ mod imp {
             shift: down(VK_SHIFT.0),
             meta: down(VK_LWIN.0) || down(VK_RWIN.0),
         }
-    }
-
-    /// True when the point lies on some monitor.
-    pub fn is_on_screen(x: i32, y: i32) -> bool {
-        monitor_work_area(x, y, false).is_some()
     }
 
     /// Clips the window (drawing *and* hit-testing) to the given opaque runs, so
@@ -570,19 +617,8 @@ mod imp {
     pub fn primary_button_down() -> bool {
         false
     }
-    pub fn primary_work_area() -> Rect {
-        Rect {
-            x: 0,
-            y: 0,
-            w: 1280,
-            h: 720,
-        }
-    }
-    pub fn is_on_screen(_x: i32, _y: i32) -> bool {
-        true
-    }
-    pub fn work_area_at(_x: i32, _y: i32) -> Rect {
-        primary_work_area()
+    pub fn monitors() -> crate::monitors::Layout {
+        crate::monitors::Layout::fallback()
     }
     pub fn set_visible(_h: Handle, _visible: bool) {}
     pub fn make_click_through(_h: Handle) {}
