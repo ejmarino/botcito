@@ -104,15 +104,16 @@ impl TypingAnim {
 mod tests {
     use super::*;
     use crate::pet::{Pet, row};
-    use crate::recipes::Source;
+    use crate::recipes::{Source, Which};
 
     /// Recipes of a v2 pet whose only file is `actions`.
     fn recipes(actions: &str) -> Recipes {
         let text = format!(r#"{{"version":1,"actions":{{{actions}}}}}"#);
         let counts = [7, 8, 8, 4, 5, 8, 6, 6, 6, 8, 8];
         let source = Source {
-            label: "pkg".into(),
+            file: Which::Assistant,
             text: Ok(Some(text)),
+            base: None,
         };
         let rs = Recipes::resolve(true, &counts, &[source]);
         assert!(rs.warnings.is_empty(), "{:?}", rs.warnings);

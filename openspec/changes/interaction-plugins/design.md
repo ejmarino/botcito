@@ -1,0 +1,213 @@
+# Design
+
+## Context
+
+See `proposal.md` for today's wiring. Facts from the code that shape this design:
+
+- The physics of both modes is already apart from the window: `monitors.rs` and `flight.rs` have no gpui or Win32 types, and `stalked::Escape` runs without a window. The particles and the phases of both modes are still mixed with the view and the clock.
+- Everything both modes draw is one of three things: a circle with optional border and soft glow, a straight line, or the assistant.
+- `overlay::Catcher` grabs the assistant with a press. `Outcome` gives it back. Both are shared already.
+- While aiming, the slingshot lets the assistant go outside the allowed area, for example over the taskbar, because the user is holding it.
+- `assets/pets/*/animations.json` and users' files already use the names `slingshot_*` and `stalked_*`.
+
+## Goals / Non-Goals
+
+**Goals:**
+- A plugin that is wrong in any way costs the user one interaction, never Botcito or the assistant.
+- An interface small enough to keep for years.
+- The bundled plugins use nothing that an external one could not.
+
+**Non-Goals:** see `proposal.md`.
+
+## Decisions
+
+### D1. WebAssembly with `wasmi`, and no imports
+Measured with a prototype on the owner's computer (release builds, 6000 frames of 16 ms, the real `Escape`, 128 particles, each read back by the host as 64-byte records):
+
+| Way | Mean | 99% under | Worst | Added to the program |
+|-----|------|-----------|-------|------|
+| Native, for comparison | 1.6 to 4 µs | 2 to 8 µs | 168 µs | |
+| DLL, C interface | 1.7 µs | 2.1 µs | 56 µs | about 0 |
+| Separate program, pipes | 27 µs | 63 µs | 3258 µs | about 0 |
+| `wasmi` 2.0.6, interpreter, with the time limit on | 34 µs | 49 µs | 340 µs | 2.0 MB |
+| `wasmtime` 51.0.1, compiles the plugin | 3.4 µs | 4 µs | 117 µs | 11.1 MB |
+
+Trajectory preview, 1000 steps per drawn frame: native 0.13 ms, `wasmi` 1.1 ms (99% under 1.5 ms).
+
+Failures tried: a wrong memory write and a `panic!` in the DLL ended the host process, and an endless loop hung it until it was killed. In both WebAssembly engines the same three came back as an error and the host went on. `wasmi` stopped the loop after 8 to 11 ms with a limit of 20 million units.
+
+`wasmi` is enough: it adds a fifth of `wasmtime`'s size, has 32 crates in the lock file instead of 107, loads a plugin in about 1 ms instead of 62 ms, and does not generate machine code. The interface does not depend on the engine, so it can be changed later without touching any plugin.
+
+A WebAssembly module can only reach what it imports. **Version 1 offers no imports at all, and a module that asks for one is refused.** So a plugin receives numbers and returns numbers. This is easier to trust than a list of permissions.
+
+*DLL*: the fastest by far, but speed does not decide here. Rust has no stable ABI, so a plain Rust DLL would need Botcito's exact compiler and crates. A C interface solves that and leaves the two real problems: it shares Botcito's memory and has the user's full rights.
+*Separate program*: survives crashes, but also has the user's full rights unless each one is put in a Windows sandbox, and it is the hardest one to write and to install.
+
+### D2. Who does what
+
+| Botcito | Plugin |
+|---------|--------|
+| Opens and closes the overlay, hides and shows the assistant | Phases of the interaction |
+| Reads the mouse and the keys | Forces and movement |
+| Monitors, scale, allowed area, range setting | Bouncing, with `pet-space` or its own code |
+| Draws, from the plugin's list | Says what to draw |
+| Chooses the frame, from the assistant's recipes | Says which action, and how far along |
+| Grabbing, "bring back", monitor changes, limits | Says when it has ended and how |
+| Valid place at the end, saving it, walking home | |
+
+### D3. Guarantees that do not depend on the plugin
+On every step, Botcito checks the answer before using it:
+
+1. Position, speed and scale must be real numbers, and the scale must be that of one of the monitors.
+2. The body must be inside the allowed area. If not, it is moved to the nearest place inside. The exception is while the button that started the interaction is still held, as in aiming: the assistant is in the user's hand, and it may go anywhere in the overlay.
+3. The assistant is always drawn, opaque and in its real size. If the list does not include it, it goes on top.
+4. A new press on it grabs it and ends the interaction. A plugin can ask to ignore presses for at most the first second (today's rule in "Agarrame si podés").
+5. "Bring the pet back" and monitor changes end it, as today.
+6. If the assistant has not moved for 30 seconds and no button is held, it ends there.
+7. Where it ends goes through the same `user_place` rule as a drop, so it is always reachable.
+
+Any failure (error, time limit, invalid answer) ends the interaction at the last valid place. The plugin is marked as failed, with the reason in the tab, and does not start again until the user presses "Try again" or Botcito restarts.
+
+### D4. Interface, version 1
+The module exports its memory and these functions. `crates/action-plugin` hides all of it: a plugin author writes a `trait Interaction { start, tick, draw }` in plain Rust.
+
+| Export | When | Data |
+|--------|------|------|
+| `botcito_api() -> u32` | On load | `1` |
+| `botcito_alloc(len) -> ptr` | Before passing data | |
+| `botcito_start(ptr, len)` | Once, on the press | JSON: assistant (position, cell, body, size, area in pixels), monitors, allowed area, cursor, settings, random seed, frame limit |
+| `botcito_tick(ptr) -> ptr` | Every 8 ms | In: seconds since the start and since the last step, cursor, left button held, keys held. Out: position, speed, scale, action and its progress, end |
+| `botcito_draw(ptr) -> ptr` | Every drawn frame | In: seconds since the start. Out: a list of 64-byte records (circle, line, assistant), drawn in order |
+
+Positions are pixels from the corner of the overlay, as in today's code. An end is one of: cancelled, stay here, or get up and walk to a point. The plugin learns whether the keys are held, not which ones. `tick` and `draw` are separate because today's modes also move every 8 ms and draw when the screen asks.
+
+Limits per call: 20 million units of work (about 10 ms here, when a normal step takes 0.03 ms), 16 MB of memory, 2000 records. A file can't be bigger than 4 MB. Work limits count instructions, not time, so they do not depend on how busy the computer is.
+
+### D5. The manifest
+```json
+{
+  "api": 1,
+  "id": "catch-me",
+  "version": "1.0.0",
+  "author": "Botcito",
+  "name": { "en": "Catch me if you can", "es": "Agarrame si podés" },
+  "description": { "en": "It runs away from the mouse.", "es": "Se escapa del mouse." },
+  "grab_after_ms": 1000,
+  "settings": [
+    { "key": "speed", "type": "number", "min": 25, "max": 300, "step": 25, "default": 100, "unit": "%",
+      "name": { "en": "Escape speed", "es": "Velocidad de escape" } },
+    { "key": "propulsion", "type": "choice", "default": "gas",
+      "name": { "en": "Escape propulsion", "es": "Propulsión del escape" },
+      "options": [
+        { "value": "gas", "name": { "en": "Gas jets", "es": "Chorros de gas" } },
+        { "value": "fire", "name": { "en": "Fire", "es": "Fuego" } },
+        { "value": "bubbles", "name": { "en": "Bubbles", "es": "Burbujas" } } ] }
+  ],
+  "actions": {
+    "stalked_thrusters": { "row": "jumping", "loop": [[1, 180], [2, 260], [3, 180], [2, 260]] }
+  }
+}
+```
+- Settings have three types, `toggle`, `choice` and `number`, which are the three controls Options already has. A saved value that is no longer valid becomes the default. Values are read when an interaction starts.
+- Plugin texts are in its manifest and not in `locales/`, because Botcito can't know them beforehand. The language falls back to English and then to the id. A test requires every language of `locales/` in the bundled manifests. Everything else in the tab is in the locale files.
+- `actions` are the plugin's default recipes, in the format of `animations.json`. An assistant can override them by name, as today. A name used by Botcito or by a plugin found earlier is refused. The default file that "Edit animations" creates includes them.
+
+### D6. Finding plugins
+Subfolders with a `plugin.json`, first the bundled folder and then the user's, by folder name. Read at startup, when the tab opens, and when the right-button list opens. Code is loaded on first use, not when found.
+
+| Case | Result |
+|------|--------|
+| Newer `api` than Botcito knows | Listed, can't be used: "needs a newer Botcito" |
+| `api` no longer supported | Listed, can't be used: "made for an older Botcito" |
+| Bad manifest, no `plugin.wasm`, bad module, missing exports, or it asks for imports | Listed with the reason, can't be used |
+| Same id twice | The first one is used, so an external plugin can't replace a bundled one. The other is listed as a duplicate |
+| The active one is missing, off or failed | The choice is kept and the tab says so. Keys + press act as a plain press |
+
+`api` goes up only for changes that break existing plugins. Additions use new optional manifest fields and new optional exports.
+
+### D7. Enabling external plugins
+A plugin from `%APPDATA%\botcito\action-plugins` is listed but off, and is not loaded. "Enable" shows its author, its folder, what it can do (move and draw the assistant, see where the mouse is while it runs) and what it can't (files, internet, keyboard, other programs), and asks for confirmation. Botcito remembers its id with a SHA-256 of both files, calculated with Windows' own library. If a file changes, the plugin goes back to off and says that it changed.
+
+The risk with WebAssembly is small, so this is more about not having surprises on the screen than about protection. Bundled plugins are on from the start. Someone who can replace them can replace `botcito.exe` too.
+
+### D8. Settings and moving from the old ones
+```json
+"interaction_keys": { "ctrl": true, "alt": false, "shift": false, "meta": false },
+"active_interaction": "slingshot",
+"interaction_settings": { "slingshot": { "return_home": true, "trajectory": true },
+                          "catch-me": { "speed": 100, "propulsion": "gas" } },
+"enabled_plugins": { "some-id": "sha256..." }
+```
+A file without `interaction_keys` is converted as it is read, with the table in the proposal. `slingshot_range` keeps its name: it belongs to Botcito, because Botcito owns the area, and it applies to every interaction. The other old keys are not written again. Going back to an older Botcito works, with its default keys.
+
+### D9. Keys and buttons
+The keys must match exactly, as today. With none chosen, interactions are off, including the list.
+
+| Combination | What else uses it |
+|-------------|-------------------|
+| Ctrl + left or right button | Nothing on this window. Recommended |
+| Alt + left or right button | Window tools such as AltSnap move and resize with them. Releasing Alt can highlight the menu of the app in front |
+| Shift | Pressing it five times opens Sticky Keys |
+| Ctrl + Alt | AltGr counts as both on Spanish and other keyboards |
+| Ctrl + Shift, Alt + Shift | Switch the keyboard layout if there is more than one |
+| Win | Releasing it may open Start. To be tried by hand |
+
+The tab shows one line of advice for Alt and Win. It does not forbid them.
+
+### D10. The list on the right button
+A native Windows menu made with `tray-icon`, already in use for the tray: one line per usable interaction with a mark on the active one, a separator, and "Interaction options...". Choosing an interaction only makes it active, as the owner described. It starts with the next keys + left button.
+
+A native menu needs the focus to close when clicking outside, so the app in front loses it for that moment. The menu runs its own message loop, so it has to be opened outside gpui's update, like the chat's restore. A menu drawn by Botcito would avoid the focus change, but needs its own handling of closing, keyboard and screen edges.
+
+### D11. What happens when
+
+| Situation | Keys + left | Keys + right |
+|-----------|-------------|--------------|
+| Resting | Starts the active one | Opens the list |
+| Asleep | Starts it, as today | Opens the list and it goes on sleeping |
+| Walking home | Stops the walk and starts, as today | Opens the list and it goes on walking |
+| During an interaction | Grabs it, as any press | Nothing |
+| Being dragged | Nothing | Nothing |
+| Chat open | Nothing, and the chat stays open | Nothing |
+| Chat minimized | As resting | As resting |
+
+One difference from today: with the chat open, Ctrl + press on the assistant closes it, because only the keys of "Agarrame si podés" are ignored there. Now the keys always mean "interaction", so they are ignored.
+
+### D12. Where the code goes
+```
+Cargo.toml                    workspace; `cargo build` still builds only the app
+crates/pet-space/             monitors.rs and flight.rs, used by the app and by plugins
+crates/action-plugin/         helper crate: trait, data types, exports, random numbers
+action-plugins/slingshot/     plugin.json, src/lib.rs
+action-plugins/catch-me/      plugin.json, src/lib.rs
+```
+`scripts/build-plugins.ps1` builds them for `wasm32-unknown-unknown` and puts each one in `action-plugins\<id>\`, next to the built program. It takes a profile and respects `CARGO_TARGET_DIR`. `build.ps1` calls it, and the installer copies the folder, deleting the old one first. With `cargo run` alone and no plugins built, Botcito works without interactions and the tab says where it looked. The folder of an external plugin is exactly the same thing, so copying a bundled one with another id is a good start for a new one.
+
+### D13. Proving that the modes stay the same
+The order of the work gives the proof:
+
+1. While still inside the app, take the clock, the mouse and the random seed out of both modes, so they run without a window. The existing tests must pass unchanged.
+2. Use the `libm` crate for `exp`, `sin`, `cos` and `hypot`, which is what WebAssembly uses. In the prototype, changing Windows' functions for these moved the assistant at most 0.009 px in 96 simulated seconds.
+3. Record what both modes do in a set of scripts with a fixed seed: position, speed, frame, drawing list and ending of every step. The scripts cover a short pull, keys released, throws in several directions, both ranges, two scales, each propulsion, a chase, corners, and being left alone.
+4. Move the code to the plugins. The recordings must come out **identical**, both as native code and through `wasmi`. The prototype already gave identical bits in the physics.
+5. Play both modes and compare the frame rate with today's 58 fps over two monitors.
+
+The debug variables `BOTCITO_THROW` and `BOTCITO_CATCH` stay. They become a pretend mouse in Botcito, so plugins have no test code.
+
+## Risks / Trade-offs
+
+- [A slower computer] → a normal step uses 0.2% of a frame here, so ten times slower still fits. The preview would be the first to suffer, and it has its own switch.
+- [A bug in `wasmi`] → the module has no imports, which leaves little to attack. The version is pinned like every other.
+- [The interface turns out to be too small for someone's idea] → it can grow without breaking what exists (D6). Sound and text are left out on purpose.
+- [A plugin draws something annoying over all the screens] → only during an interaction the user started, clicks pass through it, and one press on the assistant ends it.
+- [`cargo build` no longer gives the whole app] → one script does, and the README says so.
+- [The owner loses Alt] → it is in the table of the proposal and in the final report.
+
+## Migration Plan
+
+Settings are converted on the first start (D8). Assistants' `animations.json` files are valid as they are. To go back, install the previous version.
+
+## Open Questions
+
+1. **What a plugin is.** Recommendation: WebAssembly, for the reasons in the proposal. If the owner prefers a DLL, the folders, the manifest, the tab and the list stay the same, but a bad plugin can close Botcito or use the computer freely, so enabling one would need a much stronger warning.
+2. **Ask before enabling an external plugin.** Recommendation: yes, once, and again if it changes. The alternative is to turn new ones on by themselves, which is defensible with WebAssembly but can surprise.

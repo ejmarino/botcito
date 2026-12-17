@@ -4,6 +4,8 @@
 mod app;
 mod appearance;
 mod assets;
+mod assistant_import;
+mod assistants;
 mod chat;
 mod claude;
 mod config;
@@ -16,6 +18,9 @@ mod pet;
 mod pet_data;
 mod pet_view;
 mod platform;
+mod prefs;
+mod problems;
+mod recipe_copy;
 mod recipes;
 mod slingshot;
 mod stalked;

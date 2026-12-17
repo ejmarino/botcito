@@ -1,19 +1,21 @@
 //! Application-wide state: config, pet window, tray icon and dialog windows.
 
+use crate::assistants::{self, Entry, Origin, StandIn};
 use crate::config::Config;
 use crate::i18n::{self, t, tf};
 use crate::monitors::{self, Layout, PetShape};
-use crate::pet::Pet;
+use crate::pet::{self, Pet, PetError};
 use crate::pet_view::{PetView, window_size};
 use crate::platform;
-use crate::windows_ui::{AboutView, OptionsView};
+use crate::prefs::Prefs;
+use crate::recipe_copy;
+use crate::windows_ui::{AboutView, OptionsView, Tab};
 use futures::StreamExt;
 use gpui::{
-    App, AppContext, Bounds, Global, PathPromptOptions, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
-    size,
+    App, AppContext, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, point, px, size,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -22,8 +24,16 @@ pub struct AppState {
     pub config: Config,
     pub pet_window: Option<WindowHandle<PetView>>,
     pub pet: Rc<Pet>,
-    /// Error from the last attempt to load a pet folder, shown in Options.
-    pub pet_error: Option<String>,
+    /// The assistant that could not be loaded when it was chosen, and why.
+    pub pet_error: Option<(String, PetError)>,
+    /// `pet` is the default one, because the chosen one can't be loaded.
+    pub stand_in: Option<StandIn>,
+    /// Every assistant found the last time Options looked.
+    pub assistants: Vec<Entry>,
+    /// Counts the looks, so that only the latest one is used.
+    scans: u64,
+    /// The tab that Options shows when it opens.
+    pub options_tab: Tab,
     /// The chat window, while it exists (open or minimized).
     pub chat_window: Option<platform::Handle>,
     /// The monitors, as of the last settled change.
@@ -45,8 +55,18 @@ impl AppState {
     pub fn pet_shape(&self) -> PetShape {
         PetShape {
             body: self.pet.body,
-            size: self.config.scale,
+            size: self.prefs().scale,
         }
+    }
+
+    /// The settings in use for the assistant on the screen.
+    pub fn prefs(&self) -> Prefs {
+        self.prefs_of(&self.pet)
+    }
+
+    /// The ones in Options, with what the files of `pet` say on top.
+    pub fn prefs_of(&self, pet: &Pet) -> Prefs {
+        pet.recipes.settings.over(Prefs::from(&self.config))
     }
 }
 
@@ -59,21 +79,14 @@ struct Tray {
 }
 
 pub fn run(cx: &mut App) {
-    let mut config = Config::load();
+    let config = Config::load();
     i18n::set_language(&config.language);
     // Prompt files of a run that did not end cleanly.
     crate::claude::prompt::clean_stale(&crate::claude::prompt::default_run_dir());
 
-    let (pet, pet_error) = match &config.pet_dir {
-        Some(dir) => match Pet::load_dir(dir) {
-            Ok(p) => (p, None),
-            Err(e) => (Pet::bundled(&config.bundled_pet), Some(format!("{e:#}"))),
-        },
-        None => (Pet::bundled(&config.bundled_pet), None),
-    };
-    if pet_error.is_some() {
-        config.pet_dir = None;
-    }
+    // If it fails, the choice stays in the settings.
+    let (pet, stand_in) = assistants::load(&assistants::chosen_dir(&config), &default_dir());
+    log_problems(&pet);
     // Keep the autostart entry pointing at the current executable.
     if config.start_with_windows {
         platform::set_autostart(true);
@@ -87,7 +100,11 @@ pub fn run(cx: &mut App) {
         config,
         pet_window: None,
         pet: Rc::new(pet),
-        pet_error,
+        pet_error: None,
+        stand_in,
+        assistants: Vec::new(),
+        scans: 0,
+        options_tab: Tab::default(),
         chat_window: None,
         layout,
         layout_gen: 0,
@@ -101,6 +118,70 @@ pub fn run(cx: &mut App) {
     open_pet_window(cx);
     create_tray(cx);
     watch_monitors(cx);
+    watch_recipes(cx);
+}
+
+/// The folder of the default assistant.
+fn default_dir() -> PathBuf {
+    pet::bundled_dir().join(pet::DEFAULT_BUNDLED)
+}
+
+fn log_problems(pet: &Pet) {
+    for w in &pet.recipes.warnings {
+        eprintln!("animation recipes: {}", w.text());
+    }
+}
+
+/// Looks at the user's recipe file of the current pet once a second, and
+/// applies it when it was saved.
+fn watch_recipes(cx: &mut App) {
+    let mut watch = recipe_copy::Watch::default();
+    cx.spawn(async move |cx| {
+        loop {
+            let pause = std::time::Duration::from_secs(1);
+            cx.background_executor().timer(pause).await;
+            let dir = cx.update(|cx| cx.global::<AppState>().pet.data().dir().to_path_buf());
+            let looked = dir.clone();
+            let stamp = cx
+                .background_executor()
+                .spawn(async move { recipe_copy::stamp(&looked) })
+                .await;
+            if watch.look(&dir, stamp) && cx.update(refresh_recipes) {
+                watch.applied();
+            }
+        }
+    })
+    .detach();
+}
+
+/// Reads the user's recipe file again. Returns false if the pet is busy and it
+/// has to be tried later.
+pub fn refresh_recipes(cx: &mut App) -> bool {
+    let state = cx.global::<AppState>();
+    let window = state.pet_window;
+    let old = state.pet.clone();
+    let busy = window.and_then(|h| h.update(cx, |v, _, _| v.busy()).ok());
+    if busy == Some(true) {
+        return false;
+    }
+    let pet = Rc::new(old.with_user_recipes());
+    if pet.recipes != old.recipes {
+        log_problems(&pet);
+        let state = cx.global_mut::<AppState>();
+        let before = state.prefs();
+        state.pet = pet.clone();
+        let same_prefs = state.prefs() == before;
+        if let Some(h) = window {
+            let _ = h.update(cx, |v, window, cx| {
+                v.set_recipes(pet, cx);
+                if !same_prefs {
+                    v.apply_config(None, window, cx);
+                }
+            });
+        }
+    }
+    cx.refresh_windows();
+    true
 }
 
 /// Reads the monitors periodically. A settled change bumps `layout_gen`; the
@@ -133,7 +214,7 @@ pub fn bring_back(cx: &mut App) {
 fn open_pet_window(cx: &mut App) {
     let state = cx.global::<AppState>();
     let pet = state.pet.clone();
-    let sz = window_size(state.config.scale);
+    let sz = window_size(state.prefs().scale);
     let task = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -291,43 +372,85 @@ fn apply_to_pet_window(cx: &mut App, pet: Option<Rc<Pet>>) {
     }
 }
 
-/// Loads a pet folder and switches to it.
-pub fn set_pet_dir(cx: &mut App, dir: PathBuf) {
-    match Pet::load_dir(&dir) {
-        Ok(pet) => switch_pet(cx, pet, |c| c.pet_dir = Some(dir)),
+/// Chooses an assistant. If it can't be loaded, the current one stays.
+pub fn choose_assistant(cx: &mut App, origin: Origin, dir: &Path, name: &str) {
+    match Pet::load_dir(dir) {
+        Ok(pet) => switch_pet(cx, pet, None, |c| {
+            if origin == Origin::Bundled {
+                c.pet_dir = None;
+                c.bundled_pet = assistants::folder_name(dir);
+            } else {
+                c.pet_dir = Some(dir.to_path_buf());
+            }
+        }),
         Err(e) => {
-            cx.global_mut::<AppState>().pet_error = Some(format!("{e:#}"));
+            cx.global_mut::<AppState>().pet_error = Some((name.to_string(), e));
             cx.refresh_windows();
         }
     }
 }
 
-/// Reloads the current pet (package, spritesheet and `animations.json` files)
-/// so edited recipes apply without a restart.
-pub fn reload_pet(cx: &mut App) {
-    let cfg = cx.global::<AppState>().config.clone();
-    match cfg.pet_dir {
-        Some(dir) => set_pet_dir(cx, dir),
-        None => set_bundled_pet(cx, &cfg.bundled_pet),
+/// Loads the chosen assistant again, with its pictures.
+pub fn reload_assistant(cx: &mut App) {
+    let chosen = assistants::chosen_dir(&cx.global::<AppState>().config);
+    let (pet, stand_in) = assistants::load(&chosen, &default_dir());
+    switch_pet(cx, pet, stand_in, |_| {});
+    refresh_assistants(cx);
+}
+
+/// Looks for assistants again, without blocking. If the chosen one was missing
+/// and is there again, it comes back.
+pub fn refresh_assistants(cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    state.scans += 1;
+    let scan = state.scans;
+    let user = assistants::user_dir(&state.config);
+    let chosen = state.config.pet_dir.clone();
+    let found = cx
+        .background_executor()
+        .spawn(async move { assistants::scan(&pet::bundled_dir(), &user, chosen.as_deref()) });
+    cx.spawn(async move |cx| {
+        let found = found.await;
+        cx.update(|cx| {
+            let state = cx.global_mut::<AppState>();
+            if state.scans != scan {
+                return;
+            }
+            let back = state.stand_in.as_ref().is_some_and(|s| {
+                found
+                    .iter()
+                    .any(|e| e.dir == s.missing && e.problem.is_none())
+            });
+            state.assistants = found;
+            let chosen = assistants::chosen_dir(&state.config);
+            if back && let Ok(pet) = Pet::load_dir(&chosen) {
+                switch_pet(cx, pet, None, |_| {});
+            }
+            cx.refresh_windows();
+        })
+    })
+    .detach();
+}
+
+/// Changes the user's assistants folder (`None`: the default one). Returns
+/// false, and changes nothing, if the folder is itself an assistant.
+pub fn set_assistants_dir(cx: &mut App, dir: Option<PathBuf>) -> bool {
+    if dir.as_deref().is_some_and(assistants::is_assistant) {
+        return false;
     }
+    update_config(cx, |c| c.assistants_dir = dir);
+    refresh_assistants(cx);
+    true
 }
 
-/// Switches to one of the pets embedded in the binary.
-pub fn set_bundled_pet(cx: &mut App, id: &str) {
-    let pet = Pet::bundled(id);
-    let id = pet.id.clone();
-    switch_pet(cx, pet, move |c| {
-        c.pet_dir = None;
-        c.bundled_pet = id;
-    });
-}
-
-fn switch_pet(cx: &mut App, pet: Pet, update: impl FnOnce(&mut Config)) {
+fn switch_pet(cx: &mut App, pet: Pet, stand_in: Option<StandIn>, update: impl FnOnce(&mut Config)) {
+    log_problems(&pet);
     let pet = Rc::new(pet);
     {
         let state = cx.global_mut::<AppState>();
         state.pet = pet.clone();
         state.pet_error = None;
+        state.stand_in = stand_in;
     }
     update_config(cx, update);
     apply_to_pet_window(cx, Some(pet));
@@ -335,21 +458,10 @@ fn switch_pet(cx: &mut App, pet: Pet, update: impl FnOnce(&mut Config)) {
     cx.refresh_windows();
 }
 
-pub fn choose_pet_folder(cx: &mut App) {
-    let rx = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some(t("options.choose_folder").into()),
-    });
-    cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = rx.await
-            && let Some(dir) = paths.into_iter().next()
-        {
-            cx.update(|cx| set_pet_dir(cx, dir));
-        }
-    })
-    .detach();
+/// Debug builds can be tried without taking the keyboard from anyone, with
+/// `BOTCITO_NO_FOCUS`.
+pub fn takes_focus() -> bool {
+    !(cfg!(debug_assertions) && std::env::var_os("BOTCITO_NO_FOCUS").is_some())
 }
 
 fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
@@ -365,7 +477,7 @@ fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
             traffic_light_position: None,
         }),
         kind: WindowKind::Normal,
-        focus: true,
+        focus: takes_focus(),
         show: true,
         is_resizable: false,
         is_minimizable: false,

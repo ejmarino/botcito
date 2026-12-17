@@ -36,7 +36,26 @@ pub fn normalize_id(raw: &str) -> String {
         }
     }
     let out = out.trim_matches('-').to_string();
-    if out.is_empty() { "pet".into() } else { out }
+    if out.is_empty() {
+        "pet".into()
+    } else if is_reserved_name(&out) {
+        format!("{out}-pet")
+    } else {
+        out
+    }
+}
+
+/// A name that Windows keeps for devices, with or without an extension.
+pub fn is_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_lowercase();
+    let port = |p: &str| {
+        stem.strip_prefix(p)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    };
+    ["con", "prn", "aux", "nul", "conin$", "conout$"].contains(&stem.as_str())
+        || port("com")
+        || port("lpt")
 }
 
 /// `%APPDATA%\botcito\pets`.
@@ -81,7 +100,8 @@ pub fn backup_path(path: &Path, n: usize) -> PathBuf {
     sibling(path, &format!(".bak{n}"))
 }
 
-fn rotate_backups(path: &Path, keep: usize) -> io::Result<()> {
+/// Copies the file to `.bak1`, after moving the older backups up.
+pub fn rotate_backups(path: &Path, keep: usize) -> io::Result<()> {
     let _ = std::fs::remove_file(backup_path(path, keep));
     for n in (1..keep).rev() {
         let from = backup_path(path, n);
@@ -508,6 +528,13 @@ impl PetData {
         &self.dir
     }
 
+    /// Runs `f` with the folder, while nothing else writes in it.
+    pub fn locked<R>(&self, f: impl FnOnce(&Path) -> R) -> R {
+        let lock = lock_for(&self.dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        f(&self.dir)
+    }
+
     pub fn memory_path(&self) -> PathBuf {
         self.dir.join(MEMORY_FILE)
     }
@@ -612,6 +639,13 @@ pub(crate) mod tests {
         assert_eq!(normalize_id("Ñandú"), "and");
         assert_eq!(normalize_id("---"), "pet");
         assert_eq!(normalize_id(""), "pet");
+        assert_eq!(normalize_id("NUL"), "nul-pet");
+        for name in ["con", "Aux.webp", "COM1", "lpt².png", "nul .txt"] {
+            assert!(is_reserved_name(name), "{name}");
+        }
+        for name in ["", "console", "com", "com10", "otto.con"] {
+            assert!(!is_reserved_name(name), "{name}");
+        }
         let root = Path::new("C:\\data");
         assert_eq!(PetData::new(root, "../x").dir(), root.join("x"));
     }

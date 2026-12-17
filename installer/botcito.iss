@@ -12,6 +12,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; Where cargo left the release build.
+#ifndef BuildDir
+  #define BuildDir "..\target\release"
+#endif
 #define AppName "Botcito"
 #define AppExe "botcito.exe"
 #define AppPublisher "Botcito"
@@ -69,8 +73,14 @@ en.DeleteSettings=Also delete your Botcito settings?%n%n%1%n%nIf you choose No, 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
 
+[InstallDelete]
+; The bundled assistants are installed from scratch, so one that a newer version
+; no longer has does not stay. The user's are in another folder.
+Type: filesandordirs; Name: "{app}\pets"
+
 [Files]
-Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\pets\*"; DestDir: "{app}\pets"; Flags: ignoreversion recursesubdirs
 Source: "botcito.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
