@@ -33,19 +33,21 @@ Approved by the owner with the answers in `design.md`. All builds and tests use 
 
 - [x] 5.1 Make `geometry()` use the layout, and use it when a minimized chat is restored. Verify with unit tests for both of the owner's monitors and for a pet near the left and top edges.
 - [x] 5.2 On close, save the position only if the chat moved, after `nearest_inside`; otherwise use `resting_place` (design D6). Verify with unit tests of the rule, and by running it: drag the chat down until the pet is off screen and close it.
-- [ ] 5.3 Move an open chat on a settled change, and refresh its scale (design D9). Verify with the simulated change: the draft and the conversation are kept, and a running reply goes on.
+- [x] 5.3 Move an open chat on a settled change, and refresh its scale (design D9). Verify with the simulated change: the draft and the conversation are kept, and a running reply goes on.
 
 ## 6. Options, tray and docs
 
-- [ ] 6.1 Add the "Launch range" row and its texts in `locales/en.json` and `locales/es.json`. Verify: the locale test passes, and both languages fit in the row.
+- [x] 6.1 Add the "Launch range" row and its texts in `locales/en.json` and `locales/es.json`. Verify: the locale test passes, and both languages fit in the row.
 - [x] 6.2 Add the tray item "Bring the pet back" (design D11) and its texts. Verify by running it when resting, flying and with the chat open.
 - [x] 6.3 Update `README.md`: slingshot, position, Options and project layout. Verify by reading it against the specs.
 
 ## 7. Final check
 
-- [ ] 7.1 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and `openspec validate multi-monitor --strict`. Verify: all pass with no warnings.
+- [x] 7.1 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and `openspec validate multi-monitor --strict`. Verify: all pass with no warnings.
 
 ## 8. Manual checks for the owner
+
+Use `E:\Orca-WorkTrees\botcito\multi-monitor\target-worker\debug\botcito.exe`. To run it next to your Botcito, set `BOTCITO_ALLOW_SECOND_INSTANCE=1` and `APPDATA` to an empty folder first.
 
 Monitor 1 is the 1920 x 1080 primary. Monitor 2 is the portrait one on its right, which starts higher and ends lower.
 
@@ -57,4 +59,6 @@ Monitor 1 is the 1920 x 1080 primary. Monitor 2 is the portrait one on its right
 - [ ] 8.6 Repeat 8.4 during a throw from monitor 2, and with the chat open there with a draft. Expected: the pet or the chat appears on monitor 1 and the draft is kept.
 - [ ] 8.7 Close Botcito with the pet on monitor 2, disconnect it and start Botcito. Expected: bottom right corner of monitor 1.
 - [ ] 8.8 Drag the pet to monitor 2, right-click the tray icon and choose "Bring the pet back". Expected: bottom right corner of monitor 1. Repeat with the chat open. Expected: the chat moves with the pet.
-- [ ] 8.9 Optional, mixed scale: set monitor 2 to 125% in Windows and throw across. Expected: the pet grows as it enters, lands fully visible and returns to its normal size at home. Set it back to 100%.
+- [ ] 8.9 Throw across and catch the pet on the other monitor by pressing on it in the air. Expected: it follows the mouse.
+- [ ] 8.10 Drag the open chat by its top bar until the pet is below the screen, and close the chat. Expected: the pet appears fully visible at the nearest place.
+- [ ] 8.11 Optional, mixed scale: set monitor 2 to 125% in Windows and throw across. Expected: the pet grows as it enters, lands fully visible and returns to its normal size at home. Set it back to 100%.

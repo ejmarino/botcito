@@ -21,14 +21,16 @@ Approved by the owner. Same working rules as `multi-monitor`, which must be done
 ## 4. Recipe, Options and docs
 
 - [x] 4.1 Add the action `stalked_thrusters` (design D6) to the recipes and to both bundled files. Verify: the recipe tests pass, and a pet without files gets the default.
-- [ ] 4.2 Options: the keys row with dimmed buttons and its line, "Gas jets", and the range label for both. Remove the clicks row and its texts. Verify: the locale test passes, plus a screenshot in each language.
+- [x] 4.2 Options: the keys row with dimmed buttons and its line, "Gas jets", and the range label for both. Remove the clicks row and its texts. Verify: the locale test passes, plus a screenshot in each language.
 - [x] 4.3 Update `README.md`, `PRODUCT.md`, `docs/pet-recipes.md` and `docs/codex-pet-format.md`. Verify: no text mentions the repeated clicks or the "!".
 
 ## 5. Final check
 
-- [ ] 5.1 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and `openspec validate --strict` for both changes. Verify: all pass with no warnings.
+- [x] 5.1 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and `openspec validate --strict` for both changes. Verify: all pass with no warnings.
 
 ## 6. Manual checks for the owner
+
+Use `E:\Orca-WorkTrees\botcito\multi-monitor\target-worker\debug\botcito.exe`. To run it next to your Botcito, set `BOTCITO_ALLOW_SECOND_INSTANCE=1` and `APPDATA` to an empty folder first.
 
 - [ ] 6.1 Hold Alt and press the pet once. Expected: it jumps up at once with the jet coming out below, with no "!", no wave and no chat, and then keeps away from the mouse.
 - [ ] 6.2 Release Alt after 6.1 with another app in front. Expected: that app stays usable. Say if its menu gets highlighted.
