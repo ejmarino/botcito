@@ -27,23 +27,29 @@ pub mod row {
     pub const REVIEW: usize = 8;
 }
 
-/// Pets embedded in the binary: `(id, pet.json, spritesheet)`. The first one is the default.
-const BUNDLED: &[(&str, &str, &[u8])] = &[
+/// Pets embedded in the binary: `(id, pet.json, spritesheet, personality.md)`.
+/// The first one is the default.
+const BUNDLED: &[(&str, &str, &[u8], &str)] = &[
     (
         "otto",
         include_str!("../assets/pets/otto/pet.json"),
         include_bytes!("../assets/pets/otto/spritesheet.webp"),
+        include_str!("../assets/pets/otto/personality.md"),
     ),
     (
         "gesia",
         include_str!("../assets/pets/gesia/pet.json"),
         include_bytes!("../assets/pets/gesia/spritesheet.webp"),
+        include_str!("../assets/pets/gesia/personality.md"),
     ),
 ];
 
+/// Optional file in a pet package with the default personality.
+pub const PERSONALITY_SEED_FILE: &str = "personality.md";
+
 /// Ids of the bundled pets, default first.
 pub fn bundled_ids() -> impl Iterator<Item = &'static str> {
-    BUNDLED.iter().map(|(id, _, _)| *id)
+    BUNDLED.iter().map(|(id, _, _, _)| *id)
 }
 
 /// Id of the default bundled pet.
@@ -74,6 +80,8 @@ pub struct Pet {
     pub id: String,
     pub display_name: String,
     pub description: String,
+    /// Text of the package's optional `personality.md`.
+    pub personality_file: Option<String>,
     /// `rows[row][col]`; each row only holds its non-empty leading cells.
     pub rows: Vec<Vec<PetFrame>>,
     /// First idle frame, RGBA, used for the tray icon.
@@ -88,19 +96,21 @@ pub struct Pet {
 impl Pet {
     /// A bundled pet by id; unknown ids fall back to the default pet.
     pub fn bundled(id: &str) -> Pet {
-        let (_, json, sheet) = BUNDLED
+        let (bid, json, sheet, personality) = BUNDLED
             .iter()
-            .find(|(i, _, _)| *i == id)
+            .find(|(i, _, _, _)| *i == id)
             .unwrap_or(&BUNDLED[0]);
-        Self::from_parts(json, sheet).expect("bundled pet is valid")
+        let mut pet = Self::from_parts(json, sheet, bid).expect("bundled pet is valid");
+        pet.personality_file = Some(personality.to_string());
+        pet
     }
 
     /// Display name of a bundled pet, read from its `pet.json`.
     pub fn bundled_display_name(id: &str) -> String {
         BUNDLED
             .iter()
-            .find(|(i, _, _)| *i == id)
-            .and_then(|(_, json, _)| serde_json::from_str::<Manifest>(json).ok())
+            .find(|(i, _, _, _)| *i == id)
+            .and_then(|(_, json, _, _)| serde_json::from_str::<Manifest>(json).ok())
             .and_then(|m| m.display_name)
             .unwrap_or_else(|| id.to_string())
     }
@@ -117,10 +127,36 @@ impl Pet {
         let sheet_path = dir.join(&sheet_name);
         let bytes = std::fs::read(&sheet_path)
             .with_context(|| format!("{} not found", sheet_path.display()))?;
-        Self::from_parts(&json, &bytes)
+        let folder = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "pet".into());
+        let mut pet = Self::from_parts(&json, &bytes, &folder)?;
+        // Optional and only read: a package without it loads as before.
+        pet.personality_file = std::fs::read_to_string(dir.join(PERSONALITY_SEED_FILE))
+            .ok()
+            .filter(|t| !t.trim().is_empty());
+        Ok(pet)
     }
 
-    fn from_parts(json: &str, sheet: &[u8]) -> Result<Pet> {
+    /// The id used for the pet's data folder (personality and memory).
+    #[allow(dead_code)] // TEMP: used from section 3 on.
+    pub fn data_id(&self) -> String {
+        crate::pet_data::normalize_id(&self.id)
+    }
+
+    /// The personality used while the user has not saved one: the package's
+    /// `personality.md`, else the `pet.json` description.
+    #[allow(dead_code)] // TEMP: used from section 3 on.
+    pub fn personality_seed(&self) -> String {
+        match &self.personality_file {
+            Some(t) => t.trim().to_string(),
+            None => self.description.trim().to_string(),
+        }
+    }
+
+    /// `fallback_id` is used when `pet.json` has no `id` (the folder name).
+    fn from_parts(json: &str, sheet: &[u8], fallback_id: &str) -> Result<Pet> {
         let manifest: Manifest = serde_json::from_str(json).context("pet.json is not valid")?;
         let sheet = image::load_from_memory(sheet)
             .context("could not decode the spritesheet")?
@@ -162,10 +198,15 @@ impl Pet {
         if area == 0 {
             (x0, y0, x1, y1) = (0, 0, CELL_W, CELL_H);
         }
-        let id = manifest.id.clone().unwrap_or_else(|| "pet".into());
+        let id = manifest
+            .id
+            .clone()
+            .filter(|i| !i.trim().is_empty())
+            .unwrap_or_else(|| fallback_id.to_string());
         Ok(Pet {
             display_name: manifest.display_name.clone().unwrap_or_else(|| id.clone()),
             description: manifest.description.clone().unwrap_or_default(),
+            personality_file: None,
             id,
             rows,
             icon_source,
@@ -333,6 +374,50 @@ mod tests {
             let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
             assert_eq!(counts, vec![6, 8, 8, 4, 5, 8, 6, 6, 6], "{id}");
         }
+    }
+
+    #[test]
+    fn bundled_pets_seed_from_their_personality_file() {
+        for id in bundled_ids() {
+            let pet = Pet::bundled(id);
+            assert!(pet.personality_file.is_some(), "{id}");
+            assert!(pet.personality_seed().contains(&pet.display_name), "{id}");
+        }
+    }
+
+    /// Copies a bundled pet's files into a temp folder, as a user package.
+    fn package(name: &str, json: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("botcito-test-pkg-{}", fastrand::u64(..)))
+            .join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pet.json"), json).unwrap();
+        std::fs::write(dir.join("spritesheet.webp"), BUNDLED[0].2).unwrap();
+        dir
+    }
+
+    #[test]
+    fn package_without_personality_file_loads_as_before_and_seeds_from_description() {
+        let dir = package("my-pet", BUNDLED[0].1);
+        let pet = Pet::load_dir(&dir).unwrap();
+        assert_eq!(pet.id, "otto");
+        assert_eq!(pet.display_name, "Otto");
+        assert_eq!(pet.personality_file, None);
+        assert_eq!(pet.personality_seed(), pet.description);
+        assert_eq!(pet.frame_count(row::IDLE), 6);
+        std::fs::write(dir.join(PERSONALITY_SEED_FILE), "Calm and kind.\n").unwrap();
+        let pet = Pet::load_dir(&dir).unwrap();
+        assert_eq!(pet.personality_seed(), "Calm and kind.");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn missing_id_uses_the_folder_name() {
+        let dir = package("Folder Pet", r#"{"displayName":"F","description":"d"}"#);
+        let pet = Pet::load_dir(&dir).unwrap();
+        assert_eq!(pet.id, "Folder Pet");
+        assert_eq!(pet.data_id(), "folder-pet");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

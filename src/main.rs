@@ -10,6 +10,7 @@ mod config;
 mod i18n;
 mod overlay;
 mod pet;
+mod pet_data;
 mod pet_view;
 mod platform;
 mod slingshot;

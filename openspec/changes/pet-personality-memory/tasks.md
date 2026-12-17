@@ -7,9 +7,9 @@
 
 ## 2. Pet data store
 
-- [ ] 2.1 Add the `pet_data` module: pet id normalisation, folder paths, read/write of PERSONALITY.md, REMEMBER.md, MEMORY.md with temp-file replace, 5 rotated backups and a per-pet lock. Verify with unit tests for id normalisation, atomic replace and backup rotation.
-- [ ] 2.2 Memory line model: parse `- YYYY-MM-DD fact` lines, insert newest first, match by text ignoring date/case/spaces, duplicate check, 300-char and single-line rules, secret-pattern refusal, close-match suggestions, unreadable-file state. Verify with unit tests for each rule and for the "Unreadable file" scenario.
-- [ ] 2.3 Personality seed: `personality.md` in the pet package, else text from `description`; add `personality.md` for bundled Otto and Gesia embedded in `src/pet.rs`. Verify with tests that a package without the file loads as before and seeds from description.
+- [x] 2.1 Add the `pet_data` module: pet id normalisation, folder paths, read/write of PERSONALITY.md, REMEMBER.md, MEMORY.md with temp-file replace, 5 rotated backups and a per-pet lock. Verify with unit tests for id normalisation, atomic replace and backup rotation.
+- [x] 2.2 Memory line model: parse `- YYYY-MM-DD fact` lines, insert newest first, match by text ignoring date/case/spaces, duplicate check, 300-char and single-line rules, secret-pattern refusal, close-match suggestions, unreadable-file state. Verify with unit tests for each rule and for the "Unreadable file" scenario.
+- [x] 2.3 Personality seed: `personality.md` in the pet package, else text from `description`; add `personality.md` for bundled Otto and Gesia embedded in `src/pet.rs`. Verify with tests that a package without the file loads as before and seeds from description.
 
 ## 3. Prompt assembly
 
