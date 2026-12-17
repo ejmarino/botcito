@@ -81,6 +81,22 @@ The gaze row shows for every pet. When the current pet has no look poses, the ro
 ### D10. Bundled assets
 Copy `pet.json` and `spritesheet.webp` from the owner's two packages into `assets/pets/otto` and `assets/pets/gesia` byte for byte, with nothing executed. Keep `personality.md`. Keep the repo's line endings for `pet.json`. `bundled_pets_match_the_codex_layout` changes to expect `[7, 8, 8, 4, 5, 8, 6, 6, 6]` and a complete `look`. A new test builds a 9-row sheet in memory from a bundled sheet (crop) and asserts that `look` is `None`.
 
+### D11. Guide frame timings (owner requirement, option B)
+Every `Anim` that plays a guide state uses the guide's per-frame values exactly (see the `pet-format-v2` spec). Compared with the code before this change, three were off and are fixed: `DragRight`/`DragLeft` (used by timed walking home) end with 220 ms instead of 120; `Working` ends with 220 instead of 120; `Review` ends with 280 instead of 400. `Blink`, `Wave`, `Wake` (jumping) and `Waiting` already matched. `Pet::waving_col` (stalked mode) already uses 140/280.
+
+The guide does not time these Botcito-only uses, so they keep slow values chosen for how they read:
+
+| Use | Row / columns | Timing | Why |
+|-----|---------------|--------|-----|
+| Rest | idle col 0 | held | a still pose between blinks |
+| Fall asleep | failed cols 0-4 | 260, 260, 300, 360, 500 | slumping slowly into sleep |
+| Sleep | failed cols 4-5 | 1200, 1200, looping | slow breathing; 140 ms would read as fidgeting |
+| Stir (auto-wake) | failed cols 4-0 | 500, 360, 300, 260, 260 | falling asleep backwards |
+| Chat failed | failed cols 0-2 | 200, 200, 1600 (held) | a short slump that stays visible |
+| Look poses | rows 9-10 | held while following; one 22.5° step at most every 50 ms | the guide gives no timing for look poses |
+
+Drag running frames advance with distance (capped by "Max animation speed when dragging"), and slingshot/stalked flight frames advance with speed; these are not time-based and are unchanged. A unit test pins every `seq` to the table above and to the guide values, so a change to either group shows up in review.
+
 ## Risks / Trade-offs
 
 - [The binary grows by about 3 MB and RAM by about 5 MB per loaded v2 pet (16 frames with shadows)] → Acceptable for a desktop pet. A lossy re-encode is possible later without code changes.

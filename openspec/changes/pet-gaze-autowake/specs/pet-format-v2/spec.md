@@ -35,6 +35,31 @@ The system SHALL accept an idle row with more frames than the guide's 6. The bli
 - **WHEN** a pet's idle row has 7 non-empty cells
 - **THEN** the pet loads and its blink plays columns 0-5 only
 
+### Requirement: Guide frame timings
+Every state that plays a guide row SHALL use that row's per-frame timings exactly as the codex-pet guide gives them:
+
+- idle (the blink): 280, 110, 110, 140, 140, 320 ms;
+- running-right and running-left (walking home): 120 ms per frame, 220 ms on the last;
+- waving: 140 ms per frame, 280 ms on the last;
+- jumping: 140 ms per frame, 280 ms on the last;
+- waiting: 150 ms per frame, 260 ms on the last;
+- running (working): 120 ms per frame, 220 ms on the last;
+- review: 150 ms per frame, 280 ms on the last.
+
+Botcito's own uses of part of a row, which the guide does not time, SHALL keep their slower timings and be documented: resting (idle frame 0 held), falling asleep and sleeping (part of the failed row), waking on its own (stir), the chat's failed state (part of the failed row, held), and the look poses (held while following). Frames that are driven by drag distance or flight speed, rather than by time, are not covered by this requirement.
+
+#### Scenario: Working loop
+- **WHEN** the chat pet shows the working animation
+- **THEN** columns 0-4 each show for 120 ms and column 5 for 220 ms
+
+#### Scenario: Review ends on the guide's final frame time
+- **WHEN** a reply finishes and the pet plays the review row
+- **THEN** columns 0-4 each show for 150 ms and column 5 for 280 ms
+
+#### Scenario: Sleep is not sped up
+- **WHEN** the pet sleeps
+- **THEN** it keeps the slow eyes-closed loop instead of the failed row's 140 ms timing
+
 ### Requirement: Bundled pets are v2
 The bundled Otto and Gesia SHALL ship as codex-pet v2 packages: `pet.json` declares `"spriteVersionNumber": 2`, the spritesheet has 11 rows with all 16 look poses, and each keeps its existing `personality.md`.
 

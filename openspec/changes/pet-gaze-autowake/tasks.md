@@ -8,6 +8,8 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 - [x] 1.2 Load `Pet::look: Option<Box<[PetFrame; 16]>>` from rows 9-10 when the sheet has ≥ 11 rows and all 16 cells are non-empty. Log when it disagrees with `spriteVersionNumber`. Verify with unit tests: a full 11-row sheet gives `Some`; a 9-row sheet with version 2 gives `None` and loads; an 11-row sheet with one transparent look cell gives `None`.
 - [x] 1.3 Make the blink, icon, body box and region code accept an idle row with more than 6 frames (the blink keeps columns 0-5). Verify with a test that a 7-frame idle row loads and `seq(Anim::Blink)` uses columns 0-5 only.
 
+- [x] 1.4 Make every guide state use the guide's per-frame timings (fix the last frame of running-right/left to 220, working to 220, review to 280), keep the Botcito-only partial uses as documented in design D11, and add a unit test pinning each `seq` to the guide values and to the D11 table. Verify: `cargo test pet_view::` passes and the test lists every `Anim`.
+
 ## 2. Bundled pets to v2
 
 - [x] 2.1 Copy `pet.json` and `spritesheet.webp` from `C:\Users\emiliano\Downloads\otto-codex-pet` and `...\gesia-codex-pet` into `assets/pets/otto` and `assets/pets/gesia` as data only (copy, run nothing), keeping `personality.md` and the repo's line endings. Verify: both sheets are 1536 × 2288 and `git diff --stat` shows only those four files.

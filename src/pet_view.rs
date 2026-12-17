@@ -107,7 +107,7 @@ pub(crate) fn seq(anim: Anim) -> Seq {
                 (4, 120),
                 (5, 120),
                 (6, 120),
-                (7, 120),
+                (7, 220),
             ],
             looping: true,
         },
@@ -117,7 +117,7 @@ pub(crate) fn seq(anim: Anim) -> Seq {
         },
         Anim::Working => Seq {
             row: row::RUNNING,
-            frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 120)],
+            frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 220)],
             looping: true,
         },
         Anim::Waiting => Seq {
@@ -127,7 +127,7 @@ pub(crate) fn seq(anim: Anim) -> Seq {
         },
         Anim::Review => Seq {
             row: row::REVIEW,
-            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 400)],
+            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 280)],
             looping: false,
         },
         Anim::Failed => Seq {
@@ -861,5 +861,84 @@ impl Render for PetView {
             }
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(row, [(col, ms)], looping)` of every animation. Guide states use the
+    /// codex-pet guide's per-frame timings exactly; Botcito-only partial uses
+    /// keep the values documented in design D11 of `pet-gaze-autowake`.
+    fn expected(anim: Anim) -> (usize, Vec<(usize, u64)>, bool) {
+        // Guide: `n` frames of `each` ms, the last one `last` ms.
+        let guide = |n: usize, each: u64, last: u64| {
+            (0..n)
+                .map(|c| (c, if c + 1 == n { last } else { each }))
+                .collect::<Vec<_>>()
+        };
+        match anim {
+            // Guide states.
+            Anim::Blink => (
+                row::IDLE,
+                vec![(0, 280), (1, 110), (2, 110), (3, 140), (4, 140), (5, 320)],
+                false,
+            ),
+            Anim::DragRight => (row::RUNNING_RIGHT, guide(8, 120, 220), true),
+            Anim::DragLeft => (row::RUNNING_LEFT, guide(8, 120, 220), true),
+            Anim::Wave => {
+                let once = guide(4, 140, 280);
+                (row::WAVING, [once.clone(), once].concat(), false)
+            }
+            Anim::Wake => (row::JUMPING, guide(5, 140, 280), false),
+            Anim::Waiting => (row::WAITING, guide(6, 150, 260), true),
+            Anim::Working => (row::RUNNING, guide(6, 120, 220), true),
+            Anim::Review => (row::REVIEW, guide(6, 150, 280), false),
+            // Botcito-only partial uses, not timed by the guide.
+            Anim::Rest => (row::IDLE, vec![(0, 1000)], true),
+            Anim::FallAsleep => (
+                row::FAILED,
+                vec![(0, 260), (1, 260), (2, 300), (3, 360), (4, 500)],
+                false,
+            ),
+            Anim::Sleep => (row::FAILED, vec![(4, 1200), (5, 1200)], true),
+            Anim::Failed => (row::FAILED, vec![(0, 200), (1, 200), (2, 1600)], false),
+        }
+    }
+
+    #[test]
+    fn every_animation_uses_the_pinned_timings() {
+        for anim in [
+            Anim::Rest,
+            Anim::Blink,
+            Anim::Wave,
+            Anim::Wake,
+            Anim::FallAsleep,
+            Anim::Sleep,
+            Anim::DragRight,
+            Anim::DragLeft,
+            Anim::Working,
+            Anim::Review,
+            Anim::Waiting,
+            Anim::Failed,
+        ] {
+            let s = seq(anim);
+            let (row, frames, looping) = expected(anim);
+            assert_eq!(s.row, row, "{anim:?} row");
+            assert_eq!(s.frames, frames.as_slice(), "{anim:?} frames");
+            assert_eq!(s.looping, looping, "{anim:?} looping");
+        }
+    }
+
+    #[test]
+    fn waving_col_follows_the_guide() {
+        let pet = Pet::bundled(crate::pet::DEFAULT_BUNDLED);
+        let col = |ms| pet.waving_col(Duration::from_millis(ms));
+        assert_eq!(
+            [col(0), col(139), col(140), col(420), col(699)],
+            [0, 0, 1, 3, 3]
+        );
+        assert_eq!(col(700), 0, "cycle is 3 x 140 + 280");
     }
 }
