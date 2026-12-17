@@ -78,6 +78,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-insert", Paste, c),
         KeyBinding::new("ctrl-c", Copy, c),
         KeyBinding::new("ctrl-x", Cut, c),
+        KeyBinding::new("shift-delete", Cut, c),
+        KeyBinding::new("ctrl-insert", Copy, c),
         KeyBinding::new("home", Home, c),
         KeyBinding::new("end", End, c),
         KeyBinding::new("enter", Submit, c),

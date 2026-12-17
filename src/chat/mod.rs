@@ -72,6 +72,7 @@ pub fn init(cx: &mut App) {
         // Esc interrupts a running reply; it never closes the chat.
         KeyBinding::new("escape", EscapePressed, Some("ChatWindow")),
         KeyBinding::new("ctrl-c", CopySelection, Some("ChatWindow")),
+        KeyBinding::new("ctrl-insert", CopySelection, Some("ChatWindow")),
         KeyBinding::new("tab", FocusNext, Some("ChatWindow")),
         KeyBinding::new("shift-tab", FocusPrev, Some("ChatWindow")),
     ]);
