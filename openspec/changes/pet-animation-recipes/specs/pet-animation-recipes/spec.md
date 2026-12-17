@@ -7,10 +7,10 @@ Lets every pet carry its own animation recipes in an optional file, so any pet c
 ## ADDED Requirements
 
 ### Requirement: Optional recipe file
-The system SHALL read an optional `botcito-animations.json` from the pet package folder (next to `pet.json`) and from the pet's user data folder (`%APPDATA%\botcito\pets\<id>\`). The system SHALL NOT write either file, and SHALL NOT require any change to `pet.json`, the spritesheet or the codex-pet format. The bundled Otto and Gesia SHALL ship a recipe file that lists every action.
+The system SHALL read an optional `animations.json` from the pet package folder (next to `pet.json`) and from the pet's user data folder (`%APPDATA%\botcito\pets\<id>\`). The system SHALL NOT write either file, and SHALL NOT require any change to `pet.json`, the spritesheet or the codex-pet format. The bundled Otto and Gesia SHALL ship a recipe file that lists every action.
 
 #### Scenario: Pet without a recipe file
-- **WHEN** a pet package has no `botcito-animations.json` and its user data folder has none either
+- **WHEN** a pet package has no `animations.json` and its user data folder has none either
 - **THEN** the pet animates exactly as before this change
 
 #### Scenario: Bundled pet file
@@ -76,7 +76,7 @@ The warnings SHALL be shown in Options for the current pet.
 - **THEN** that recipe is rejected, the next source's `sleep` is used, and Options shows a warning naming the file, the action and the column
 
 #### Scenario: Broken JSON
-- **WHEN** the package's `botcito-animations.json` is not valid JSON
+- **WHEN** the package's `animations.json` is not valid JSON
 - **THEN** the pet loads with the user file's recipes (if any) and the defaults, and Options shows one warning for that file
 
 ### Requirement: Typing in the chat

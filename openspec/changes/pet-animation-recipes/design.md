@@ -26,14 +26,14 @@ See `proposal.md` for the motivation. What the code does today (branch `pets-v2`
 ## Decisions
 
 ### D1. File name and location
-`botcito-animations.json`, optional, in two places:
+`animations.json`, optional, in two places:
 
 1. **The pet package**, next to `pet.json`. It ships with the pet. The bundled Otto and Gesia embed theirs.
-2. **The pet's user data folder**: `%APPDATA%\botcito\pets\<id>\botcito-animations.json`. This is where the owner tunes a pet, including the bundled ones, whose package lives inside the binary.
+2. **The pet's user data folder**: `%APPDATA%\botcito\pets\<id>\animations.json`. This is where the owner tunes a pet, including the bundled ones, whose package lives inside the binary.
 
-The `botcito-` prefix makes it plain that the file is Botcito's, not part of the codex-pet format. That avoids a clash if the format ever adds an `animations.json`. It follows the `personality.md` precedent: optional, read-only, ignored by Codex.
+The owner chose the plain name `animations.json`. It follows the `personality.md` precedent: optional, read-only, and ignored by Codex. If the codex-pet format ever defines its own `animations.json`, Botcito will need to tell the two apart (for example by its `"version"` and `"actions"` keys); that risk is accepted.
 
-*Alternatives*: `animations.json` is shorter but could collide with the format later. A `"botcito"` key inside `pet.json` was rejected because it changes `pet.json`, and Botcito never writes into the pet folder.
+*Alternatives*: `animations.json` (proposed first, to rule out a clash with the format) was not chosen. A `"botcito"` key inside `pet.json` was rejected because it changes `pet.json`, and Botcito never writes into the pet folder.
 
 ### D2. Layering
 For each action, the first source that has a **valid** recipe for it wins:
@@ -89,7 +89,7 @@ A recipe is rejected, and that action falls back as in D2, when:
 - an `ms` is out of range;
 - it has no frames, or it uses a field its action does not support (for example `outro` on a speed-driven action).
 
-Each rejection is a warning with the source file, the action and the reason, for example: `botcito-animations.json: "sleep": column 6 of row "waiting" is not drawn (the row has 6 frames: 0-5)`. Warnings go to the log (`eprintln!`, as other load notes do) and are kept on the `Pet`, so Options can show them (D8).
+Each rejection is a warning with the source file, the action and the reason, for example: `animations.json: "sleep": column 6 of row "waiting" is not drawn (the row has 6 frames: 0-5)`. Warnings go to the log (`eprintln!`, as other load notes do) and are kept on the `Pet`, so Options can show them (D8).
 
 If the file is missing, it is silently skipped. If it is unreadable, is not JSON or has the wrong version, there is one warning and the whole file is skipped. Parsing uses `serde_json::Value` first, then each action on its own, so one bad action never hides the others.
 
@@ -147,9 +147,9 @@ Chat state rules (`chat_anim`) with the ending:
 - File watching is not added. It would need a new crate (`notify`) and debouncing, and a button is enough for tuning.
 
 ### D9. Bundled pets
-`assets/pets/otto/botcito-animations.json` and `assets/pets/gesia/botcito-animations.json` list every action with the default values, so they double as full examples. They are embedded with `include_str!` like `personality.md`. A test loads both and checks that they produce no warnings and equal the built-in v2 defaults.
+`assets/pets/otto/animations.json` and `assets/pets/gesia/animations.json` list every action with the default values, so they double as full examples. They are embedded with `include_str!` like `personality.md`. A test loads both and checks that they produce no warnings and equal the built-in v2 defaults.
 
-#### Sample: `assets/pets/otto/botcito-animations.json`
+#### Sample: `assets/pets/otto/animations.json`
 
 ```json
 {
@@ -201,9 +201,9 @@ Gesia's file is the same today, because both sheets share the layout.
 
 Nothing to migrate: the file is new and optional. A pet without it behaves exactly as before. Rollback means reverting the branch.
 
-## Open Questions
+## Decided by the owner
 
-- File name: `botcito-animations.json` (proposed) or `animations.json`?
-- Should the user data file (D1, place 2) exist, or only the package file? It is what makes the bundled pets tunable without a rebuild.
-- Should warnings appear in Options (proposed), or only in the log, which a release build does not show?
-- Typing loop: cols 0, 1, 2, 1 (ping-pong, proposed) or 0, 1, 2 (straight)? Gesia closes her eyes on col 2, which reads as a blink inside the loop.
+- File name: `animations.json`.
+- The user data copy in `%APPDATA%\botcito\pets\<id>\` is kept.
+- Recipe warnings are shown in Options.
+- The typing loop is the ping-pong 0, 1, 2, 1.

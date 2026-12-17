@@ -9,7 +9,7 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 2. Loading, layering and validation
 
-- [ ] 2.1 Parse `botcito-animations.json` (`serde_json::Value` first, then action by action). Validate rows, columns against the loaded sheet, the ms range, unknown fields and per-action allowed fields, and collect warnings. Verify with unit tests for each rejection reason in the "Safe fallback" requirement, and that one bad action does not hide the others.
+- [ ] 2.1 Parse `animations.json` (`serde_json::Value` first, then action by action). Validate rows, columns against the loaded sheet, the ms range, unknown fields and per-action allowed fields, and collect warnings. Verify with unit tests for each rejection reason in the "Safe fallback" requirement, and that one bad action does not hide the others.
 - [ ] 2.2 Layer the user data file over the package file over the defaults (design D2). `Pet` keeps the resolved recipes and the warnings. `load_dir` and `bundled` read both files, and the bundled pets embed theirs. Verify with tests using temp folders: no files; package only; user only; both; broken JSON; wrong version.
 
 ## 3. Play recipes everywhere
@@ -23,7 +23,7 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 5. Bundled files, Options and docs
 
-- [ ] 5.1 Add `assets/pets/otto/botcito-animations.json` and `assets/pets/gesia/botcito-animations.json` (design D9 sample). Verify with a test that both load with no warnings and equal the v2 defaults.
+- [ ] 5.1 Add `assets/pets/otto/animations.json` and `assets/pets/gesia/animations.json` (design D9 sample). Verify with a test that both load with no warnings and equal the v2 defaults.
 - [ ] 5.2 Options: a "Reload pet" button and a recipe warnings line under the pet row, with strings in `locales/en.json` and `locales/es.json`. Verify: the locale test passes, and running the app shows that editing the user file and pressing Reload changes the animation without a restart. Add a screenshot to `docs/screenshots/pets-v2/`.
 - [ ] 5.3 Write `docs/pet-recipes.md` (schema, actions table, layering, validation, a full example, how to tune with the user file and Reload) and link it from `docs/codex-pet-format.md`. Verify by reading it against the spec.
 
