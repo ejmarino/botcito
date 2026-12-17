@@ -10,6 +10,9 @@ use std::sync::Arc;
 pub const CELL_W: u32 = 192;
 pub const CELL_H: u32 = 208;
 pub const MIN_ROWS: u32 = 9;
+/// codex-pet v2: rows 9 and 10 hold 16 look poses (0° up, clockwise, 22.5° steps).
+pub const LOOK_ROW: u32 = 9;
+pub const LOOK_DIRS: usize = 16;
 
 /// Standard rows of the codex-pet atlas (v1 and v2 share rows 0-8).
 pub mod row {
@@ -62,6 +65,17 @@ struct Manifest {
     display_name: Option<String>,
     description: Option<String>,
     spritesheet_path: Option<String>,
+    /// codex-pet atlas version (absent or 1 = v1, 2 = v2). Only a hint: the
+    /// image decides whether look poses are used.
+    sprite_version_number: Option<u32>,
+}
+
+/// Which frame of a pet to show: a cell of the standard rows, or a look pose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameRef {
+    Cell(usize, usize),
+    /// Look direction 0..16 (0 = up, clockwise).
+    Look(usize),
 }
 
 /// Horizontal run of opaque pixels: `(y, x_start, x_end_exclusive)` in cell pixels.
@@ -84,6 +98,9 @@ pub struct Pet {
     pub personality_file: Option<String>,
     /// `rows[row][col]`; each row only holds its non-empty leading cells.
     pub rows: Vec<Vec<PetFrame>>,
+    /// The 16 look poses of a v2 atlas, indexed by direction (0 = up,
+    /// clockwise). `None` unless all 16 cells are drawn.
+    pub look: Option<Box<[PetFrame; LOOK_DIRS]>>,
     /// First idle frame, RGBA, used for the tray icon.
     pub icon_source: RgbaImage,
     /// Bounding box of the solid body in the first idle frame, cell pixels
@@ -191,6 +208,19 @@ impl Pet {
         if rows[row::IDLE].is_empty() {
             bail!("the idle row (row 0) is empty");
         }
+        let look = load_look(&sheet, cols);
+        let declared_v2 = manifest.sprite_version_number == Some(2);
+        if declared_v2 != look.is_some() {
+            eprintln!(
+                "pet {fallback_id}: spriteVersionNumber is {:?} but the spritesheet {} look poses; using the image",
+                manifest.sprite_version_number,
+                if look.is_some() {
+                    "has"
+                } else {
+                    "has no complete"
+                }
+            );
+        }
         let icon_source = imageops::crop_imm(&sheet, 0, 0, CELL_W, CELL_H).to_image();
         let (mut area, mut x0, mut y0, mut x1, mut y1) = (0u32, CELL_W, CELL_H, 0u32, 0u32);
         for (x, y, p) in icon_source.enumerate_pixels() {
@@ -216,6 +246,7 @@ impl Pet {
             personality_file: None,
             id,
             rows,
+            look,
             icon_source,
             body: (x0, y0, x1, y1),
             area: area.max(1),
@@ -234,6 +265,22 @@ impl Pet {
         let cycle = 140 * (count as u128 - 1) + 280;
         let t = elapsed.as_millis() % cycle;
         ((t / 140) as usize).min(count - 1)
+    }
+
+    /// Whether the pet has the 16 look poses of a codex-pet v2 atlas.
+    pub fn has_look(&self) -> bool {
+        self.look.is_some()
+    }
+
+    /// The frame for `f`; a look pose on a pet without them falls back to idle.
+    pub fn frame_ref(&self, f: FrameRef) -> &PetFrame {
+        match f {
+            FrameRef::Cell(r, c) => self.frame(r, c),
+            FrameRef::Look(d) => match &self.look {
+                Some(look) => &look[d % LOOK_DIRS],
+                None => self.frame(row::IDLE, 0),
+            },
+        }
     }
 
     /// Returns the requested frame, clamping the column and falling back to idle.
@@ -268,6 +315,25 @@ impl Pet {
         let icon = imageops::resize(&square, size, size, imageops::FilterType::Lanczos3);
         (icon.into_raw(), size, size)
     }
+}
+
+/// Rows 9-10 as 16 look poses, only when the sheet has them and every cell is drawn.
+fn load_look(sheet: &RgbaImage, cols: u32) -> Option<Box<[PetFrame; LOOK_DIRS]>> {
+    let rows = sheet.height() / CELL_H;
+    if rows < LOOK_ROW + 2 || cols < 8 {
+        return None;
+    }
+    let mut cells = Vec::with_capacity(LOOK_DIRS);
+    for d in 0..LOOK_DIRS as u32 {
+        let (r, c) = (LOOK_ROW + d / 8, d % 8);
+        let cell = imageops::crop_imm(sheet, c * CELL_W, r * CELL_H, CELL_W, CELL_H).to_image();
+        if cell.pixels().all(|p| p[3] == 0) {
+            return None;
+        }
+        cells.push(cell);
+    }
+    let frames: Vec<PetFrame> = cells.into_iter().map(make_frame).collect();
+    frames.try_into().ok().map(Box::new)
 }
 
 fn make_frame(cell: RgbaImage) -> PetFrame {
@@ -426,6 +492,83 @@ mod tests {
         assert_eq!(pet.id, "Folder Pet");
         assert_eq!(pet.data_id(), "folder-pet");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A sheet built from the first bundled sheet: `rows` rows, where row
+    /// `dst` is a copy of row `src` for each `(dst, src)` in `copies`.
+    fn sheet_bytes(rows: u32, copies: &[(u32, u32)], blank: &[(u32, u32)]) -> Vec<u8> {
+        let src = image::load_from_memory(BUNDLED[0].2).unwrap().into_rgba8();
+        let mut out = RgbaImage::new(8 * CELL_W, rows * CELL_H);
+        let keep = (src.height() / CELL_H).min(rows);
+        let top = imageops::crop_imm(&src, 0, 0, 8 * CELL_W, keep * CELL_H).to_image();
+        imageops::replace(&mut out, &top, 0, 0);
+        for &(dst, from) in copies {
+            let strip = imageops::crop_imm(&src, 0, from * CELL_H, 8 * CELL_W, CELL_H).to_image();
+            imageops::replace(&mut out, &strip, 0, (dst * CELL_H) as i64);
+        }
+        for &(r, c) in blank {
+            let empty = RgbaImage::new(CELL_W, CELL_H);
+            imageops::replace(&mut out, &empty, (c * CELL_W) as i64, (r * CELL_H) as i64);
+        }
+        let mut bytes = Vec::new();
+        out.write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        bytes
+    }
+
+    const V2_JSON: &str = r#"{"id":"t","spriteVersionNumber":2}"#;
+
+    #[test]
+    fn full_look_rows_give_sixteen_poses() {
+        let sheet = sheet_bytes(11, &[(9, 1), (10, 2)], &[]);
+        let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
+        assert!(pet.has_look());
+        // Standard rows are untouched.
+        assert_eq!(pet.frame_count(row::RUNNING_RIGHT), 8);
+    }
+
+    #[test]
+    fn version_two_with_a_v1_image_loads_without_look() {
+        let sheet = sheet_bytes(9, &[], &[]);
+        let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
+        assert!(!pet.has_look());
+        assert_eq!(pet.frame_count(row::IDLE), 6);
+        // A look pose falls back to the idle frame.
+        assert!(std::ptr::eq(
+            pet.frame_ref(FrameRef::Look(3)),
+            pet.frame(row::IDLE, 0)
+        ));
+    }
+
+    #[test]
+    fn incomplete_look_rows_load_without_look() {
+        let sheet = sheet_bytes(11, &[(9, 1), (10, 2)], &[(10, 5)]);
+        let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
+        assert!(!pet.has_look());
+    }
+
+    #[test]
+    fn seven_idle_frames_load_and_blink_uses_six() {
+        let mut sheet = image::load_from_memory(&sheet_bytes(9, &[], &[]))
+            .unwrap()
+            .into_rgba8();
+        let extra = imageops::crop_imm(&sheet, 0, 0, CELL_W, CELL_H).to_image();
+        imageops::replace(&mut sheet, &extra, (6 * CELL_W) as i64, 0);
+        let mut bytes = Vec::new();
+        sheet
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let pet = Pet::from_parts(r#"{"id":"t"}"#, &bytes, "t").unwrap();
+        assert_eq!(pet.frame_count(row::IDLE), 7);
+        let blink = crate::pet_view::seq(crate::pet_view::Anim::Blink);
+        assert_eq!(blink.row, row::IDLE);
+        assert_eq!(blink.frames.iter().map(|f| f.0).max(), Some(5));
     }
 
     #[test]

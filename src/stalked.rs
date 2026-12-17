@@ -409,7 +409,10 @@ impl StalkedView {
     fn face(&self, now: Instant) -> (usize, usize) {
         if self.annoyed(now) || len(self.vel) < 250. * self.sf {
             // Waving (row 3) while annoyed or escaping slowly.
-            return (row::WAVING, self.pet.waving_col(now.duration_since(self.started)));
+            return (
+                row::WAVING,
+                self.pet.waving_col(now.duration_since(self.started)),
+            );
         }
         let r = if self.facing_right {
             row::RUNNING_RIGHT

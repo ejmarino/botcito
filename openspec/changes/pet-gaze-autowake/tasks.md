@@ -4,9 +4,9 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 
 ## 1. codex-pet v2 loading
 
-- [ ] 1.1 Add `sprite_version_number: Option<u32>` to `Manifest` and a `FrameRef { Cell(row, col), Look(dir) }` with `Pet::frame_ref()` in `src/pet.rs`. Verify: `cargo test` passes and existing callers compile unchanged through `Pet::frame()`.
-- [ ] 1.2 Load `Pet::look: Option<Box<[PetFrame; 16]>>` from rows 9-10 when the sheet has ≥ 11 rows and all 16 cells are non-empty. Log when it disagrees with `spriteVersionNumber`. Verify with unit tests: a full 11-row sheet gives `Some`; a 9-row sheet with version 2 gives `None` and loads; an 11-row sheet with one transparent look cell gives `None`.
-- [ ] 1.3 Make the blink, icon, body box and region code accept an idle row with more than 6 frames (the blink keeps columns 0-5). Verify with a test that a 7-frame idle row loads and `seq(Anim::Blink)` uses columns 0-5 only.
+- [x] 1.1 Add `sprite_version_number: Option<u32>` to `Manifest` and a `FrameRef { Cell(row, col), Look(dir) }` with `Pet::frame_ref()` in `src/pet.rs`. Verify: `cargo test` passes and existing callers compile unchanged through `Pet::frame()`.
+- [x] 1.2 Load `Pet::look: Option<Box<[PetFrame; 16]>>` from rows 9-10 when the sheet has ≥ 11 rows and all 16 cells are non-empty. Log when it disagrees with `spriteVersionNumber`. Verify with unit tests: a full 11-row sheet gives `Some`; a 9-row sheet with version 2 gives `None` and loads; an 11-row sheet with one transparent look cell gives `None`.
+- [x] 1.3 Make the blink, icon, body box and region code accept an idle row with more than 6 frames (the blink keeps columns 0-5). Verify with a test that a 7-frame idle row loads and `seq(Anim::Blink)` uses columns 0-5 only.
 
 ## 2. Bundled pets to v2
 

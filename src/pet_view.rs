@@ -50,9 +50,9 @@ pub enum Anim {
 }
 
 pub(crate) struct Seq {
-    row: usize,
-    frames: &'static [(usize, u64)],
-    looping: bool,
+    pub(crate) row: usize,
+    pub(crate) frames: &'static [(usize, u64)],
+    pub(crate) looping: bool,
 }
 
 pub(crate) fn seq(anim: Anim) -> Seq {
