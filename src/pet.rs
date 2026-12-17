@@ -31,20 +31,23 @@ pub mod row {
     pub const REVIEW: usize = 8;
 }
 
-/// Pets embedded in the binary: `(id, pet.json, spritesheet, personality.md)`.
+/// Pets embedded in the binary:
+/// `(id, pet.json, spritesheet, personality.md, animations.json)`.
 /// The first one is the default.
-const BUNDLED: &[(&str, &str, &[u8], &str)] = &[
+const BUNDLED: &[(&str, &str, &[u8], &str, &str)] = &[
     (
         "otto",
         include_str!("../assets/pets/otto/pet.json"),
         include_bytes!("../assets/pets/otto/spritesheet.webp"),
         include_str!("../assets/pets/otto/personality.md"),
+        include_str!("../assets/pets/otto/animations.json"),
     ),
     (
         "gesia",
         include_str!("../assets/pets/gesia/pet.json"),
         include_bytes!("../assets/pets/gesia/spritesheet.webp"),
         include_str!("../assets/pets/gesia/personality.md"),
+        include_str!("../assets/pets/gesia/animations.json"),
     ),
 ];
 
@@ -53,7 +56,7 @@ pub const PERSONALITY_SEED_FILE: &str = "personality.md";
 
 /// Ids of the bundled pets, default first.
 pub fn bundled_ids() -> impl Iterator<Item = &'static str> {
-    BUNDLED.iter().map(|(id, _, _, _)| *id)
+    BUNDLED.iter().map(|(id, _, _, _, _)| *id)
 }
 
 /// Id of the default bundled pet.
@@ -136,14 +139,18 @@ fn user_data_dir(data_id: &str) -> Option<PathBuf> {
 impl Pet {
     /// A bundled pet by id; unknown ids fall back to the default pet.
     pub fn bundled(id: &str) -> Pet {
-        let (bid, json, sheet, personality) = BUNDLED
+        let (bid, json, sheet, personality, animations) = BUNDLED
             .iter()
-            .find(|(i, _, _, _)| *i == id)
+            .find(|(i, _, _, _, _)| *i == id)
             .unwrap_or(&BUNDLED[0]);
         let mut pet = Self::from_parts(json, sheet, bid).expect("bundled pet is valid");
         pet.personality_file = Some(personality.to_string());
         let user = user_data_dir(&pet.data_id());
-        pet.load_recipes(Vec::new(), user.as_deref());
+        let package = Source {
+            label: format!("{FILE} (bundled {bid})"),
+            text: Ok(Some(animations.to_string())),
+        };
+        pet.load_recipes(vec![package], user.as_deref());
         pet
     }
 
@@ -151,8 +158,8 @@ impl Pet {
     pub fn bundled_display_name(id: &str) -> String {
         BUNDLED
             .iter()
-            .find(|(i, _, _, _)| *i == id)
-            .and_then(|(_, json, _, _)| serde_json::from_str::<Manifest>(json).ok())
+            .find(|(i, _, _, _, _)| *i == id)
+            .and_then(|(_, json, _, _, _)| serde_json::from_str::<Manifest>(json).ok())
             .and_then(|m| m.display_name)
             .unwrap_or_else(|| id.to_string())
     }
@@ -161,8 +168,8 @@ impl Pet {
     pub fn bundled_personality(id: &str) -> String {
         BUNDLED
             .iter()
-            .find(|(i, _, _, _)| *i == id)
-            .map(|(_, _, _, p)| p.trim().to_string())
+            .find(|(i, _, _, _, _)| *i == id)
+            .map(|(_, _, _, p, _)| p.trim().to_string())
             .unwrap_or_default()
     }
 
@@ -634,6 +641,24 @@ mod tests {
         let blink = pet.recipes.get(crate::recipes::Action::Blink);
         assert_eq!(blink.row, row::IDLE);
         assert_eq!(blink.intro.iter().map(|f| f.0).max(), Some(5));
+    }
+
+    #[test]
+    fn bundled_recipe_files_load_cleanly_and_equal_the_v2_defaults() {
+        use crate::recipes::{Action, Recipes};
+        let defaults = Recipes::defaults(true);
+        for id in bundled_ids() {
+            let pet = Pet::bundled(id);
+            assert!(
+                pet.recipes.warnings.is_empty(),
+                "{id}: {:?}",
+                pet.recipes.warnings
+            );
+            for a in Action::ALL {
+                assert_eq!(pet.recipes.get(a), defaults.get(a), "{id} {a:?}");
+            }
+            assert_eq!(pet.recipes.gaze, defaults.gaze, "{id}");
+        }
     }
 
     #[test]

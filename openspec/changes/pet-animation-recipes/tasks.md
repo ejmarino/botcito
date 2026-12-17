@@ -23,7 +23,7 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch the owner
 
 ## 5. Bundled files, Options and docs
 
-- [ ] 5.1 Add `assets/pets/otto/animations.json` and `assets/pets/gesia/animations.json` (design D9 sample). Verify with a test that both load with no warnings and equal the v2 defaults.
+- [x] 5.1 Add `assets/pets/otto/animations.json` and `assets/pets/gesia/animations.json` (design D9 sample). Verify with a test that both load with no warnings and equal the v2 defaults.
 - [ ] 5.2 Options: a "Reload pet" button and a recipe warnings line under the pet row, with strings in `locales/en.json` and `locales/es.json`. Verify: the locale test passes, and running the app shows that editing the user file and pressing Reload changes the animation without a restart. Add a screenshot to `docs/screenshots/pets-v2/`.
 - [ ] 5.3 Write `docs/pet-recipes.md` (schema, actions table, layering, validation, a full example, how to tune with the user file and Reload) and link it from `docs/codex-pet-format.md`. Verify by reading it against the spec.
 
