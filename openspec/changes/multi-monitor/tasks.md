@@ -1,6 +1,6 @@
 # Tasks
 
-Do not start before the owner approves the proposal and answers the questions in `design.md`. All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never close the owner's Botcito or touch `E:\Development\botcito\target`. Do not merge into main without approval.
+Approved by the owner with the answers in `design.md`. All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never close the owner's Botcito or touch `E:\Development\botcito\target`. Do not merge into main without approval.
 
 ## 1. Geometry
 
@@ -38,7 +38,7 @@ Do not start before the owner approves the proposal and answers the questions in
 ## 6. Options, tray and docs
 
 - [ ] 6.1 Add the "Launch range" row and its texts in `locales/en.json` and `locales/es.json`. Verify: the locale test passes, and both languages fit in the row.
-- [ ] 6.2 Only if the owner says yes to question 3: add the tray item (design D11), its texts and its requirement in `pet-placement`. Verify by running it when resting, flying and with the chat open.
+- [ ] 6.2 Add the tray item "Bring the pet back" (design D11) and its texts. Verify by running it when resting, flying and with the chat open.
 - [ ] 6.3 Update `README.md`: slingshot, position, Options and project layout. Verify by reading it against the specs.
 
 ## 7. Final check
@@ -56,4 +56,5 @@ Monitor 1 is the 1920 x 1080 primary. Monitor 2 is the portrait one on its right
 - [ ] 8.5 Repeat 8.4 and drag the pet before connecting. Expected: it stays where you left it.
 - [ ] 8.6 Repeat 8.4 during a throw from monitor 2, and with the chat open there with a draft. Expected: the pet or the chat appears on monitor 1 and the draft is kept.
 - [ ] 8.7 Close Botcito with the pet on monitor 2, disconnect it and start Botcito. Expected: bottom right corner of monitor 1.
-- [ ] 8.8 Optional, mixed scale: set monitor 2 to 125% in Windows and throw across. Expected: the pet grows as it enters, lands fully visible and returns to its normal size at home. Set it back to 100%.
+- [ ] 8.8 Drag the pet to monitor 2, right-click the tray icon and choose "Bring the pet back". Expected: bottom right corner of monitor 1. Repeat with the chat open. Expected: the chat moves with the pet.
+- [ ] 8.9 Optional, mixed scale: set monitor 2 to 125% in Windows and throw across. Expected: the pet grows as it enters, lands fully visible and returns to its normal size at home. Set it back to 100%.

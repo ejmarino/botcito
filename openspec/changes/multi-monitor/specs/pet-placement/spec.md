@@ -95,6 +95,17 @@ When the user drops the pet, closes a chat they moved, or changes the pet's size
 - **WHEN** the user drops the pet with 40% of its body visible at the edge of the screen
 - **THEN** the pet stays there
 
+### Requirement: Bring the pet back
+The tray menu SHALL have an item that takes the pet to the default place, with its text in every locale. It SHALL work while the pet rests, sleeps, flies, escapes or walks home, ending that action. With the chat open, the chat SHALL move with the pet, keeping its conversation and draft. Afterwards the pet SHALL have no saved position, so it follows the default place until the user moves it.
+
+#### Scenario: Pet on a screen that is switched off
+- **WHEN** the pet is on a monitor that Windows still reports as active but is off, and the user chooses the tray item
+- **THEN** the pet appears in the bottom right corner of the primary monitor
+
+#### Scenario: During a flight
+- **WHEN** the user chooses the tray item while the pet is in the air
+- **THEN** the flight ends and the pet appears in the default place
+
 ### Requirement: Chat window when monitors change
 When the layout changes while the chat is open and the pet in it is no longer in a valid position, or the chat's top bar can't be reached, the chat SHALL move and shrink to fit around the place where the pet should be. The conversation, the draft text and a running reply SHALL be kept. An open chat SHALL NOT move just because a monitor returned: the pet SHALL go back to its saved position after the chat closes. Restoring a minimized chat SHALL fit it to the monitor the pet is on.
 

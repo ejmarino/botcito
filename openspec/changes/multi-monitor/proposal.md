@@ -21,7 +21,7 @@ There is a second way to lose the pet, even with one monitor. The open chat can 
 
 ## What Changes
 
-- **Throwing range setting** in Options: **All monitors** (proposed default) or **Stay on its monitor** (today's behaviour). With one monitor both are the same.
+- **Throwing range setting** in Options: **All monitors** (default) or **Stay on its monitor** (today's behaviour). With one monitor both are the same.
 - **All monitors**: the thrown pet passes through the parts of an edge that have another monitor on the other side and bounces off the parts that don't. The pet is a box: it passes only where its whole side fits through the opening, and otherwise hits the solid part.
 - **Walk home across monitors**: the pet goes through the openings between monitors instead of cutting across areas that no screen shows.
 - **Valid position**: a position is valid when at least a quarter of the pet's body is on active monitors. If it isn't, the pet goes to the bottom right corner of the primary monitor.
@@ -29,7 +29,7 @@ There is a second way to lose the pet, even with one monitor. The open chat can 
 - **The saved position survives a missing monitor**: the pet waits in the default place and goes back when the monitor returns, unless the user moved it meanwhile.
 - **Dropping or closing the chat off screen**: the pet is moved to the nearest place where it is fully visible.
 - **Different scale per monitor**: in flight, the pet takes the size it should have on the monitor it enters and keeps the same apparent speed.
-- **Optional, awaiting the owner's answer**: a tray item that brings the pet back to the default place.
+- **Tray item "Bring the pet back"**: takes the pet to the default place.
 
 ## Capabilities
 
@@ -50,6 +50,6 @@ There is a second way to lose the pet, even with one monitor. The open chat can 
 
 ## Non-goals
 
-- Stalked mode crossing monitors. It stays on its monitor, as today.
+- Stalked mode crossing monitors. It will, with the same travel area and range setting, but the owner changed that mode as a whole, so it is specified and built in the change `catch-me-mode`, on top of this one. Here it only learns to end when the monitors change.
 - Choosing a monitor for the pet, or keeping one position per monitor setup.
 - Remembering monitors by identity. Positions stay plain screen coordinates (design D6).

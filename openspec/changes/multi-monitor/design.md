@@ -53,7 +53,7 @@ From monitor 1 the whole right side is open. From monitor 2 the left side is ope
 | Default place | Work area of the primary | Same |
 | Throw, "Stay on its monitor" | Work area | Same |
 | Throw, "All monitors" | Does not exist | Work areas plus the taskbar strips between two monitors |
-| Stalked mode | Work area | Same |
+| Stalked mode | Work area | Same in this change; the throw's travel area in `catch-me-mode` |
 | Nearest visible place | Does not exist | Work area |
 | Chat window | Work area | Same |
 
@@ -135,7 +135,7 @@ What each state does on a settled change:
 A fullscreen app needs no special case. The pet moves without activation, and the settling time plus the kept position handle a temporary resolution.
 
 ### D8. Home and the walk
-Home stays the release point, moved inside the travel area. It is saved at landing, as today. The walk checks whether the straight line keeps the body visible. If not, it searches the monitors (breadth first) and adds one point per opening, chosen so the whole body fits and the detour is short. If there is no such route, it walks straight, as today. In the owner's layout this matters often: from the floor of monitor 2 the straight line home can cross the hidden area below monitor 1.
+Home stays the release point, moved inside the travel area. It is saved at landing, as today. The walk checks whether the straight line keeps the body visible. If not, it searches the shortest way over a small grid of candidate positions (the body aligned with each edge of the travel area, plus the two ends), using only moves that keep the body visible, and then drops the points it can skip in a straight line. The grid also covers openings through a taskbar strip, which is thinner than the pet, so a plain search from monitor to monitor would not. If there is no such route, it walks straight, as today. In the owner's layout this matters often: from the floor of monitor 2 the straight line home can cross the hidden area below monitor 1.
 
 ### D9. Chat window
 `geometry()` already fits the panel to a monitor. It becomes a function of the layout and is also used when a minimized chat is restored and on a settled change. An open chat is moved only if the pet in it is not valid or its top bar can't be reached; its target is `resting_place`. While it is open it never jumps back. After it closes, the pet goes to `resting_place` if the user did not move the chat. When the chat moves to a monitor with another scale, its scale and the pet's size are refreshed once the drag ends.
@@ -148,12 +148,12 @@ Home stays the release point, moved inside the travel area. It is saved at landi
 | `options.slingshot_range` | Launch range | Alcance del tiro |
 | `options.range_all` | All monitors | Todos los monitores |
 | `options.range_monitor` | Stay on its monitor | Quedarse en su monitor |
-| `tray.bring_back` (only if approved) | Bring the pet back | Traer la mascota |
+| `tray.bring_back` | Bring the pet back | Traer la mascota |
 
 `All` is the default because it is the behaviour the owner asked for, it changes nothing with one monitor, and placement now makes it safe.
 
-### D11. Optional tray action
-If approved, "Bring the pet back" goes above Quit. It ends any overlay or walk, clears `position` and goes to the default place; an open chat moves with the pet. It is small because it reuses D6 and D7. It also helps when the pet is on an active monitor the user can't see, such as a TV that is switched off but still connected, which no rule can detect.
+### D11. Tray action
+"Bring the pet back" goes above Quit. It ends any overlay or walk, clears `position` and goes to the default place; an open chat moves with the pet. It is small because it reuses D6 and D7. It also helps when the pet is on an active monitor the user can't see, such as a TV that is switched off but still connected, which no rule can detect.
 
 ## Risks / Trade-offs
 
@@ -161,18 +161,20 @@ If approved, "Bring the pet back" goes above Quit. It ends any overlay or walk, 
 - [A transparent topmost window over every monitor can disturb a video or game on another one during a throw] → It ignores the mouse except over the pet, and lasts a few seconds. "Stay on its monitor" avoids it.
 - [Both monitors of the owner are at 100%, so mixed scales can't be tried as they are] → Unit tests cover the arithmetic. One optional manual check asks the owner to set monitor 2 to 125% for a moment.
 - [Windows also moves windows when monitors change, at its own pace] → Botcito acts after the layout settles, and the helper reads the result back.
-- [A monitor that is off but still connected counts as active] → Windows reports it as active. The optional tray action covers it.
+- [A monitor that is off but still connected counts as active] → Windows reports it as active. The tray action covers it.
 
 ## Migration Plan
 
 `config.json` gains one field with a default, so old files load. An older Botcito ignores it. Rollback is reverting the branch.
 
-## Open Questions
+## Owner decisions
 
-The artifacts are written with the recommended answers. The owner confirms or changes them before apply:
+All questions were answered with the recommended option:
 
-1. Default range: **All monitors** (recommended) or Stay on its monitor.
-2. When the monitor returns: **go back to the old place** (recommended) or stay in the new one.
-3. Add "Bring the pet back" to the tray: **yes** (recommended). Task 6.2 is done only with a yes, and the approval adds a requirement to `pet-placement`.
-4. Visible part needed: **25% of the body** (recommended). Today's check accepts a pet in a screen corner with about that much showing, so this should not move pets that stay put today.
-5. Stacked monitors: **fall through to the lower one** (recommended, the literal rule) or land on the upper taskbar.
+1. Default range: All monitors.
+2. When the monitor returns, the pet goes back to its old place.
+3. "Bring the pet back" is added to the tray.
+4. Visible part needed: 25% of the body.
+5. Stacked monitors: the pet falls through to the lower one.
+
+The owner also asked for the stalked mode to support several monitors. That mode changes as a whole in `catch-me-mode`.
