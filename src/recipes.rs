@@ -1,0 +1,985 @@
+//! Animation recipes: which row, frames and timings each Botcito action plays.
+//!
+//! Every animation is a `Recipe`. The built-in defaults reproduce Botcito's
+//! behaviour; a pet can override any action with an optional `animations.json`
+//! (see `docs/pet-recipes.md`).
+
+use crate::pet::row;
+use std::time::Duration;
+
+/// A frame: column of the recipe's row and how long it shows (ms).
+pub type Frame = (usize, u64);
+
+/// Everything Botcito makes a pet do, except the gaze (see `Gaze`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    Rest,
+    Blink,
+    Wave,
+    Wake,
+    FallAsleep,
+    Sleep,
+    Stir,
+    DragRight,
+    DragLeft,
+    WalkRight,
+    WalkLeft,
+    ChatTyping,
+    ChatAttentive,
+    ChatRunning,
+    ChatFailed,
+    SlingshotAim,
+    SlingshotFlightRight,
+    SlingshotFlightLeft,
+    SlingshotLanded,
+    StalkedAnnoyed,
+    StalkedEscapeRight,
+    StalkedEscapeLeft,
+}
+
+impl Action {
+    pub const ALL: [Action; 22] = [
+        Action::Rest,
+        Action::Blink,
+        Action::Wave,
+        Action::Wake,
+        Action::FallAsleep,
+        Action::Sleep,
+        Action::Stir,
+        Action::DragRight,
+        Action::DragLeft,
+        Action::WalkRight,
+        Action::WalkLeft,
+        Action::ChatTyping,
+        Action::ChatAttentive,
+        Action::ChatRunning,
+        Action::ChatFailed,
+        Action::SlingshotAim,
+        Action::SlingshotFlightRight,
+        Action::SlingshotFlightLeft,
+        Action::SlingshotLanded,
+        Action::StalkedAnnoyed,
+        Action::StalkedEscapeRight,
+        Action::StalkedEscapeLeft,
+    ];
+
+    /// Name used in `animations.json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Rest => "rest",
+            Action::Blink => "blink",
+            Action::Wave => "wave",
+            Action::Wake => "wake",
+            Action::FallAsleep => "fall_asleep",
+            Action::Sleep => "sleep",
+            Action::Stir => "stir",
+            Action::DragRight => "drag_right",
+            Action::DragLeft => "drag_left",
+            Action::WalkRight => "walk_right",
+            Action::WalkLeft => "walk_left",
+            Action::ChatTyping => "chat_typing",
+            Action::ChatAttentive => "chat_attentive",
+            Action::ChatRunning => "chat_running",
+            Action::ChatFailed => "chat_failed",
+            Action::SlingshotAim => "slingshot_aim",
+            Action::SlingshotFlightRight => "slingshot_flight_right",
+            Action::SlingshotFlightLeft => "slingshot_flight_left",
+            Action::SlingshotLanded => "slingshot_landed",
+            Action::StalkedAnnoyed => "stalked_annoyed",
+            Action::StalkedEscapeRight => "stalked_escape_right",
+            Action::StalkedEscapeLeft => "stalked_escape_left",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Action> {
+        Action::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// Frames advance with distance or speed, not time: only their order counts.
+    pub fn speed_driven(self) -> bool {
+        matches!(
+            self,
+            Action::DragRight
+                | Action::DragLeft
+                | Action::SlingshotFlightRight
+                | Action::SlingshotFlightLeft
+                | Action::StalkedEscapeRight
+                | Action::StalkedEscapeLeft
+        )
+    }
+
+    /// Whether Botcito ever asks this action to end (so an outro can play).
+    pub fn has_end(self) -> bool {
+        self == Action::ChatTyping
+    }
+
+    fn index(self) -> usize {
+        Action::ALL.iter().position(|a| *a == self).unwrap_or(0)
+    }
+}
+
+/// How one action plays: `intro` once, then `loop` while the action lasts,
+/// then `outro` once when the action is asked to end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipe {
+    pub row: usize,
+    pub intro: Vec<Frame>,
+    pub looped: Vec<Frame>,
+    pub outro: Vec<Frame>,
+    /// Without a loop: keep the last frame instead of finishing.
+    pub hold: bool,
+}
+
+fn total(frames: &[Frame]) -> u64 {
+    frames.iter().map(|f| f.1).sum()
+}
+
+/// The frame of `frames` at `t` ms into them (`t` < total).
+fn pick(frames: &[Frame], mut t: u64) -> usize {
+    for (col, ms) in frames {
+        if t < *ms {
+            return *col;
+        }
+        t -= ms;
+    }
+    frames.last().map_or(0, |f| f.0)
+}
+
+impl Recipe {
+    fn new(row: usize, intro: &[Frame], looped: &[Frame]) -> Recipe {
+        Recipe {
+            row,
+            intro: intro.to_vec(),
+            looped: looped.to_vec(),
+            outro: Vec::new(),
+            hold: false,
+        }
+    }
+
+    /// Column to show `elapsed` after the action started, and whether it has
+    /// finished. `end` is how long after the start the action was asked to
+    /// end (an outro then plays), if it was.
+    pub fn frame(&self, elapsed: Duration, end: Option<Duration>) -> (usize, bool) {
+        let t = elapsed.as_millis() as u64;
+        if let Some(e) = end.map(|e| e.as_millis() as u64)
+            && e <= t
+        {
+            let u = t - e;
+            if u < total(&self.outro) {
+                return (pick(&self.outro, u), false);
+            }
+            let last = self
+                .outro
+                .last()
+                .or(self.looped.last())
+                .or(self.intro.last())
+                .map_or(0, |f| f.0);
+            return (last, true);
+        }
+        let intro = total(&self.intro);
+        if t < intro {
+            return (pick(&self.intro, t), false);
+        }
+        if !self.looped.is_empty() {
+            let lt = total(&self.looped).max(1);
+            return (pick(&self.looped, (t - intro) % lt), false);
+        }
+        let last = self.intro.last().map_or(0, |f| f.0);
+        (last, !self.hold)
+    }
+
+    /// End of the last pass completed by `elapsed` after the start: the intro
+    /// or a whole turn of the loop. Without a loop, the last frame stays after
+    /// the intro, so any moment from there on counts. `None` during the first.
+    pub fn last_pass_end(&self, elapsed: Duration) -> Option<Duration> {
+        let t = elapsed.as_millis() as u64;
+        let intro = total(&self.intro);
+        if t < intro {
+            return None;
+        }
+        let end = if self.looped.is_empty() {
+            t
+        } else {
+            let pass = total(&self.looped).max(1);
+            intro + (t - intro) / pass * pass
+        };
+        (end > 0).then(|| Duration::from_millis(end))
+    }
+
+    /// Same row and frames, leaving the outro aside.
+    pub fn same_sequence(&self, other: &Recipe) -> bool {
+        self.row == other.row
+            && self.intro == other.intro
+            && self.looped == other.looped
+            && self.hold == other.hold
+    }
+
+    fn without_outro(mut self) -> Recipe {
+        self.outro.clear();
+        self
+    }
+
+    /// The `i`-th frame of a speed-driven cycle (wraps around).
+    pub fn cycle(&self, i: usize) -> usize {
+        let frames = if self.looped.is_empty() {
+            &self.intro
+        } else {
+            &self.looped
+        };
+        frames.get(i % frames.len().max(1)).map_or(0, |f| f.0)
+    }
+}
+
+/// Settings of the gaze (following the mouse with the look poses).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gaze {
+    /// Time per 22.5° turning step.
+    pub step_ms: u64,
+    /// `(row, col)` shown when the pointer is on or near the pet.
+    pub deadzone: (usize, usize),
+}
+
+impl Default for Gaze {
+    fn default() -> Self {
+        Gaze {
+            step_ms: 50,
+            deadzone: (row::IDLE, 0),
+        }
+    }
+}
+
+/// Guide timing: `n` frames of `each` ms, the last one `last` ms.
+fn guide(n: usize, each: u64, last: u64) -> Vec<Frame> {
+    (0..n)
+        .map(|c| (c, if c + 1 == n { last } else { each }))
+        .collect()
+}
+
+/// Built-in default for `action`. `has_look`: the pet has the v2 look poses,
+/// so it sleeps on its waiting row (drawn as falling asleep in v2 Otto and
+/// Gesia); v1 pets sleep on part of the failed row.
+pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
+    let speed = |r| Recipe::new(r, &[], &(0..8).map(|c| (c, 0)).collect::<Vec<_>>());
+    match action {
+        Action::Rest => Recipe::new(row::IDLE, &[], &[(0, 1000)]),
+        Action::Blink => Recipe::new(
+            row::IDLE,
+            &[(0, 280), (1, 110), (2, 110), (3, 140), (4, 140), (5, 320)],
+            &[],
+        ),
+        Action::Wave => {
+            let once = guide(4, 140, 280);
+            Recipe::new(row::WAVING, &[once.clone(), once].concat(), &[])
+        }
+        Action::Wake => Recipe::new(row::JUMPING, &guide(5, 140, 280), &[]),
+        Action::FallAsleep if has_look => {
+            Recipe::new(row::WAITING, &[(0, 500), (1, 500), (2, 500)], &[])
+        }
+        Action::FallAsleep => Recipe::new(
+            row::FAILED,
+            &[(0, 260), (1, 260), (2, 300), (3, 360), (4, 500)],
+            &[],
+        ),
+        Action::Sleep if has_look => {
+            Recipe::new(row::WAITING, &[], &[(3, 1200), (4, 1200), (5, 1600)])
+        }
+        Action::Sleep => Recipe::new(row::FAILED, &[], &[(4, 1200), (5, 1200)]),
+        Action::Stir if has_look => Recipe::new(row::WAITING, &[(2, 250), (1, 250), (0, 250)], &[]),
+        Action::Stir => Recipe::new(
+            row::FAILED,
+            &[(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
+            &[],
+        ),
+        Action::DragRight | Action::SlingshotFlightRight | Action::StalkedEscapeRight => {
+            speed(row::RUNNING_RIGHT)
+        }
+        Action::DragLeft | Action::SlingshotFlightLeft | Action::StalkedEscapeLeft => {
+            speed(row::RUNNING_LEFT)
+        }
+        Action::WalkRight => Recipe::new(row::RUNNING_RIGHT, &[], &guide(8, 120, 220)),
+        Action::WalkLeft => Recipe::new(row::RUNNING_LEFT, &[], &guide(8, 120, 220)),
+        Action::ChatTyping => Recipe {
+            // Taking notes on the tablet (cols 0-2, ping-pong), then the
+            // "done" frames once when the user stops typing.
+            outro: vec![(3, 150), (4, 150), (5, 280)],
+            ..Recipe::new(row::REVIEW, &[], &[(0, 150), (1, 150), (2, 150), (1, 150)])
+        },
+        // Paused while writing: the writing loop goes on. `Recipes::resolve`
+        // follows the pet's own `chat_typing` the same way.
+        Action::ChatAttentive => default_recipe(Action::ChatTyping, has_look).without_outro(),
+        Action::ChatRunning => Recipe::new(row::RUNNING, &[], &guide(6, 120, 220)),
+        Action::ChatFailed => Recipe::new(row::FAILED, &guide(8, 140, 240), &[]),
+        Action::SlingshotAim | Action::StalkedAnnoyed => {
+            Recipe::new(row::WAVING, &[], &guide(4, 140, 280))
+        }
+        Action::SlingshotLanded => Recipe {
+            hold: true,
+            ..Recipe::new(row::FAILED, &[(5, 700)], &[])
+        },
+    }
+}
+
+/// The recipes a pet plays, after layering its files over the defaults.
+#[derive(Debug, Clone)]
+pub struct Recipes {
+    by_action: Vec<Recipe>,
+    pub gaze: Gaze,
+    /// Problems found in the pet's recipe files, for Options.
+    pub warnings: Vec<String>,
+}
+
+impl Recipes {
+    pub fn defaults(has_look: bool) -> Recipes {
+        Recipes {
+            by_action: Action::ALL
+                .iter()
+                .map(|a| default_recipe(*a, has_look))
+                .collect(),
+            gaze: Gaze::default(),
+            warnings: Vec::new(),
+        }
+    }
+
+    pub fn get(&self, action: Action) -> &Recipe {
+        &self.by_action[action.index()]
+    }
+
+    pub(crate) fn set(&mut self, action: Action, recipe: Recipe) {
+        self.by_action[action.index()] = recipe;
+    }
+}
+
+/// Name of the optional recipe file, in the pet folder and in the pet's user
+/// data folder.
+pub const FILE: &str = "animations.json";
+
+/// One recipe file to layer: a label for warnings and its text. `Ok(None)` is
+/// a missing file (skipped silently); `Err` an unreadable one.
+pub struct Source {
+    pub label: String,
+    pub text: Result<Option<String>, String>,
+}
+
+const ROW_NAMES: [(&str, usize); 9] = [
+    ("idle", row::IDLE),
+    ("running-right", row::RUNNING_RIGHT),
+    ("running-left", row::RUNNING_LEFT),
+    ("waving", row::WAVING),
+    ("jumping", row::JUMPING),
+    ("failed", row::FAILED),
+    ("waiting", row::WAITING),
+    ("running", row::RUNNING),
+    ("review", row::REVIEW),
+];
+const MAX_ROW: u64 = 10;
+const MS_RANGE: std::ops::RangeInclusive<u64> = 16..=60_000;
+const STEP_RANGE: std::ops::RangeInclusive<u64> = 16..=1000;
+
+fn row_label(r: usize) -> String {
+    ROW_NAMES
+        .iter()
+        .find(|(_, n)| *n == r)
+        .map_or_else(|| format!("{r}"), |(name, _)| format!("\"{name}\""))
+}
+
+/// A row given as a number or a codex-pet state name, drawn in the sheet.
+/// `counts[r]` is the number of drawn cells of row `r`.
+fn parse_row(v: &serde_json::Value, counts: &[usize]) -> Result<usize, String> {
+    let r = match v {
+        serde_json::Value::Number(n) => match n.as_u64() {
+            Some(r) if r <= MAX_ROW => r as usize,
+            _ => return Err(format!("row {n} is not 0-{MAX_ROW}")),
+        },
+        serde_json::Value::String(name) => ROW_NAMES
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, r)| *r)
+            .ok_or_else(|| format!("unknown row \"{name}\""))?,
+        _ => return Err("\"row\" must be a number or a state name".into()),
+    };
+    if counts.get(r).copied().unwrap_or(0) == 0 {
+        return Err(format!(
+            "row {} has no frames in this spritesheet",
+            row_label(r)
+        ));
+    }
+    Ok(r)
+}
+
+fn parse_col(v: &serde_json::Value, r: usize, counts: &[usize]) -> Result<usize, String> {
+    let n = counts[r];
+    match v.as_u64() {
+        Some(c) if (c as usize) < n => Ok(c as usize),
+        Some(c) => Err(format!(
+            "column {c} of row {} is not drawn (the row has {n} frames: 0-{})",
+            row_label(r),
+            n - 1
+        )),
+        None => Err("a column must be a whole number".into()),
+    }
+}
+
+/// A list of `[col, ms]` frames (bare columns allowed when `speed`).
+fn parse_frames(
+    field: &str,
+    v: &serde_json::Value,
+    r: usize,
+    counts: &[usize],
+    speed: bool,
+) -> Result<Vec<Frame>, String> {
+    let list = v
+        .as_array()
+        .ok_or_else(|| format!("\"{field}\" must be a list of frames"))?;
+    let mut out = Vec::with_capacity(list.len());
+    for f in list {
+        match f {
+            serde_json::Value::Number(_) if speed => out.push((parse_col(f, r, counts)?, 0)),
+            serde_json::Value::Array(pair) if pair.len() == 2 => {
+                let col = parse_col(&pair[0], r, counts)?;
+                let ms = pair[1].as_u64().ok_or_else(|| {
+                    format!("\"{field}\": a duration must be a whole number of ms")
+                })?;
+                if !speed && !MS_RANGE.contains(&ms) {
+                    return Err(format!(
+                        "\"{field}\": {ms} ms is outside {}-{} ms",
+                        MS_RANGE.start(),
+                        MS_RANGE.end()
+                    ));
+                }
+                out.push((col, if speed { 0 } else { ms }));
+            }
+            _ => {
+                return Err(format!(
+                    "\"{field}\": each frame must be [column, ms]{}",
+                    if speed { " or a column" } else { "" }
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_recipe(action: Action, v: &serde_json::Value, counts: &[usize]) -> Result<Recipe, String> {
+    let obj = v.as_object().ok_or("a recipe must be an object")?;
+    let speed = action.speed_driven();
+    let allowed: &[&str] = if speed {
+        &["row", "loop"]
+    } else if action.has_end() {
+        &["row", "intro", "frames", "loop", "outro", "hold"]
+    } else {
+        &["row", "intro", "frames", "loop", "hold"]
+    };
+    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(format!("field \"{k}\" is not supported here"));
+    }
+    let r = parse_row(obj.get("row").ok_or("\"row\" is missing")?, counts)?;
+    let frames = |field: &str| -> Result<Vec<Frame>, String> {
+        obj.get(field)
+            .map_or(Ok(Vec::new()), |v| parse_frames(field, v, r, counts, speed))
+    };
+    if obj.contains_key("intro") && obj.contains_key("frames") {
+        return Err("use either \"intro\" or \"frames\", not both".into());
+    }
+    let intro = if obj.contains_key("frames") {
+        frames("frames")?
+    } else {
+        frames("intro")?
+    };
+    let looped = frames("loop")?;
+    let outro = frames("outro")?;
+    let hold = match obj.get("hold") {
+        None => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => return Err("\"hold\" must be true or false".into()),
+    };
+    if speed && looped.is_empty() || intro.is_empty() && looped.is_empty() {
+        return Err("it has no frames".into());
+    }
+    Ok(Recipe {
+        row: r,
+        intro,
+        looped,
+        outro,
+        hold,
+    })
+}
+
+fn parse_gaze(v: &serde_json::Value, counts: &[usize]) -> Result<Gaze, String> {
+    let obj = v.as_object().ok_or("the gaze settings must be an object")?;
+    if let Some(k) = obj
+        .keys()
+        .find(|k| !["step_ms", "deadzone"].contains(&k.as_str()))
+    {
+        return Err(format!("field \"{k}\" is not supported here"));
+    }
+    let mut g = Gaze::default();
+    if let Some(v) = obj.get("step_ms") {
+        match v.as_u64() {
+            Some(ms) if STEP_RANGE.contains(&ms) => g.step_ms = ms,
+            _ => {
+                return Err(format!(
+                    "\"step_ms\" must be {}-{} ms",
+                    STEP_RANGE.start(),
+                    STEP_RANGE.end()
+                ));
+            }
+        }
+    }
+    if let Some(v) = obj.get("deadzone") {
+        let pair = v
+            .as_array()
+            .filter(|p| p.len() == 2)
+            .ok_or("\"deadzone\" must be [row, column]")?;
+        let r = parse_row(&pair[0], counts)?;
+        g.deadzone = (r, parse_col(&pair[1], r, counts)?);
+    }
+    Ok(g)
+}
+
+impl Recipes {
+    /// Layers `sources` (lowest priority first) over the defaults. For each
+    /// action the last source with a valid recipe wins; anything wrong is
+    /// skipped with a warning, never an error.
+    pub fn resolve(has_look: bool, counts: &[usize], sources: &[Source]) -> Recipes {
+        let mut out = Recipes::defaults(has_look);
+        // Flight and escape frames cycle only through the drawn cells, as
+        // before recipes (dragging clamps to the last cell instead).
+        for a in [
+            Action::SlingshotFlightRight,
+            Action::SlingshotFlightLeft,
+            Action::StalkedEscapeRight,
+            Action::StalkedEscapeLeft,
+        ] {
+            let mut r = out.get(a).clone();
+            let n = counts.get(r.row).copied().unwrap_or(0);
+            if n > 0 {
+                r.looped.retain(|f| f.0 < n);
+                out.set(a, r);
+            }
+        }
+        let mut own_attentive = false;
+        for src in sources {
+            let text = match &src.text {
+                Ok(None) => continue,
+                Ok(Some(t)) => t,
+                Err(e) => {
+                    out.warnings
+                        .push(format!("{}: could not be read: {e}", src.label));
+                    continue;
+                }
+            };
+            let warn =
+                |out: &mut Recipes, msg: String| out.warnings.push(format!("{}: {msg}", src.label));
+            let doc: serde_json::Value = match serde_json::from_str(text) {
+                Ok(v) => v,
+                Err(e) => {
+                    warn(
+                        &mut out,
+                        format!("not valid JSON ({e}); the file is ignored"),
+                    );
+                    continue;
+                }
+            };
+            let Some(root) = doc.as_object() else {
+                warn(
+                    &mut out,
+                    "must be a JSON object; the file is ignored".into(),
+                );
+                continue;
+            };
+            if root.get("version").and_then(|v| v.as_u64()) != Some(1) {
+                warn(
+                    &mut out,
+                    "\"version\" must be 1; the file is ignored".into(),
+                );
+                continue;
+            }
+            for k in root
+                .keys()
+                .filter(|k| !["version", "actions"].contains(&k.as_str()))
+            {
+                warn(&mut out, format!("unknown field \"{k}\" is ignored"));
+            }
+            let Some(actions) = root.get("actions").and_then(|a| a.as_object()) else {
+                warn(
+                    &mut out,
+                    "\"actions\" must be an object; the file is ignored".into(),
+                );
+                continue;
+            };
+            for (name, v) in actions {
+                if name == "gaze" {
+                    match parse_gaze(v, counts) {
+                        Ok(g) => out.gaze = g,
+                        Err(e) => warn(&mut out, format!("\"gaze\": {e}; using the previous one")),
+                    }
+                    continue;
+                }
+                let Some(action) = Action::from_name(name) else {
+                    warn(&mut out, format!("unknown action \"{name}\" is ignored"));
+                    continue;
+                };
+                match parse_recipe(action, v, counts) {
+                    Ok(r) => {
+                        own_attentive |= action == Action::ChatAttentive;
+                        out.set(action, r);
+                    }
+                    Err(e) => warn(&mut out, format!("\"{name}\": {e}; using the previous one")),
+                }
+            }
+        }
+        if !own_attentive {
+            // Attentive not defined by the pet: same as its writing action,
+            // whichever file that came from.
+            let typing = out.get(Action::ChatTyping).clone().without_outro();
+            out.set(Action::ChatAttentive, typing);
+        }
+        for w in &out.warnings {
+            eprintln!("animation recipes: {w}");
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn r(intro: &[Frame], looped: &[Frame], outro: &[Frame], hold: bool) -> Recipe {
+        Recipe {
+            row: 0,
+            intro: intro.to_vec(),
+            looped: looped.to_vec(),
+            outro: outro.to_vec(),
+            hold,
+        }
+    }
+
+    /// Drawn cells per row of the bundled v2 sheets.
+    const COUNTS: [usize; 11] = [7, 8, 8, 4, 5, 8, 6, 6, 6, 8, 8];
+
+    fn src(label: &str, text: &str) -> Source {
+        Source {
+            label: label.into(),
+            text: Ok(Some(text.into())),
+        }
+    }
+
+    fn one(text: &str) -> Recipes {
+        Recipes::resolve(true, &COUNTS, &[src("pkg", text)])
+    }
+
+    #[test]
+    fn a_valid_recipe_overrides_only_its_action() {
+        let rs = one(
+            r#"{"version":1,"actions":{"blink":{"row":"idle","intro":[[0,400],[2,200],[0,400]]}}}"#,
+        );
+        assert!(rs.warnings.is_empty(), "{:?}", rs.warnings);
+        assert_eq!(
+            rs.get(Action::Blink).intro,
+            vec![(0, 400), (2, 200), (0, 400)]
+        );
+        assert_eq!(rs.get(Action::Sleep), &default_recipe(Action::Sleep, true));
+    }
+
+    #[test]
+    fn rejections_fall_back_and_warn_without_hiding_others() {
+        let bad = [
+            (r#""dance":{"row":0,"loop":[[0,100]]}"#, "unknown action"),
+            (
+                r#""blink":{"row":0,"intro":[[0,100]],"speed":1}"#,
+                "not supported",
+            ),
+            (
+                r#""blink":{"row":"sideways","intro":[[0,100]]}"#,
+                "unknown row",
+            ),
+            (r#""blink":{"row":11,"intro":[[0,100]]}"#, "not 0-10"),
+            (r#""blink":{"row":"idle","intro":[[9,100]]}"#, "not drawn"),
+            (r#""blink":{"row":"idle","intro":[[0,5]]}"#, "outside"),
+            (r#""blink":{"row":"idle","intro":[]}"#, "no frames"),
+            (
+                r#""blink":{"row":"idle","intro":[[0,100]],"outro":[[1,100]]}"#,
+                "not supported",
+            ),
+            (
+                r#""drag_right":{"row":1,"intro":[[0,100]]}"#,
+                "not supported",
+            ),
+            (r#""blink":{"row":"idle","intro":[0]}"#, "[column, ms]"),
+            (
+                r#""blink":{"row":"idle","intro":[[0,100]],"hold":"yes"}"#,
+                "true or false",
+            ),
+            (r#""gaze":{"step_ms":5}"#, "step_ms"),
+        ];
+        for (action, reason) in bad {
+            let rs = one(&format!(
+                r#"{{"version":1,"actions":{{{action},"wake":{{"row":"jumping","intro":[[1,100]]}}}}}}"#
+            ));
+            assert_eq!(rs.warnings.len(), 1, "{action}: {:?}", rs.warnings);
+            assert!(
+                rs.warnings[0].contains(reason),
+                "{action}: {}",
+                rs.warnings[0]
+            );
+            assert!(rs.warnings[0].starts_with("pkg: "), "{}", rs.warnings[0]);
+            assert_eq!(rs.get(Action::Blink), &default_recipe(Action::Blink, true));
+            assert_eq!(rs.gaze, Gaze::default());
+            // The good recipe next to the bad one still applies.
+            assert_eq!(rs.get(Action::Wake).intro, vec![(1, 100)]);
+        }
+    }
+
+    #[test]
+    fn speed_driven_takes_bare_columns_and_gaze_its_settings() {
+        let rs = one(r#"{"version":1,"actions":{
+                "drag_left":{"row":"running-left","loop":[0,2,4,6]},
+                "gaze":{"step_ms":80,"deadzone":["review",0]}}}"#);
+        assert!(rs.warnings.is_empty(), "{:?}", rs.warnings);
+        assert_eq!(rs.get(Action::DragLeft).cycle(1), 2);
+        assert_eq!(
+            rs.gaze,
+            Gaze {
+                step_ms: 80,
+                deadzone: (row::REVIEW, 0)
+            }
+        );
+    }
+
+    #[test]
+    fn broken_files_are_skipped_whole() {
+        for (text, reason) in [
+            ("{not json", "not valid JSON"),
+            ("[1]", "JSON object"),
+            (r#"{"version":2,"actions":{}}"#, "\"version\" must be 1"),
+            (
+                r#"{"version":1,"actions":[]}"#,
+                "\"actions\" must be an object",
+            ),
+        ] {
+            let rs = one(text);
+            assert_eq!(rs.warnings.len(), 1, "{text}");
+            assert!(rs.warnings[0].contains(reason), "{}", rs.warnings[0]);
+            assert_eq!(rs.get(Action::Blink), &default_recipe(Action::Blink, true));
+        }
+        let unreadable = Recipes::resolve(
+            true,
+            &COUNTS,
+            &[Source {
+                label: "user".into(),
+                text: Err("denied".into()),
+            }],
+        );
+        assert!(unreadable.warnings[0].contains("could not be read"));
+        let missing = Recipes::resolve(
+            true,
+            &COUNTS,
+            &[Source {
+                label: "x".into(),
+                text: Ok(None),
+            }],
+        );
+        assert!(missing.warnings.is_empty());
+    }
+
+    #[test]
+    fn user_file_wins_over_package_and_bad_user_recipes_fall_through() {
+        let pkg = src(
+            "pkg",
+            r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[3,900]]},"wake":{"row":"jumping","intro":[[2,100]]}}}"#,
+        );
+        let user = src(
+            "user",
+            r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[4,2000]]},"wake":{"row":"jumping","intro":[[9,100]]}}}"#,
+        );
+        let rs = Recipes::resolve(true, &COUNTS, &[pkg, user]);
+        assert_eq!(rs.get(Action::Sleep).looped, vec![(4, 2000)]);
+        // The user's bad "wake" is rejected: the package's applies.
+        assert_eq!(rs.get(Action::Wake).intro, vec![(2, 100)]);
+        assert_eq!(rs.warnings.len(), 1);
+        assert!(rs.warnings[0].starts_with("user: \"wake\""));
+    }
+
+    #[test]
+    fn flight_and_escape_cycle_through_drawn_cells_and_drag_keeps_eight() {
+        // A sheet whose running rows have only 6 drawn frames.
+        let counts = [6, 6, 6, 4, 5, 8, 6, 6, 6];
+        let rs = Recipes::resolve(false, &counts, &[]);
+        for a in [Action::SlingshotFlightRight, Action::StalkedEscapeLeft] {
+            assert_eq!(rs.get(a).cycle(6), 0, "{a:?}");
+            assert_eq!(rs.get(a).cycle(7), 1, "{a:?}");
+        }
+        // Dragging keeps the 8-frame order (the renderer clamps), as before.
+        assert_eq!(rs.get(Action::DragRight).cycle(7), 7);
+    }
+
+    #[test]
+    fn attentive_falls_back_to_the_effective_writing_action() {
+        let file = |label: &str, actions: &str| {
+            src(
+                label,
+                &format!(r#"{{"version":1,"actions":{{{actions}}}}}"#),
+            )
+        };
+        let typing = |col: usize| {
+            format!(r#""chat_typing":{{"row":"review","loop":[[{col},200]],"outro":[[5,100]]}}"#)
+        };
+        let attentive =
+            |col: usize| format!(r#""chat_attentive":{{"row":"review","loop":[[{col},200]]}}"#);
+        let looped = |sources: &[Source]| {
+            let rs = Recipes::resolve(true, &COUNTS, sources);
+            let a = rs.get(Action::ChatAttentive);
+            assert!(a.outro.is_empty());
+            (a.looped.clone(), rs.warnings.len())
+        };
+        // No files: the built-in writing loop.
+        assert_eq!(
+            looped(&[]),
+            (default_recipe(Action::ChatTyping, true).looped, 0)
+        );
+        // Only writing defined: the user's one, the effective one, is used.
+        let files = [file("pkg", &typing(1)), file("user", &typing(2))];
+        assert_eq!(looped(&files), (vec![(2, 200)], 0));
+        // Defined in either file: its own recipe, whatever writing does.
+        let pkg = format!("{},{}", typing(1), attentive(0));
+        let files = [file("pkg", &pkg), file("user", &typing(2))];
+        assert_eq!(looped(&files), (vec![(0, 200)], 0));
+        // A rejected one (not drawn, or with an outro) counts as missing.
+        let bad = r#""chat_attentive":{"row":"review","loop":[[0,200]],"outro":[[5,100]]}"#;
+        for bad in [attentive(6).as_str(), bad] {
+            let pkg = format!("{},{bad}", typing(1));
+            assert_eq!(looped(&[file("pkg", &pkg)]), (vec![(1, 200)], 1));
+        }
+    }
+
+    #[test]
+    fn pass_ends_are_the_intro_and_each_turn_of_the_loop() {
+        let ends = |rc: &Recipe, times: &[u64]| -> Vec<Option<u64>> {
+            times
+                .iter()
+                .map(|t| rc.last_pass_end(ms(*t)).map(|d| d.as_millis() as u64))
+                .collect()
+        };
+        let rc = r(&[(0, 100)], &[(1, 50), (2, 50)], &[], false);
+        assert_eq!(
+            ends(&rc, &[0, 99, 100, 199, 200, 350]),
+            [None, None, Some(100), Some(100), Some(200), Some(300)]
+        );
+        let no_intro = r(&[], &[(1, 50)], &[], false);
+        assert_eq!(ends(&no_intro, &[0, 49, 50]), [None, None, Some(50)]);
+        let no_loop = r(&[(0, 100)], &[], &[], true);
+        assert_eq!(
+            ends(&no_loop, &[99, 100, 170]),
+            [None, Some(100), Some(170)]
+        );
+    }
+
+    #[test]
+    fn rows_without_frames_are_rejected() {
+        // A v1 sheet: no look rows.
+        let counts = [6, 8, 8, 4, 5, 8, 6, 6, 6];
+        let rs = Recipes::resolve(
+            false,
+            &counts,
+            &[src(
+                "pkg",
+                r#"{"version":1,"actions":{"rest":{"row":9,"loop":[[0,100]]}}}"#,
+            )],
+        );
+        assert!(rs.warnings[0].contains("no frames"), "{:?}", rs.warnings);
+        assert_eq!(rs.get(Action::Rest), &default_recipe(Action::Rest, false));
+    }
+
+    #[test]
+    fn intro_then_loop() {
+        let rc = r(&[(0, 100)], &[(3, 50), (4, 50)], &[], false);
+        assert_eq!(rc.frame(ms(0), None), (0, false));
+        assert_eq!(rc.frame(ms(99), None), (0, false));
+        assert_eq!(rc.frame(ms(100), None), (3, false));
+        assert_eq!(rc.frame(ms(150), None), (4, false));
+        assert_eq!(rc.frame(ms(200), None), (3, false));
+        assert!(!rc.frame(ms(10_000), None).1);
+    }
+
+    #[test]
+    fn one_shot_ends_and_hold_keeps_the_last_frame() {
+        let once = r(&[(1, 100), (2, 100)], &[], &[], false);
+        assert_eq!(once.frame(ms(150), None), (2, false));
+        assert_eq!(once.frame(ms(200), None), (2, true));
+        let held = r(&[(5, 700)], &[], &[], true);
+        assert_eq!(held.frame(ms(5000), None), (5, false));
+    }
+
+    #[test]
+    fn outro_plays_after_the_end_request_then_finishes() {
+        let rc = r(&[], &[(0, 150), (1, 150)], &[(3, 100), (4, 100)], false);
+        // End requested 1 s in: the outro starts there.
+        assert_eq!(rc.frame(ms(999), Some(ms(1000))), (0, false));
+        assert_eq!(rc.frame(ms(1000), Some(ms(1000))), (3, false));
+        assert_eq!(rc.frame(ms(1150), Some(ms(1000))), (4, false));
+        assert_eq!(rc.frame(ms(1200), Some(ms(1000))), (4, true));
+        // Without an outro, the end request finishes at once.
+        let plain = r(&[], &[(0, 150)], &[], false);
+        assert!(plain.frame(ms(500), Some(ms(400))).1);
+    }
+
+    #[test]
+    fn cycle_wraps() {
+        let rc = default_recipe(Action::DragRight, true);
+        assert_eq!(rc.cycle(0), 0);
+        assert_eq!(rc.cycle(7), 7);
+        assert_eq!(rc.cycle(9), 1);
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for a in Action::ALL {
+            assert_eq!(Action::from_name(a.name()), Some(a));
+        }
+        assert_eq!(Action::from_name("dance"), None);
+    }
+
+    /// Defaults equal the tables Botcito used before recipes.
+    #[test]
+    fn defaults_match_the_previous_tables() {
+        // Speed-driven actions: the running rows' 8 frames in order.
+        for a in [
+            Action::DragRight,
+            Action::SlingshotFlightRight,
+            Action::StalkedEscapeRight,
+        ] {
+            let d = default_recipe(a, true);
+            assert_eq!(d.row, row::RUNNING_RIGHT);
+            assert_eq!(
+                (0..8).map(|i| d.cycle(i)).collect::<Vec<_>>(),
+                (0..8).collect::<Vec<_>>()
+            );
+        }
+        // Slingshot aim and stalked annoyed: the waving loop (140, last 280),
+        // as `Pet::waving_col` played it.
+        for a in [Action::SlingshotAim, Action::StalkedAnnoyed] {
+            let d = default_recipe(a, true);
+            let cols: Vec<usize> = [0, 139, 140, 420, 699, 700, 1500]
+                .iter()
+                .map(|t| d.frame(ms(*t), None).0)
+                .collect();
+            assert_eq!(cols, [0, 0, 1, 3, 3, 0, 0], "{a:?}");
+        }
+        // Slingshot landed: failed col 5, held.
+        assert_eq!(
+            default_recipe(Action::SlingshotLanded, true).frame(ms(9999), None),
+            (5, false)
+        );
+        // Gaze: one step every 50 ms, idle face in the deadzone.
+        assert_eq!(
+            Gaze::default().step_ms,
+            crate::gaze::DEFAULT_STEP.as_millis() as u64
+        );
+        assert_eq!(Gaze::default().deadzone, (row::IDLE, 0));
+    }
+}

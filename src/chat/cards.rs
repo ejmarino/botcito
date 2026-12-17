@@ -7,12 +7,12 @@ use super::backend::Command;
 use super::input::{InputEvent, TextInput};
 use super::{ChatView, Piece, Status, markdown, select, text_button, theme};
 use crate::i18n::{t, tf};
-use crate::pet_view::Anim;
 use gpui::{
     AnyElement, ClickEvent, Context, CursorStyle, Entity, FontWeight, InteractiveElement,
     IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*,
     px,
 };
+use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CardState {
@@ -59,12 +59,16 @@ impl ChatView {
                     .collect();
                 for (qi, o) in others.iter().enumerate() {
                     let id = c.id.clone();
-                    self.card_subs
-                        .push(cx.subscribe(o, move |this, _, ev: &InputEvent, cx| {
-                            if let InputEvent::Submit(text) = ev {
-                                this.submit_question(&id, Some((qi, text.clone())), cx);
+                    self.card_subs.push(cx.subscribe(
+                        o,
+                        move |this, _, ev: &InputEvent, cx| match ev {
+                            InputEvent::Submit(text) => {
+                                this.submit_question(&id, Some((qi, text.clone())), cx)
                             }
-                        }));
+                            InputEvent::Edited => this.note_typing(),
+                            InputEvent::Menu(_) => {}
+                        },
+                    ));
                 }
                 (
                     c.id.clone(),
@@ -79,13 +83,14 @@ impl ChatView {
         };
         {
             let id = id.clone();
-            self.card_subs.push(
-                cx.subscribe(&feedback, move |this, _, ev: &InputEvent, cx| {
-                    if let InputEvent::Submit(text) = ev {
-                        this.reject_card(&id, Some(text.clone()), cx);
-                    }
-                }),
-            );
+            self.card_subs.push(cx.subscribe(
+                &feedback,
+                move |this, _, ev: &InputEvent, cx| match ev {
+                    InputEvent::Submit(text) => this.reject_card(&id, Some(text.clone()), cx),
+                    InputEvent::Edited => this.note_typing(),
+                    InputEvent::Menu(_) => {}
+                },
+            ));
         }
         let card = CardPiece {
             id,
@@ -101,7 +106,8 @@ impl ChatView {
             m.pieces.push(Piece::Card(Box::new(card)));
             self.messages.push(m);
         }
-        self.set_anim(Anim::Waiting);
+        // A card waiting for an answer shows the pet idle (owner decision).
+        self.settle_anim(Instant::now());
         cx.notify();
     }
 
@@ -138,9 +144,7 @@ impl ChatView {
         }
         card.state = CardState::Answered(summary);
         self.command(Command::Answer(id.to_string(), answer));
-        if self.open_cards() == 0 && self.turn_active {
-            self.set_anim(Anim::Working);
-        }
+        self.settle_anim(Instant::now());
         cx.notify();
     }
 
@@ -150,9 +154,7 @@ impl ChatView {
         {
             card.state = CardState::Cancelled;
         }
-        if self.open_cards() == 0 && self.turn_active {
-            self.set_anim(Anim::Working);
-        }
+        self.settle_anim(Instant::now());
         cx.notify();
     }
 

@@ -10,8 +10,9 @@
 //! tunables are expressed in logical pixels and multiplied by the scale factor.
 
 use crate::app::AppState;
-use crate::pet::{CELL_H, CELL_W, Pet, row};
+use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::platform::{self, Handle, Rect};
+use crate::recipes::Action;
 use gpui::{
     App, BoxShadow, Context, Hsla, IntoElement, ParentElement, PathBuilder, Render, Styled, Task,
     Window, canvas, div, hsla, img, point, px,
@@ -512,22 +513,32 @@ impl SlingshotView {
 
     /// Pet frame for the current phase.
     fn face(&self) -> (usize, usize) {
+        let recipes = &self.pet.recipes;
         match self.phase {
-            // Waving while being pulled back (eyes open, unlike the "failed" row).
-            Phase::Aim => (row::WAVING, self.pet.waving_col(self.aim_started.elapsed())),
-            // Flying: face the direction of travel, flailing arms and legs
-            // (the running rows), faster the faster it goes.
-            Phase::Flight if self.settling_since.is_none() => {
-                let r = if self.facing_right {
-                    row::RUNNING_RIGHT
-                } else {
-                    row::RUNNING_LEFT
-                };
-                let count = self.pet.rows.get(r).map_or(1, |f| f.len()).max(1);
-                (r, self.flail_phase as usize % count)
+            // Being pulled back (default: waving, eyes open).
+            Phase::Aim => {
+                let r = recipes.get(Action::SlingshotAim);
+                (r.row, r.frame(self.aim_started.elapsed(), None).0)
             }
-            // Knocked out on the floor.
-            _ => (row::FAILED, 5),
+            // Flying: face the direction of travel, flailing arms and legs
+            // (default: the running rows), faster the faster it goes.
+            Phase::Flight if self.settling_since.is_none() => {
+                let r = recipes.get(if self.facing_right {
+                    Action::SlingshotFlightRight
+                } else {
+                    Action::SlingshotFlightLeft
+                });
+                (r.row, r.cycle(self.flail_phase as usize))
+            }
+            // Knocked out on the floor (default: failed col 5, held).
+            Phase::Landed(since) => {
+                let r = recipes.get(Action::SlingshotLanded);
+                (r.row, r.frame(since.elapsed(), None).0)
+            }
+            _ => {
+                let r = recipes.get(Action::SlingshotLanded);
+                (r.row, r.frame(Duration::ZERO, None).0)
+            }
         }
     }
 }

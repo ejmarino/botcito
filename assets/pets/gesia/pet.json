@@ -2,5 +2,6 @@
   "id": "gesia",
   "displayName": "Gesia",
   "description": "Asistente de IA: curiosa, atenta y siempre lista para ayudar.",
+  "spriteVersionNumber": 2,
   "spritesheetPath": "spritesheet.webp"
 }

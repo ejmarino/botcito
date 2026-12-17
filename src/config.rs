@@ -9,6 +9,8 @@ pub const MIN_SLEEP_MINUTES: u64 = 1;
 pub const MAX_SLEEP_MINUTES: u64 = 120;
 pub const MIN_BLINK_SECS: u64 = 1;
 pub const MAX_BLINK_SECS: u64 = 60;
+/// Choices for waking up on its own, in minutes; 0 means off.
+pub const AUTO_WAKE_CHOICES: &[u32] = &[0, 5, 10, 15, 20, 30, 45, 60];
 /// Choices for the drag animation speed limit; 0 means unlimited.
 pub const DRAG_FPS_CHOICES: &[u32] = &[4, 6, 8, 10, 12, 15, 20, 24, 30, 0];
 
@@ -78,6 +80,10 @@ pub struct Config {
     pub sleep_after_secs: u64,
     /// Average seconds between blinks (actual interval is random, 0.5x to 1.5x).
     pub blink_every_secs: u64,
+    /// Follow the mouse with the look poses (codex-pet v2 pets only).
+    pub gaze_follow: bool,
+    /// Minutes asleep before waking up on its own (random 0.75x to 1.25x); 0 = off.
+    pub auto_wake_minutes: u32,
     /// Max frames per second of the running animation while dragging; 0 = unlimited.
     pub drag_max_fps: u32,
     pub idle_mode: IdleMode,
@@ -139,6 +145,8 @@ impl Default for Config {
             scale: 0.7,
             sleep_after_secs: 120,
             blink_every_secs: 5,
+            gaze_follow: true,
+            auto_wake_minutes: 15,
             drag_max_fps: 12,
             idle_mode: IdleMode::Still,
             slingshot_keys: Modifiers {
@@ -220,6 +228,15 @@ mod tests {
         assert_eq!(cfg.claude, ClaudeSettings::default());
         assert_eq!(cfg.claude.mode, ClaudeMode::Plan);
         assert_eq!(cfg.theme, ThemePref::Dark);
+    }
+
+    #[test]
+    fn old_config_gets_gaze_on_and_auto_wake_every_15_minutes() {
+        let old = r#"{"bundled_pet":"otto","sleep_after_secs":120}"#;
+        let cfg: Config = serde_json::from_str(old).unwrap();
+        assert!(cfg.gaze_follow);
+        assert_eq!(cfg.auto_wake_minutes, 15);
+        assert!(AUTO_WAKE_CHOICES.contains(&cfg.auto_wake_minutes));
     }
 
     #[test]

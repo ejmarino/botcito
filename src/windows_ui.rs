@@ -3,9 +3,9 @@
 use crate::app::{self, AppState};
 use crate::claude::credentials;
 use crate::config::{
-    ClaudeMode, Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE, MAX_SLEEP_MINUTES,
-    MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE, MIN_SLEEP_MINUTES,
-    MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
+    AUTO_WAKE_CHOICES, ClaudeMode, Config, DRAG_FPS_CHOICES, IdleMode, MAX_BLINK_SECS, MAX_SCALE,
+    MAX_SLEEP_MINUTES, MAX_STALKED_CLICKS, MAX_STALKED_SPEED, MIN_BLINK_SECS, MIN_SCALE,
+    MIN_SLEEP_MINUTES, MIN_STALKED_CLICKS, MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
 };
 use crate::i18n::{self, t, tf};
 
@@ -151,6 +151,16 @@ fn page(window: &mut Window, title: String, children: Vec<AnyElement>) -> impl I
 }
 
 /// Moves to the previous/next entry of `DRAG_FPS_CHOICES` (unlimited is last).
+/// The next auto-wake choice (minutes, 0 = off) in `AUTO_WAKE_CHOICES`.
+fn step_auto_wake(current: u32, delta: i32) -> u32 {
+    let i = AUTO_WAKE_CHOICES
+        .iter()
+        .position(|&m| m == current)
+        .unwrap_or(0) as i32;
+    let i = (i + delta).clamp(0, AUTO_WAKE_CHOICES.len() as i32 - 1);
+    AUTO_WAKE_CHOICES[i as usize]
+}
+
 fn step_fps(current: u32, delta: i32) -> u32 {
     let i = DRAG_FPS_CHOICES
         .iter()
@@ -427,6 +437,7 @@ impl Render for OptionsView {
             None => t("options.bundled"),
         };
         let error = state.pet_error.clone();
+        let recipe_warnings = state.pet.recipes.warnings.clone();
 
         let mut children: Vec<AnyElement> = Vec::new();
 
@@ -473,8 +484,29 @@ impl Render for OptionsView {
                                 cfg.pet_dir.is_none() && cfg.bundled_pet == id,
                                 move |_, _, cx| app::set_bundled_pet(cx, id),
                             )
-                        })),
+                        }))
+                        .child(button(
+                            "reload",
+                            t("options.reload_pet"),
+                            false,
+                            |_, _, cx| app::reload_pet(cx),
+                        )),
                 )
+                .when(!recipe_warnings.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .pt_1()
+                            .text_size(px(12.))
+                            .text_color(danger())
+                            .child(tf(
+                                "options.recipe_warnings",
+                                &[("n", &recipe_warnings.len().to_string())],
+                            ))
+                            .children(recipe_warnings.iter().map(|w| format!("• {w}"))),
+                    )
+                })
                 .children(error.map(|e| {
                     div()
                         .text_size(px(12.))
@@ -540,6 +572,65 @@ impl Render for OptionsView {
                 ),
             )
             .into_any_element(),
+        );
+
+        // Waking up on its own
+        let wake_label = if cfg.auto_wake_minutes == 0 {
+            t("options.off_short")
+        } else {
+            tf(
+                "options.minutes",
+                &[("n", &cfg.auto_wake_minutes.to_string())],
+            )
+        };
+        children.push(
+            row(
+                t("options.auto_wake"),
+                stepper(
+                    "autowake",
+                    wake_label,
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.auto_wake_minutes = step_auto_wake(c.auto_wake_minutes, -1)
+                        })
+                    },
+                    |cx| {
+                        app::update_config(cx, |c| {
+                            c.auto_wake_minutes = step_auto_wake(c.auto_wake_minutes, 1)
+                        })
+                    },
+                ),
+            )
+            .into_any_element(),
+        );
+
+        // Following the mouse with the look poses (codex-pet v2 pets)
+        let mut gaze_label = div().flex().flex_col().child(
+            div()
+                .text_color(text_color())
+                .child(t("options.gaze_follow")),
+        );
+        if !cx.global::<AppState>().pet.has_look() {
+            gaze_label = gaze_label.child(
+                div()
+                    .text_xs()
+                    .text_color(muted())
+                    .child(t("options.gaze_needs_v2")),
+            );
+        }
+        children.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .py_2()
+                .border_b_1()
+                .border_color(divider())
+                .child(gaze_label)
+                .child(toggle("gaze", cfg.gaze_follow, |c, v| c.gaze_follow = v))
+                .into_any_element(),
         );
 
         // Blink frequency

@@ -1,15 +1,19 @@
 //! Loading codex-pet packages (`pet.json` + spritesheet). See `docs/codex-pet-format.md`.
 
+use crate::recipes::{FILE, Recipes, Source};
 use anyhow::{Context as _, Result, bail};
 use gpui::RenderImage;
 use image::{Frame, ImageBuffer, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const CELL_W: u32 = 192;
 pub const CELL_H: u32 = 208;
 pub const MIN_ROWS: u32 = 9;
+/// codex-pet v2: rows 9 and 10 hold 16 look poses (0° up, clockwise, 22.5° steps).
+pub const LOOK_ROW: u32 = 9;
+pub const LOOK_DIRS: usize = 16;
 
 /// Standard rows of the codex-pet atlas (v1 and v2 share rows 0-8).
 pub mod row {
@@ -27,20 +31,23 @@ pub mod row {
     pub const REVIEW: usize = 8;
 }
 
-/// Pets embedded in the binary: `(id, pet.json, spritesheet, personality.md)`.
+/// Pets embedded in the binary:
+/// `(id, pet.json, spritesheet, personality.md, animations.json)`.
 /// The first one is the default.
-const BUNDLED: &[(&str, &str, &[u8], &str)] = &[
+const BUNDLED: &[(&str, &str, &[u8], &str, &str)] = &[
     (
         "otto",
         include_str!("../assets/pets/otto/pet.json"),
         include_bytes!("../assets/pets/otto/spritesheet.webp"),
         include_str!("../assets/pets/otto/personality.md"),
+        include_str!("../assets/pets/otto/animations.json"),
     ),
     (
         "gesia",
         include_str!("../assets/pets/gesia/pet.json"),
         include_bytes!("../assets/pets/gesia/spritesheet.webp"),
         include_str!("../assets/pets/gesia/personality.md"),
+        include_str!("../assets/pets/gesia/animations.json"),
     ),
 ];
 
@@ -49,7 +56,7 @@ pub const PERSONALITY_SEED_FILE: &str = "personality.md";
 
 /// Ids of the bundled pets, default first.
 pub fn bundled_ids() -> impl Iterator<Item = &'static str> {
-    BUNDLED.iter().map(|(id, _, _, _)| *id)
+    BUNDLED.iter().map(|(id, _, _, _, _)| *id)
 }
 
 /// Id of the default bundled pet.
@@ -62,6 +69,17 @@ struct Manifest {
     display_name: Option<String>,
     description: Option<String>,
     spritesheet_path: Option<String>,
+    /// codex-pet atlas version (absent or 1 = v1, 2 = v2). Only a hint: the
+    /// image decides whether look poses are used.
+    sprite_version_number: Option<u32>,
+}
+
+/// Which frame of a pet to show: a cell of the standard rows, or a look pose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameRef {
+    Cell(usize, usize),
+    /// Look direction 0..16 (0 = up, clockwise).
+    Look(usize),
 }
 
 /// Horizontal run of opaque pixels: `(y, x_start, x_end_exclusive)` in cell pixels.
@@ -84,6 +102,9 @@ pub struct Pet {
     pub personality_file: Option<String>,
     /// `rows[row][col]`; each row only holds its non-empty leading cells.
     pub rows: Vec<Vec<PetFrame>>,
+    /// The 16 look poses of a v2 atlas, indexed by direction (0 = up,
+    /// clockwise). `None` unless all 16 cells are drawn.
+    pub look: Option<Box<[PetFrame; LOOK_DIRS]>>,
     /// First idle frame, RGBA, used for the tray icon.
     pub icon_source: RgbaImage,
     /// Bounding box of the solid body in the first idle frame, cell pixels
@@ -91,17 +112,45 @@ pub struct Pet {
     pub body: (u32, u32, u32, u32),
     /// Number of solid pixels in the first idle frame; drives the estimated mass.
     pub area: u32,
+    /// Animation recipes: built-in defaults with the pet's `animations.json`
+    /// files layered on top.
+    pub recipes: Recipes,
+}
+
+/// Reads an optional recipe file for layering.
+fn recipe_source(label: String, path: &Path) -> Source {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    Source { label, text }
+}
+
+/// The pet's user data folder, where the owner may put an `animations.json`
+/// that overrides the package's. Tests never read the real one.
+fn user_data_dir(data_id: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    Some(crate::pet_data::PetData::open(data_id).dir().to_path_buf())
 }
 
 impl Pet {
     /// A bundled pet by id; unknown ids fall back to the default pet.
     pub fn bundled(id: &str) -> Pet {
-        let (bid, json, sheet, personality) = BUNDLED
+        let (bid, json, sheet, personality, animations) = BUNDLED
             .iter()
-            .find(|(i, _, _, _)| *i == id)
+            .find(|(i, _, _, _, _)| *i == id)
             .unwrap_or(&BUNDLED[0]);
         let mut pet = Self::from_parts(json, sheet, bid).expect("bundled pet is valid");
         pet.personality_file = Some(personality.to_string());
+        let user = user_data_dir(&pet.data_id());
+        let package = Source {
+            label: format!("{FILE} (bundled {bid})"),
+            text: Ok(Some(animations.to_string())),
+        };
+        pet.load_recipes(vec![package], user.as_deref());
         pet
     }
 
@@ -109,8 +158,8 @@ impl Pet {
     pub fn bundled_display_name(id: &str) -> String {
         BUNDLED
             .iter()
-            .find(|(i, _, _, _)| *i == id)
-            .and_then(|(_, json, _, _)| serde_json::from_str::<Manifest>(json).ok())
+            .find(|(i, _, _, _, _)| *i == id)
+            .and_then(|(_, json, _, _, _)| serde_json::from_str::<Manifest>(json).ok())
             .and_then(|m| m.display_name)
             .unwrap_or_else(|| id.to_string())
     }
@@ -119,12 +168,43 @@ impl Pet {
     pub fn bundled_personality(id: &str) -> String {
         BUNDLED
             .iter()
-            .find(|(i, _, _, _)| *i == id)
-            .map(|(_, _, _, p)| p.trim().to_string())
+            .find(|(i, _, _, _, _)| *i == id)
+            .map(|(_, _, _, p, _)| p.trim().to_string())
             .unwrap_or_default()
     }
 
     pub fn load_dir(dir: &Path) -> Result<Pet> {
+        let mut pet = Self::load_package(dir)?;
+        let user = user_data_dir(&pet.data_id());
+        let package = recipe_source(format!("{} (pet folder)", FILE), &dir.join(FILE));
+        pet.load_recipes(vec![package], user.as_deref());
+        Ok(pet)
+    }
+
+    /// Layers `package` sources, then the user data folder's file, over the
+    /// built-in recipes.
+    fn load_recipes(&mut self, mut sources: Vec<Source>, user_dir: Option<&Path>) {
+        if let Some(dir) = user_dir {
+            sources.push(recipe_source(
+                format!("{} (user folder)", FILE),
+                &dir.join(FILE),
+            ));
+        }
+        self.recipes = Recipes::resolve(self.has_look(), &self.row_counts(), &sources);
+    }
+
+    /// Drawn cells of each row, rows 0-10 (look rows count 8 when present).
+    pub fn row_counts(&self) -> Vec<usize> {
+        let mut counts: Vec<usize> = self.rows.iter().map(|r| r.len()).collect();
+        if self.has_look() {
+            counts.resize(LOOK_ROW as usize, 0);
+            counts.extend([8, 8]);
+        }
+        counts
+    }
+
+    /// `pet.json`, the spritesheet and `personality.md` of a pet folder.
+    fn load_package(dir: &Path) -> Result<Pet> {
         let json_path = dir.join("pet.json");
         let json = std::fs::read_to_string(&json_path)
             .with_context(|| format!("{} not found", json_path.display()))?;
@@ -191,6 +271,19 @@ impl Pet {
         if rows[row::IDLE].is_empty() {
             bail!("the idle row (row 0) is empty");
         }
+        let look = load_look(&sheet, cols);
+        let declared_v2 = manifest.sprite_version_number == Some(2);
+        if declared_v2 != look.is_some() {
+            eprintln!(
+                "pet {fallback_id}: spriteVersionNumber is {:?} but the spritesheet {} look poses; using the image",
+                manifest.sprite_version_number,
+                if look.is_some() {
+                    "has"
+                } else {
+                    "has no complete"
+                }
+            );
+        }
         let icon_source = imageops::crop_imm(&sheet, 0, 0, CELL_W, CELL_H).to_image();
         let (mut area, mut x0, mut y0, mut x1, mut y1) = (0u32, CELL_W, CELL_H, 0u32, 0u32);
         for (x, y, p) in icon_source.enumerate_pixels() {
@@ -215,7 +308,9 @@ impl Pet {
             description: manifest.description.clone().unwrap_or_default(),
             personality_file: None,
             id,
+            recipes: Recipes::defaults(look.is_some()),
             rows,
+            look,
             icon_source,
             body: (x0, y0, x1, y1),
             area: area.max(1),
@@ -227,13 +322,20 @@ impl Pet {
         self.rows.get(row).map_or(0, |r| r.len())
     }
 
-    /// Column of the waving row (row 3) to show after `elapsed` of looping it,
-    /// with the codex timings: 140 ms per frame, 280 ms on the last one.
-    pub fn waving_col(&self, elapsed: std::time::Duration) -> usize {
-        let count = self.rows.get(row::WAVING).map_or(1, |f| f.len()).max(1);
-        let cycle = 140 * (count as u128 - 1) + 280;
-        let t = elapsed.as_millis() % cycle;
-        ((t / 140) as usize).min(count - 1)
+    /// Whether the pet has the 16 look poses of a codex-pet v2 atlas.
+    pub fn has_look(&self) -> bool {
+        self.look.is_some()
+    }
+
+    /// The frame for `f`; a look pose on a pet without them falls back to idle.
+    pub fn frame_ref(&self, f: FrameRef) -> &PetFrame {
+        match f {
+            FrameRef::Cell(r, c) => self.frame(r, c),
+            FrameRef::Look(d) => match &self.look {
+                Some(look) => &look[d % LOOK_DIRS],
+                None => self.frame(row::IDLE, 0),
+            },
+        }
     }
 
     /// Returns the requested frame, clamping the column and falling back to idle.
@@ -268,6 +370,25 @@ impl Pet {
         let icon = imageops::resize(&square, size, size, imageops::FilterType::Lanczos3);
         (icon.into_raw(), size, size)
     }
+}
+
+/// Rows 9-10 as 16 look poses, only when the sheet has them and every cell is drawn.
+fn load_look(sheet: &RgbaImage, cols: u32) -> Option<Box<[PetFrame; LOOK_DIRS]>> {
+    let rows = sheet.height() / CELL_H;
+    if rows < LOOK_ROW + 2 || cols < 8 {
+        return None;
+    }
+    let mut cells = Vec::with_capacity(LOOK_DIRS);
+    for d in 0..LOOK_DIRS as u32 {
+        let (r, c) = (LOOK_ROW + d / 8, d % 8);
+        let cell = imageops::crop_imm(sheet, c * CELL_W, r * CELL_H, CELL_W, CELL_H).to_image();
+        if cell.pixels().all(|p| p[3] == 0) {
+            return None;
+        }
+        cells.push(cell);
+    }
+    let frames: Vec<PetFrame> = cells.into_iter().map(make_frame).collect();
+    frames.try_into().ok().map(Box::new)
 }
 
 fn make_frame(cell: RgbaImage) -> PetFrame {
@@ -379,8 +500,25 @@ mod tests {
             let pet = Pet::bundled(id);
             assert_eq!(pet.id, id);
             let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
-            assert_eq!(counts, vec![6, 8, 8, 4, 5, 8, 6, 6, 6], "{id}");
+            // v2 art: the idle row has one more frame than the guide's 6.
+            assert_eq!(counts, vec![7, 8, 8, 4, 5, 8, 6, 6, 6], "{id}");
+            assert!(pet.has_look(), "{id}");
         }
+    }
+
+    #[test]
+    fn bundled_sheet_cropped_to_nine_rows_has_no_look() {
+        let src = image::load_from_memory(BUNDLED[0].2).unwrap().into_rgba8();
+        let v1 = imageops::crop_imm(&src, 0, 0, src.width(), MIN_ROWS * CELL_H).to_image();
+        let mut bytes = Vec::new();
+        v1.write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let pet = Pet::from_parts(BUNDLED[0].1, &bytes, "otto").unwrap();
+        assert!(!pet.has_look());
+        assert_eq!(pet.frame_count(row::IDLE), 7);
     }
 
     #[test]
@@ -412,7 +550,7 @@ mod tests {
         assert_eq!(pet.display_name, "Otto");
         assert_eq!(pet.personality_file, None);
         assert_eq!(pet.personality_seed(), pet.description);
-        assert_eq!(pet.frame_count(row::IDLE), 6);
+        assert_eq!(pet.frame_count(row::IDLE), 7);
         std::fs::write(dir.join(PERSONALITY_SEED_FILE), "Calm and kind.\n").unwrap();
         let pet = Pet::load_dir(&dir).unwrap();
         assert_eq!(pet.personality_seed(), "Calm and kind.");
@@ -425,6 +563,146 @@ mod tests {
         let pet = Pet::load_dir(&dir).unwrap();
         assert_eq!(pet.id, "Folder Pet");
         assert_eq!(pet.data_id(), "folder-pet");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A sheet built from the first bundled sheet: `rows` rows, where row
+    /// `dst` is a copy of row `src` for each `(dst, src)` in `copies`.
+    fn sheet_bytes(rows: u32, copies: &[(u32, u32)], blank: &[(u32, u32)]) -> Vec<u8> {
+        let src = image::load_from_memory(BUNDLED[0].2).unwrap().into_rgba8();
+        let mut out = RgbaImage::new(8 * CELL_W, rows * CELL_H);
+        let keep = (src.height() / CELL_H).min(rows);
+        let top = imageops::crop_imm(&src, 0, 0, 8 * CELL_W, keep * CELL_H).to_image();
+        imageops::replace(&mut out, &top, 0, 0);
+        for &(dst, from) in copies {
+            let strip = imageops::crop_imm(&src, 0, from * CELL_H, 8 * CELL_W, CELL_H).to_image();
+            imageops::replace(&mut out, &strip, 0, (dst * CELL_H) as i64);
+        }
+        for &(r, c) in blank {
+            let empty = RgbaImage::new(CELL_W, CELL_H);
+            imageops::replace(&mut out, &empty, (c * CELL_W) as i64, (r * CELL_H) as i64);
+        }
+        let mut bytes = Vec::new();
+        out.write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        bytes
+    }
+
+    const V2_JSON: &str = r#"{"id":"t","spriteVersionNumber":2}"#;
+
+    #[test]
+    fn full_look_rows_give_sixteen_poses() {
+        let sheet = sheet_bytes(11, &[(9, 1), (10, 2)], &[]);
+        let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
+        assert!(pet.has_look());
+        // Standard rows are untouched.
+        assert_eq!(pet.frame_count(row::RUNNING_RIGHT), 8);
+    }
+
+    #[test]
+    fn version_two_with_a_v1_image_loads_without_look() {
+        let sheet = sheet_bytes(9, &[], &[]);
+        let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
+        assert!(!pet.has_look());
+        assert_eq!(pet.frame_count(row::IDLE), 7);
+        // A look pose falls back to the idle frame.
+        assert!(std::ptr::eq(
+            pet.frame_ref(FrameRef::Look(3)),
+            pet.frame(row::IDLE, 0)
+        ));
+    }
+
+    #[test]
+    fn incomplete_look_rows_load_without_look() {
+        let sheet = sheet_bytes(11, &[(9, 1), (10, 2)], &[(10, 5)]);
+        let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
+        assert!(!pet.has_look());
+    }
+
+    #[test]
+    fn seven_idle_frames_load_and_blink_uses_six() {
+        let mut sheet = image::load_from_memory(&sheet_bytes(9, &[], &[]))
+            .unwrap()
+            .into_rgba8();
+        let extra = imageops::crop_imm(&sheet, 0, 0, CELL_W, CELL_H).to_image();
+        imageops::replace(&mut sheet, &extra, (6 * CELL_W) as i64, 0);
+        let mut bytes = Vec::new();
+        sheet
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let pet = Pet::from_parts(r#"{"id":"t"}"#, &bytes, "t").unwrap();
+        assert_eq!(pet.frame_count(row::IDLE), 7);
+        let blink = pet.recipes.get(crate::recipes::Action::Blink);
+        assert_eq!(blink.row, row::IDLE);
+        assert_eq!(blink.intro.iter().map(|f| f.0).max(), Some(5));
+    }
+
+    #[test]
+    fn bundled_recipe_files_load_cleanly_and_equal_the_v2_defaults() {
+        use crate::recipes::{Action, Recipes};
+        let defaults = Recipes::defaults(true);
+        for id in bundled_ids() {
+            let pet = Pet::bundled(id);
+            assert!(
+                pet.recipes.warnings.is_empty(),
+                "{id}: {:?}",
+                pet.recipes.warnings
+            );
+            // Writing in the chat is each pet's own (see `chat::typing`).
+            let own = [Action::ChatTyping, Action::ChatAttentive];
+            for a in Action::ALL.into_iter().filter(|a| !own.contains(a)) {
+                assert_eq!(pet.recipes.get(a), defaults.get(a), "{id} {a:?}");
+            }
+            assert_eq!(pet.recipes.gaze, defaults.gaze, "{id}");
+        }
+    }
+
+    #[test]
+    fn recipe_files_layer_user_over_package_over_defaults() {
+        use crate::recipes::{Action, default_recipe};
+        let dir = package("recipe-pet", BUNDLED[0].1);
+        let user = dir.parent().unwrap().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let load = |dir: &Path, user: &Path| {
+            let mut pet = Pet::load_package(dir).unwrap();
+            let pkg = recipe_source("pkg".into(), &dir.join(FILE));
+            pet.load_recipes(vec![pkg], Some(user));
+            pet
+        };
+        let sleep = |pet: &Pet| pet.recipes.get(Action::Sleep).looped.clone();
+        let default_sleep = default_recipe(Action::Sleep, true).looped;
+
+        // No files: defaults, no warnings.
+        let pet = load(&dir, &user);
+        assert_eq!(sleep(&pet), default_sleep);
+        assert!(pet.recipes.warnings.is_empty());
+
+        // Package only.
+        let pkg = r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[3,900]]}}}"#;
+        std::fs::write(dir.join(FILE), pkg).unwrap();
+        assert_eq!(sleep(&load(&dir, &user)), vec![(3, 900)]);
+
+        // Both: the user file wins.
+        let usr = r#"{"version":1,"actions":{"sleep":{"row":"waiting","loop":[[4,2000]]}}}"#;
+        std::fs::write(user.join(FILE), usr).unwrap();
+        assert_eq!(sleep(&load(&dir, &user)), vec![(4, 2000)]);
+
+        // User only.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        assert_eq!(sleep(&load(&dir, &user)), vec![(4, 2000)]);
+
+        // Broken JSON and a wrong version: skipped with a warning each.
+        std::fs::write(dir.join(FILE), "{oops").unwrap();
+        std::fs::write(user.join(FILE), r#"{"version":7,"actions":{}}"#).unwrap();
+        let pet = load(&dir, &user);
+        assert_eq!(sleep(&pet), default_sleep);
+        assert_eq!(pet.recipes.warnings.len(), 2, "{:?}", pet.recipes.warnings);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

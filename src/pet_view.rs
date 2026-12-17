@@ -2,8 +2,10 @@
 
 use crate::app::AppState;
 use crate::config::IdleMode;
-use crate::pet::{CELL_H, CELL_W, Pet, row};
+use crate::gaze::{self, Pose};
+use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
+use crate::recipes::Action;
 use gpui::{
     App, Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Size,
     Styled, Task, Window, div, img, prelude::*, px, size,
@@ -33,129 +35,54 @@ pub enum Anim {
     Wave,
     /// Jump (clicked while asleep).
     Wake,
-    /// Slumping into sleep (failed row, slowed down).
+    /// Falling asleep (recipe `fall_asleep`: by default the waiting row's
+    /// drowsy frames for v2 pets, the failed row slowed down for v1 pets).
     FallAsleep,
     /// Looping eyes-closed frames.
     Sleep,
+    /// Waking up on its own: falling asleep played backwards.
+    Stir,
     DragRight,
     DragLeft,
     /// Busy working on a reply (codex "running" row).
     Working,
-    /// A reply just arrived (codex "review" row, once).
+    /// The user is typing in the chat (codex "review" row, looping).
     Review,
-    /// Waiting for the user to answer a card (codex "waiting" row, looping).
-    Waiting,
-    /// Something went wrong (failed row, first frames, held).
+    /// Something went wrong in the chat (failed row once, then idle).
     Failed,
 }
 
-pub(crate) struct Seq {
-    row: usize,
-    frames: &'static [(usize, u64)],
-    looping: bool,
-}
-
-pub(crate) fn seq(anim: Anim) -> Seq {
-    // Frame timings follow the codex-pet guide (see docs/codex-pet-format.md).
+/// The recipe an `Anim` plays. `DragRight`/`DragLeft` as a timed animation
+/// (walking home) play `walk_*`; while the pet is
+/// dragged, `current_frame` picks `drag_*` frames by distance instead.
+pub(crate) fn action_of(anim: Anim) -> Action {
     match anim {
-        Anim::Rest => Seq {
-            row: row::IDLE,
-            frames: &[(0, 1000)],
-            looping: true,
-        },
-        Anim::Blink => Seq {
-            row: row::IDLE,
-            frames: &[(0, 280), (1, 110), (2, 110), (3, 140), (4, 140), (5, 320)],
-            looping: false,
-        },
-        Anim::Wave => Seq {
-            row: row::WAVING,
-            frames: &[
-                (0, 140),
-                (1, 140),
-                (2, 140),
-                (3, 280),
-                (0, 140),
-                (1, 140),
-                (2, 140),
-                (3, 280),
-            ],
-            looping: false,
-        },
-        Anim::Wake => Seq {
-            row: row::JUMPING,
-            frames: &[(0, 140), (1, 140), (2, 140), (3, 140), (4, 280)],
-            looping: false,
-        },
-        Anim::FallAsleep => Seq {
-            row: row::FAILED,
-            frames: &[(0, 260), (1, 260), (2, 300), (3, 360), (4, 500)],
-            looping: false,
-        },
-        Anim::Sleep => Seq {
-            row: row::FAILED,
-            frames: &[(4, 1200), (5, 1200)],
-            looping: true,
-        },
-        Anim::DragRight => Seq {
-            row: row::RUNNING_RIGHT,
-            frames: &[
-                (0, 120),
-                (1, 120),
-                (2, 120),
-                (3, 120),
-                (4, 120),
-                (5, 120),
-                (6, 120),
-                (7, 120),
-            ],
-            looping: true,
-        },
-        Anim::DragLeft => Seq {
-            row: row::RUNNING_LEFT,
-            ..seq(Anim::DragRight)
-        },
-        Anim::Working => Seq {
-            row: row::RUNNING,
-            frames: &[(0, 120), (1, 120), (2, 120), (3, 120), (4, 120), (5, 120)],
-            looping: true,
-        },
-        Anim::Waiting => Seq {
-            row: row::WAITING,
-            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 260)],
-            looping: true,
-        },
-        Anim::Review => Seq {
-            row: row::REVIEW,
-            frames: &[(0, 150), (1, 150), (2, 150), (3, 150), (4, 150), (5, 400)],
-            looping: false,
-        },
-        Anim::Failed => Seq {
-            row: row::FAILED,
-            frames: &[(0, 200), (1, 200), (2, 1600)],
-            looping: false,
-        },
+        Anim::Rest => Action::Rest,
+        Anim::Blink => Action::Blink,
+        Anim::Wave => Action::Wave,
+        Anim::Wake => Action::Wake,
+        Anim::FallAsleep => Action::FallAsleep,
+        Anim::Sleep => Action::Sleep,
+        Anim::Stir => Action::Stir,
+        Anim::DragRight => Action::WalkRight,
+        Anim::DragLeft => Action::WalkLeft,
+        Anim::Working => Action::ChatRunning,
+        Anim::Review => Action::ChatTyping,
+        Anim::Failed => Action::ChatFailed,
     }
 }
 
-/// Frame `(row, col)` of `anim` started at `start`, and whether a non-looping
-/// animation has finished.
-pub(crate) fn frame_at(anim: Anim, start: Instant, now: Instant) -> ((usize, usize), bool) {
-    let s = seq(anim);
-    let total: u64 = s.frames.iter().map(|f| f.1).sum();
-    let mut t = now.duration_since(start).as_millis() as u64;
-    if s.looping {
-        t %= total.max(1);
-    } else if t >= total {
-        return ((s.row, s.frames.last().unwrap().0), true);
-    }
-    for (col, ms) in s.frames {
-        if t < *ms {
-            return ((s.row, *col), false);
-        }
-        t -= ms;
-    }
-    ((s.row, s.frames.last().unwrap().0), !s.looping)
+/// Frame `(row, col)` of `anim` started at `start` with the pet's recipes,
+/// and whether a one-shot animation has finished.
+pub(crate) fn frame_at(
+    pet: &Pet,
+    anim: Anim,
+    start: Instant,
+    now: Instant,
+) -> ((usize, usize), bool) {
+    let recipe = pet.recipes.get(action_of(anim));
+    let (col, finished) = recipe.frame(now.saturating_duration_since(start), None);
+    ((recipe.row, col), finished)
 }
 
 /// Height (cell pixels) the sprite floats at in the "Floating" idle mode,
@@ -174,12 +101,12 @@ pub(crate) fn float_lift(born: Instant, now: Instant, cx: &App) -> f32 {
 /// window so the pet looks pixel-identical in both.
 pub(crate) fn sprite(
     pet: &Pet,
-    (r, c): (usize, usize),
+    which: FrameRef,
     sz: Size<Pixels>,
     lift: f32,
     shadow: bool,
 ) -> gpui::Div {
-    let frame = pet.frame(r, c);
+    let frame = pet.frame_ref(which);
     let scale = f32::from(sz.width) / CELL_W as f32;
     let mut root = div().relative().w(sz.width).h(sz.height);
     if shadow {
@@ -227,8 +154,12 @@ pub struct PetView {
     last_interaction: Instant,
     next_blink: Instant,
     drag: Option<Drag>,
-    shown: Option<(usize, usize)>,
+    shown: Option<FrameRef>,
     region_dirty: bool,
+    /// Following the mouse with the look poses (v2 pets).
+    gaze: gaze::Tracker,
+    /// Waking up on its own while asleep.
+    auto_wake: AutoWake,
     /// Pet scale times display scale factor, refreshed every tick.
     stride_scale: f32,
     redraw_until: Instant,
@@ -257,6 +188,34 @@ pub struct PetView {
 /// single click: the system double-click time, capped so the chat opens quickly.
 pub(crate) fn double_click_window() -> Duration {
     platform::double_click_time().clamp(Duration::from_millis(200), Duration::from_millis(400))
+}
+
+/// Delay before waking up on its own: `minutes` times 0.75 to 1.25 (`r` in
+/// 0..=1 picks where); `None` when the setting is off (0).
+fn auto_wake_delay(minutes: u32, r: f64) -> Option<Duration> {
+    (minutes > 0)
+        .then(|| Duration::from_secs_f64(minutes as f64 * 60.0 * (0.75 + 0.5 * r.clamp(0.0, 1.0))))
+}
+
+/// When a sleeping pet wakes up on its own.
+#[derive(Debug, Default, Clone, Copy)]
+struct AutoWake {
+    at: Option<Instant>,
+}
+
+impl AutoWake {
+    /// Arms (or re-arms) from `now`; off when `minutes` is 0.
+    fn arm(&mut self, now: Instant, minutes: u32, r: f64) {
+        self.at = auto_wake_delay(minutes, r).map(|d| now + d);
+    }
+
+    fn cancel(&mut self) {
+        self.at = None;
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.at.is_some_and(|t| now >= t)
+    }
 }
 
 /// Random delay around the configured average (0.5x to 1.5x).
@@ -293,6 +252,8 @@ impl PetView {
             drag: None,
             shown: None,
             region_dirty: true,
+            gaze: gaze::Tracker::new(),
+            auto_wake: AutoWake::default(),
             stride_scale: 1.0,
             redraw_until: now,
             last_tick: now,
@@ -347,6 +308,7 @@ impl PetView {
     ) {
         if let Some(pet) = pet {
             self.pet = pet;
+            self.gaze.reset();
             self.set_anim(Anim::Wave);
         }
         if let Some(h) = self.handle {
@@ -372,6 +334,11 @@ impl PetView {
             }
             platform::set_topmost(h, cfg.always_on_top);
         }
+        if self.anim == Anim::Sleep {
+            // The auto-wake setting may have changed: count again from now.
+            let minutes = cx.global::<AppState>().config.auto_wake_minutes;
+            self.auto_wake.arm(Instant::now(), minutes, fastrand::f64());
+        }
         self.force_redraw(cx);
     }
 
@@ -385,6 +352,10 @@ impl PetView {
 
     fn set_anim(&mut self, anim: Anim) {
         if self.anim != anim {
+            if anim != Anim::Sleep {
+                // Any wake-up cancels the pending self wake-up.
+                self.auto_wake.cancel();
+            }
             self.anim = anim;
             self.anim_start = Instant::now();
         }
@@ -392,11 +363,65 @@ impl PetView {
 
     /// Current `(row, col)` and whether a non-looping animation finished.
     fn current_frame(&self, now: Instant) -> ((usize, usize), bool) {
-        let s = seq(self.anim);
         if let (Some(drag), Anim::DragLeft | Anim::DragRight) = (self.drag, self.anim) {
-            return ((s.row, s.frames[drag.frame % s.frames.len()].0), false);
+            let action = if self.anim == Anim::DragLeft {
+                Action::DragLeft
+            } else {
+                Action::DragRight
+            };
+            let recipe = self.pet.recipes.get(action);
+            return ((recipe.row, recipe.cycle(drag.frame)), false);
         }
-        frame_at(self.anim, self.anim_start, now)
+        frame_at(&self.pet, self.anim, self.anim_start, now)
+    }
+
+    /// The frame to draw: the animation's cell, or a look pose while the
+    /// resting pet follows the mouse.
+    fn shown_frame(&self, now: Instant) -> FrameRef {
+        let ((r, c), _) = self.current_frame(now);
+        match (self.anim, self.gaze.pose()) {
+            (Anim::Rest, Some(Pose::Dir(d))) => FrameRef::Look(d),
+            (Anim::Rest, Some(Pose::Idle)) => {
+                let (r, c) = self.pet.recipes.gaze.deadzone;
+                FrameRef::Cell(r, c)
+            }
+            _ => FrameRef::Cell(r, c),
+        }
+    }
+
+    /// Feeds the gaze tracker one cursor sample when gaze can run, pauses it
+    /// during one-shot animations and resets it otherwise.
+    fn update_gaze(&mut self, now: Instant, cx: &App) {
+        let state = cx.global::<AppState>();
+        let allowed = gaze_allowed(GazeGate {
+            has_look: self.pet.has_look(),
+            option_on: state.config.gaze_follow,
+            chat_window: self.in_chat || state.chat_window.is_some(),
+            busy: self.in_overlay || self.drag.is_some() || self.walk_to.is_some(),
+            asleep: self.is_asleep(),
+        });
+        if !allowed {
+            self.gaze.reset();
+            return;
+        }
+        if !matches!(self.anim, Anim::Rest | Anim::Blink) {
+            // One-shot animation (wave, wake, review...): keep the state, no
+            // sampling; it resumes when the pet is back at rest.
+            return;
+        }
+        let Some(h) = self.handle else { return };
+        let r = platform::window_rect(h);
+        let (sx, sy) = (r.w as f32 / CELL_W as f32, r.h as f32 / CELL_H as f32);
+        let (bx0, by0, bx1, by1) = self.pet.body;
+        let eye = (
+            r.x as f32 + (bx0 + bx1) as f32 / 2.0 * sx,
+            r.y as f32 + (by0 as f32 + 0.3 * (by1 - by0) as f32) * sy,
+        );
+        let grow = r.h / 2;
+        let deadzone = (r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow);
+        self.gaze
+            .set_step(Duration::from_millis(self.pet.recipes.gaze.step_ms));
+        self.gaze.update(now, platform::cursor_pos(), eye, deadzone);
     }
 
     /// How far up (in cell pixels) the sprite is lifted right now. Always >= 0 so
@@ -591,6 +616,15 @@ impl PetView {
         }
     }
 
+    /// Chat activity while the chat is minimized (the pet is in its own
+    /// window): restarts the fall-asleep timer, and wakes a sleeping pet.
+    pub fn note_activity(&mut self) {
+        self.last_interaction = Instant::now();
+        if self.is_asleep() {
+            self.set_anim(Anim::Wake);
+        }
+    }
+
     /// A single click (no second click followed): open the chat around the pet.
     pub fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
@@ -645,11 +679,12 @@ impl PetView {
         cx: &mut Context<Self>,
     ) {
         self.in_chat = false;
+        self.gaze.reset();
         let now = Instant::now();
         self.last_interaction = now;
         self.next_blink = now + random_blink_delay(cx);
         self.anim = match anim {
-            Anim::Rest | Anim::Blink | Anim::Wave | Anim::Wake | Anim::Review => anim,
+            Anim::Rest | Anim::Blink | Anim::Wave | Anim::Wake => anim,
             _ => Anim::Rest,
         };
         self.anim_start = if self.anim == anim { anim_start } else { now };
@@ -728,6 +763,10 @@ impl PetView {
             }
         } else {
             let sleep_after = Duration::from_secs(cx.global::<AppState>().config.sleep_after_secs);
+            if self.anim == Anim::Sleep && self.auto_wake.due(now) {
+                self.set_anim(Anim::Stir);
+                self.last_interaction = now;
+            }
             let (_, finished) = self.current_frame(now);
             let walking = self.walk_to.is_some() && !matches!(self.anim, Anim::Wake);
             if walking {
@@ -737,7 +776,11 @@ impl PetView {
                 }
             } else if finished {
                 match self.anim {
-                    Anim::FallAsleep => self.set_anim(Anim::Sleep),
+                    Anim::FallAsleep => {
+                        self.set_anim(Anim::Sleep);
+                        let minutes = cx.global::<AppState>().config.auto_wake_minutes;
+                        self.auto_wake.arm(now, minutes, fastrand::f64());
+                    }
                     _ => {
                         self.set_anim(Anim::Rest);
                         self.next_blink = now + random_blink_delay(cx);
@@ -749,12 +792,18 @@ impl PetView {
             } else if !self.is_asleep() && now.duration_since(self.last_interaction) >= sleep_after
             {
                 self.set_anim(Anim::FallAsleep);
-            } else if self.anim == Anim::Rest && now >= self.next_blink {
+            } else if self.anim == Anim::Rest && now >= self.next_blink && !self.gaze.following() {
                 self.set_anim(Anim::Blink);
             }
         }
 
-        let (frame, _) = self.current_frame(now);
+        let was_following = self.gaze.following();
+        self.update_gaze(now, cx);
+        if was_following && !self.gaze.following() {
+            self.next_blink = now + random_blink_delay(cx);
+        }
+
+        let frame = self.shown_frame(now);
         if now < self.redraw_until {
             self.region_dirty = true;
         }
@@ -779,11 +828,11 @@ impl PetView {
 
     fn update_region(&mut self, window: &Window, cx: &App) {
         self.region_dirty = false;
-        let (Some(h), Some((r, c))) = (self.handle, self.shown) else {
+        let (Some(h), Some(which)) = (self.handle, self.shown) else {
             return;
         };
         let shadow = cx.global::<AppState>().config.shadow;
-        let frame = self.pet.frame(r, c);
+        let frame = self.pet.frame_ref(which);
         let runs = if shadow {
             &frame.runs_with_shadow
         } else {
@@ -822,7 +871,7 @@ impl PetView {
 impl Render for PetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let (frame, _) = self.current_frame(now);
+        let frame = self.shown_frame(now);
         let cfg = &cx.global::<AppState>().config;
         let sz = window_size(cfg.scale);
         let lift = self.float_offset(now, cx);
@@ -861,5 +910,191 @@ impl Render for PetView {
             }
         }
         root
+    }
+}
+
+/// What decides whether the pet may follow the mouse at all.
+#[derive(Debug, Clone, Copy)]
+struct GazeGate {
+    /// The pet has the 16 look poses (codex-pet v2).
+    has_look: bool,
+    /// "Follow the mouse with its eyes" is on.
+    option_on: bool,
+    /// A chat window exists, open (pet inside it) or minimized.
+    chat_window: bool,
+    /// Dragged, in the slingshot or stalked overlay, or walking home.
+    busy: bool,
+    /// Asleep or falling asleep.
+    asleep: bool,
+}
+
+/// Gaze runs, and the cursor is sampled for it, only when this is true.
+fn gaze_allowed(g: GazeGate) -> bool {
+    g.has_look && g.option_on && !g.chat_window && !g.busy && !g.asleep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pet::row;
+
+    #[test]
+    fn gaze_runs_only_for_an_awake_free_v2_pet_with_the_option_on() {
+        let ok = GazeGate {
+            has_look: true,
+            option_on: true,
+            chat_window: false,
+            busy: false,
+            asleep: false,
+        };
+        assert!(gaze_allowed(ok));
+        for g in [
+            GazeGate {
+                has_look: false,
+                ..ok
+            },
+            GazeGate {
+                option_on: false,
+                ..ok
+            },
+            GazeGate {
+                chat_window: true,
+                ..ok
+            },
+            GazeGate { busy: true, ..ok },
+            GazeGate { asleep: true, ..ok },
+        ] {
+            assert!(!gaze_allowed(g), "{g:?}");
+        }
+    }
+
+    /// `(row, [(col, ms)], looping)` of every animation. Guide states use the
+    /// codex-pet guide's per-frame timings exactly; Botcito-only partial uses
+    /// keep the values documented in design D11 of `pet-gaze-autowake`.
+    fn expected(anim: Anim) -> (usize, Vec<(usize, u64)>, bool) {
+        // Guide: `n` frames of `each` ms, the last one `last` ms.
+        let guide = |n: usize, each: u64, last: u64| {
+            (0..n)
+                .map(|c| (c, if c + 1 == n { last } else { each }))
+                .collect::<Vec<_>>()
+        };
+        match anim {
+            // Guide states.
+            Anim::Blink => (
+                row::IDLE,
+                vec![(0, 280), (1, 110), (2, 110), (3, 140), (4, 140), (5, 320)],
+                false,
+            ),
+            Anim::DragRight => (row::RUNNING_RIGHT, guide(8, 120, 220), true),
+            Anim::DragLeft => (row::RUNNING_LEFT, guide(8, 120, 220), true),
+            Anim::Wave => {
+                let once = guide(4, 140, 280);
+                (row::WAVING, [once.clone(), once].concat(), false)
+            }
+            Anim::Wake => (row::JUMPING, guide(5, 140, 280), false),
+            Anim::Working => (row::RUNNING, guide(6, 120, 220), true),
+            // The user typing: taking notes (review cols 0-2, ping-pong); its
+            // ending (cols 3-5) is the recipe's outro.
+            Anim::Review => (
+                row::REVIEW,
+                vec![(0, 150), (1, 150), (2, 150), (1, 150)],
+                true,
+            ),
+            Anim::Failed => (row::FAILED, guide(8, 140, 240), false),
+            // Botcito-only partial uses, not timed by the guide.
+            Anim::Rest => (row::IDLE, vec![(0, 1000)], true),
+            Anim::FallAsleep => (
+                row::FAILED,
+                vec![(0, 260), (1, 260), (2, 300), (3, 360), (4, 500)],
+                false,
+            ),
+            Anim::Sleep => (row::FAILED, vec![(4, 1200), (5, 1200)], true),
+            Anim::Stir => (
+                row::FAILED,
+                vec![(4, 500), (3, 360), (2, 300), (1, 260), (0, 260)],
+                false,
+            ),
+        }
+    }
+
+    /// The default recipe an animation plays (v1 pet: no look poses).
+    fn played(anim: Anim, has_look: bool) -> (usize, Vec<(usize, u64)>, bool) {
+        let r = crate::recipes::default_recipe(action_of(anim), has_look);
+        if r.looped.is_empty() {
+            (r.row, r.intro, false)
+        } else {
+            assert!(r.intro.is_empty(), "{anim:?}");
+            (r.row, r.looped, true)
+        }
+    }
+
+    #[test]
+    fn every_animation_uses_the_pinned_timings() {
+        for anim in [
+            Anim::Rest,
+            Anim::Blink,
+            Anim::Wave,
+            Anim::Wake,
+            Anim::FallAsleep,
+            Anim::Sleep,
+            Anim::Stir,
+            Anim::DragRight,
+            Anim::DragLeft,
+            Anim::Working,
+            Anim::Review,
+            Anim::Failed,
+        ] {
+            assert_eq!(played(anim, false), expected(anim), "{anim:?}");
+        }
+    }
+
+    #[test]
+    fn v2_pets_sleep_on_the_waiting_row_with_slow_timings() {
+        let check = |anim, frames: &[(usize, u64)], looping| {
+            assert_eq!(
+                played(anim, true),
+                (row::WAITING, frames.to_vec(), looping),
+                "{anim:?}"
+            );
+        };
+        check(Anim::FallAsleep, &[(0, 500), (1, 500), (2, 500)], false);
+        check(Anim::Sleep, &[(3, 1200), (4, 1200), (5, 1600)], true);
+        check(Anim::Stir, &[(2, 250), (1, 250), (0, 250)], false);
+        // One breath takes about 4 s.
+        let breath: u64 = played(Anim::Sleep, true).1.iter().map(|f| f.1).sum();
+        assert_eq!(breath, 4000);
+        // Everything else is the same as for v1 pets.
+        for anim in [Anim::Rest, Anim::Blink, Anim::Review, Anim::Failed] {
+            assert_eq!(played(anim, true), played(anim, false), "{anim:?}");
+        }
+        // v1 pets keep the failed-row sleep.
+        assert_eq!(played(Anim::Sleep, false).0, row::FAILED);
+    }
+
+    #[test]
+    fn auto_wake_delay_is_off_at_zero_and_within_a_quarter() {
+        assert_eq!(auto_wake_delay(0, 0.5), None);
+        let min = Duration::from_secs(15 * 60 * 3 / 4);
+        let max = Duration::from_secs(15 * 60 * 5 / 4);
+        assert_eq!(auto_wake_delay(15, 0.0), Some(min));
+        assert_eq!(auto_wake_delay(15, 1.0), Some(max));
+        for _ in 0..100 {
+            let d = auto_wake_delay(15, fastrand::f64()).unwrap();
+            assert!(d >= min && d <= max);
+        }
+    }
+
+    #[test]
+    fn auto_wake_fires_once_due_and_not_after_cancel() {
+        let now = Instant::now();
+        let mut w = AutoWake::default();
+        assert!(!w.due(now + Duration::from_secs(3600)));
+        w.arm(now, 5, 0.0);
+        assert!(!w.due(now + Duration::from_secs(224)));
+        assert!(w.due(now + Duration::from_secs(225)));
+        w.cancel();
+        assert!(!w.due(now + Duration::from_secs(3600)));
+        w.arm(now, 0, 0.5);
+        assert!(!w.due(now + Duration::from_secs(3600)), "off");
     }
 }

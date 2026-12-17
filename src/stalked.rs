@@ -14,8 +14,9 @@
 use crate::app::AppState;
 use crate::config::Thruster;
 use crate::overlay::{self, Catcher, Outcome};
-use crate::pet::{CELL_H, CELL_W, Pet, row};
+use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::platform::{self, Rect};
+use crate::recipes::Action;
 use gpui::{
     App, BoxShadow, Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, hsla,
     img, px,
@@ -407,17 +408,19 @@ impl StalkedView {
     }
 
     fn face(&self, now: Instant) -> (usize, usize) {
+        let recipes = &self.pet.recipes;
         if self.annoyed(now) || len(self.vel) < 250. * self.sf {
-            // Waving (row 3) while annoyed or escaping slowly.
-            return (row::WAVING, self.pet.waving_col(now.duration_since(self.started)));
+            // Annoyed or escaping slowly (default: waving).
+            let r = recipes.get(Action::StalkedAnnoyed);
+            return (r.row, r.frame(now.duration_since(self.started), None).0);
         }
-        let r = if self.facing_right {
-            row::RUNNING_RIGHT
+        // Escaping fast (default: the running rows), cycling with speed.
+        let r = recipes.get(if self.facing_right {
+            Action::StalkedEscapeRight
         } else {
-            row::RUNNING_LEFT
-        };
-        let count = self.pet.rows.get(r).map_or(1, |f| f.len()).max(1);
-        (r, self.run_phase as usize % count)
+            Action::StalkedEscapeLeft
+        });
+        (r.row, r.cycle(self.run_phase as usize))
     }
 }
 

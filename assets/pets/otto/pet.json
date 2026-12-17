@@ -2,5 +2,6 @@
   "id": "otto",
   "displayName": "Otto",
   "description": "Agente interno de IDEA: metódico, preciso y confiable.",
+  "spriteVersionNumber": 2,
   "spritesheetPath": "spritesheet.webp"
 }
