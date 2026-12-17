@@ -654,7 +654,9 @@ mod tests {
                 "{id}: {:?}",
                 pet.recipes.warnings
             );
-            for a in Action::ALL {
+            // Writing in the chat is each pet's own (see `chat::typing`).
+            let own = [Action::ChatTyping, Action::ChatAttentive];
+            for a in Action::ALL.into_iter().filter(|a| !own.contains(a)) {
                 assert_eq!(pet.recipes.get(a), defaults.get(a), "{id} {a:?}");
             }
             assert_eq!(pet.recipes.gaze, defaults.gaze, "{id}");

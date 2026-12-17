@@ -157,8 +157,9 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Stalked: escaping fast          | Row 1 / row 2 by horizontal direction, cycling with speed      |
 | Walking back home               | Row 1 / row 2 looped with the guide timings (120 ms, last 220) |
 | Chat: nothing going on, a card waiting for an answer, reply done | Row 0, resting with the normal blink |
-| Chat: the user typing (input or card field), and 3 s after | Row 8 (review) columns 0, 1, 2, 1 looped, 150 ms each (taking notes) |
-| Chat: the user stopped typing (after those 3 s) | Row 8 columns 3, 4, 5 once with the guide timings (150, 150, 280), then resting |
+| Chat: the user writing (input or card field) | Row 8 (review) columns 0, 1, 2, 1 looped, 150 ms each (taking notes). Bundled Otto: 1, 2. Bundled Gesia: 0, 1 |
+| Chat: a pause while writing (0.7 s to 3 s after the last key) | The same loop goes on. Bundled Otto and Gesia: row 8 column 0 (attentive) |
+| Chat: the user stopped writing (3 s after the last key) | Row 8 columns 3, 4, 5 once with the guide timings (150, 150, 280), then resting |
 | Chat: Claude thinking or writing | Row 7 (running) looped with the guide timings (120 ms, last 220) |
 | Chat: something failed (turn error, process exit or crash, setup card) | Row 5 (failed) once with the guide timings (140 ms, last 240), then resting |
 

@@ -18,12 +18,13 @@ While typing in the chat, the pet now loops the whole review row. Its last frame
   - wave and the jump when woken up;
   - fall asleep, sleep and the auto-wake stir;
   - gaze (poses, deadzone face, turning step time);
-  - chat idle, typing, running and failed;
+  - chat idle, typing, attentive, running and failed;
   - slingshot aim, flight right/left and landed;
   - stalked annoyed and escape right/left.
 - **Code**: the hard-coded tables are replaced by recipes. These are `pet_view::seq`/`seq_for`, `sleep_timing`, `Pet::waving_col`, the slingshot/stalked frame choices and the gaze step constant.
 - **Bundled pets**: Otto and Gesia ship a `animations.json` that spells out their recipes, so it serves as a full example.
 - **Typing fix (default recipe)**: while the user types, the pet loops the first review frames, where it holds the tablet and takes notes: cols 0, 1, 2, 1. When the 3 s hold after the last keystroke ends, it plays the rest of the review row once (cols 3, 4, 5) and then goes to idle. If the user types again during that ending, it goes back to the note-taking loop. Sending a message still switches to the running row at once.
+- **Writing and attentive (added after the owner tried it)**: a new action, `chat_attentive`, plays when the user pauses for 0.7 s while writing. Without one, the pet's writing loop goes on. Changes between writing, attentive and the ending wait for the end of the current pass. The bundled pets get their own frames: Otto writes on cols 1, 2, Gesia on cols 0, 1, and both are attentive on col 0.
 - **Reload pet**: an Options button reloads the current pet and its recipe files, so timings can be tuned without restarting. No file watching.
 - `docs/pet-recipes.md` documents the schema with a full example. `docs/codex-pet-format.md` points to it.
 

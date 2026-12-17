@@ -108,7 +108,8 @@ These defaults reproduce today's behaviour; a pinned test checks them against th
 | `drag_right` / `drag_left` | running-right / running-left | loop 0-7 (speed-driven) | being dragged |
 | `walk_right` / `walk_left` | running-right / running-left | loop 0-7: 120 ×7, 220 (guide) | walking back home |
 | `gaze` | rows 9-10 | `step_ms` 50, deadzone `["idle", 0]` | following the mouse |
-| `chat_typing` | review | loop 0, 1, 2, 1, 150 each; outro 3, 4, 5: 150, 150, 280 (guide) | the user typing in the chat (new, D6) |
+| `chat_typing` | review | loop 0, 1, 2, 1, 150 each; outro 3, 4, 5: 150, 150, 280 (guide) | the user writing in the chat (new, D6) |
+| `chat_attentive` | as `chat_typing` | the pet's effective `chat_typing`, without its outro | a pause while writing (new, D6) |
 | `chat_running` | running | loop 0-5: 120 ×5, 220 (guide) | Claude thinking or writing |
 | `chat_failed` | failed | intro 0-7: 140 ×7, 240 (guide) | a turn error, a crash, a setup card |
 | `slingshot_aim` | waving | loop 0-3: 140, 140, 140, 280 (guide) | being pulled back |
@@ -127,16 +128,30 @@ The review row of the v2 art (row 8) shows, for both pets:
 - col 4: a thumbs-up (Otto) or hands on hips (Gesia).
 - col 5: done (Otto puts the tablet away; Gesia claps).
 
-So the note-taking loop is **cols 0, 1, 2, 1 at 150 ms each**, a ping-pong that does not jump from col 2 back to col 0, and the guide's per-frame time. The ending is **cols 3, 4, 5 at 150, 150, 280 ms** (the guide's timings for those frames). Then the pet goes to idle.
+The **built-in** writing loop, for pets without a file, is cols 0, 1, 2, 1 at 150 ms each: a ping-pong that does not jump from col 2 back to col 0, with the guide's per-frame time. The ending is cols 3, 4, 5 at 150, 150, 280 ms (the guide's timings for those frames). Then the pet goes to idle.
 
-Chat state rules (`chat_anim`) with the ending:
+**Two states while writing (owner decision after trying the build).** `chat_typing` is the pet writing down while keys are pressed. The new `chat_attentive` is the pet waiting during a pause. The bundled pets' frames, which the owner counted from 1:
 
-- typing within the last `TYPING_REVIEW_HOLD` (3 s): `chat_typing` loop;
-- the hold just ran out, and the outro has not finished: `chat_typing` outro (asked to end);
-- typing again during the outro: back to the loop;
-- sending a message: `chat_running` at once (no outro), as today;
-- Claude running with no card open, and not typing or ending: `chat_running`;
-- otherwise idle.
+| Pet | Attentive | Writing down |
+|-----|-----------|--------------|
+| Otto | col 0: faces the viewer, tablet in hand | cols 1, 2: head turned down to the tablet |
+| Gesia | col 0: faces the viewer, tablet in hand | cols 0, 1: the same, then head tilted in concentration |
+
+Every frame lasts 150 ms, the guide's time for the review row. A pass is then 300 ms writing and 150 ms attentive, so the pet reacts quickly even though it never cuts a pass. Gesia's col 2 (eyes closed) is no longer used while writing.
+
+**Fallback.** `chat_attentive` has no sequence of its own by default. After layering, if no file gave a valid one, it copies the effective `chat_typing` without the outro. It accepts no `outro`: the ending always comes from `chat_typing`. When both sequences are the same, the loop goes on through the change without starting over, so an intro is not repeated.
+
+**Timing.** The phase depends on the time since the last key:
+
+- under `TYPING_ATTENTIVE_AFTER` (0.7 s): writing down. Normal gaps between keys are about 0.1-0.4 s, so the pet does not flicker between states, and 0.7 s leaves over 2 s of attentive before the ending;
+- under `TYPING_REVIEW_HOLD` (3 s): attentive;
+- from there on: the ending.
+
+**No interruptions.** `chat::typing::TypingAnim` is a pure state machine driven by the chat's tick. It changes phase only at the end of a pass (`Recipe::last_pass_end`: the intro's end, or a whole turn of the loop), also when going to the ending. If the wanted phase changes back before that, nothing happens and the loop goes on. The next sequence starts counting from the exact end of the pass, not from the tick. The chat draws the time of the last tick, so it never shows the first frame of a pass that the next tick replaces.
+
+Two changes do not wait: writing again during the ending goes back to writing at once (as before), and sending a message shows `chat_running` at once (as before).
+
+Otherwise `chat_anim` is as before: the writing states win over the rest until the ending has played, then `chat_running` if Claude is working with no card open, else idle.
 
 ### D7. Playing recipes
 `recipes::Player` is a pure function of `(recipe, started_at, now, end_requested_at)`. It returns `(row, col)` and whether it has finished. `Anim` stays as the state machine's enum. `seq`/`seq_for` are replaced by `pet.recipes.get(Action)`, mapping each `Anim` to an `Action` (the chat's `Review` maps to `chat_typing`, and `Working` to `chat_running`). Speed-driven callers keep their counters and ask the recipe for `frame_cycle(i)` (the i-th frame of the loop, modulo its length). The slingshot and stalked modes ask for their actions, and the gaze reads `step_ms` and the deadzone frame from the pet. All of this is unit-testable without gpui.
@@ -147,7 +162,7 @@ Chat state rules (`chat_anim`) with the ending:
 - File watching is not added. It would need a new crate (`notify`) and debouncing, and a button is enough for tuning.
 
 ### D9. Bundled pets
-`assets/pets/otto/animations.json` and `assets/pets/gesia/animations.json` list every action with the default values, so they double as full examples. They are embedded with `include_str!` like `personality.md`. A test loads both and checks that they produce no warnings and equal the built-in v2 defaults.
+`assets/pets/otto/animations.json` and `assets/pets/gesia/animations.json` list every action, so they double as full examples. They have the default values except for `chat_typing` and `chat_attentive` (D6). They are embedded with `include_str!` like `personality.md`. A test loads both and checks that they produce no warnings and equal the built-in v2 defaults, apart from those two actions, which have their own test.
 
 #### Sample: `assets/pets/otto/animations.json`
 
@@ -171,9 +186,10 @@ Chat state rules (`chat_anim`) with the ending:
 
     "gaze":        { "step_ms": 50, "deadzone": ["idle", 0] },
 
-    "chat_typing":  { "row": "review", "loop": [[0, 150], [1, 150], [2, 150], [1, 150]], "outro": [[3, 150], [4, 150], [5, 280]] },
-    "chat_running": { "row": "running", "loop": [[0, 120], [1, 120], [2, 120], [3, 120], [4, 120], [5, 220]] },
-    "chat_failed":  { "row": "failed", "intro": [[0, 140], [1, 140], [2, 140], [3, 140], [4, 140], [5, 140], [6, 140], [7, 240]] },
+    "chat_typing":    { "row": "review", "loop": [[1, 150], [2, 150]], "outro": [[3, 150], [4, 150], [5, 280]] },
+    "chat_attentive": { "row": "review", "loop": [[0, 150]] },
+    "chat_running":   { "row": "running", "loop": [[0, 120], [1, 120], [2, 120], [3, 120], [4, 120], [5, 220]] },
+    "chat_failed":    { "row": "failed", "intro": [[0, 140], [1, 140], [2, 140], [3, 140], [4, 140], [5, 140], [6, 140], [7, 240]] },
 
     "slingshot_aim":          { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
     "slingshot_flight_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
@@ -187,7 +203,7 @@ Chat state rules (`chat_anim`) with the ending:
 }
 ```
 
-Gesia's file is the same today, because both sheets share the layout.
+Gesia's file differs only in `chat_typing`, which loops columns 0 and 1.
 
 ## Risks / Trade-offs
 
@@ -206,4 +222,4 @@ Nothing to migrate: the file is new and optional. A pet without it behaves exact
 - File name: `animations.json`.
 - The user data copy in `%APPDATA%\botcito\pets\<id>\` is kept.
 - Recipe warnings are shown in Options.
-- The typing loop is the ping-pong 0, 1, 2, 1.
+- The built-in typing loop is the ping-pong 0, 1, 2, 1. After trying it, the owner asked for two states while writing (writing down and attentive), changes only at the end of a pass, and each bundled pet's own frames (D6).

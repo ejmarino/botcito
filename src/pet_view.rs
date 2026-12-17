@@ -73,20 +73,15 @@ pub(crate) fn action_of(anim: Anim) -> Action {
 }
 
 /// Frame `(row, col)` of `anim` started at `start` with the pet's recipes,
-/// and whether a one-shot animation has finished. `end` is when the
-/// animation was asked to end (its outro then plays), if it was.
+/// and whether a one-shot animation has finished.
 pub(crate) fn frame_at(
     pet: &Pet,
     anim: Anim,
     start: Instant,
     now: Instant,
-    end: Option<Instant>,
 ) -> ((usize, usize), bool) {
     let recipe = pet.recipes.get(action_of(anim));
-    let (col, finished) = recipe.frame(
-        now.saturating_duration_since(start),
-        end.map(|e| e.saturating_duration_since(start)),
-    );
+    let (col, finished) = recipe.frame(now.saturating_duration_since(start), None);
     ((recipe.row, col), finished)
 }
 
@@ -377,7 +372,7 @@ impl PetView {
             let recipe = self.pet.recipes.get(action);
             return ((recipe.row, recipe.cycle(drag.frame)), false);
         }
-        frame_at(&self.pet, self.anim, self.anim_start, now, None)
+        frame_at(&self.pet, self.anim, self.anim_start, now)
     }
 
     /// The frame to draw: the animation's cell, or a look pose while the

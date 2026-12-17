@@ -25,6 +25,7 @@ pub enum Action {
     WalkRight,
     WalkLeft,
     ChatTyping,
+    ChatAttentive,
     ChatRunning,
     ChatFailed,
     SlingshotAim,
@@ -37,7 +38,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 22] = [
         Action::Rest,
         Action::Blink,
         Action::Wave,
@@ -50,6 +51,7 @@ impl Action {
         Action::WalkRight,
         Action::WalkLeft,
         Action::ChatTyping,
+        Action::ChatAttentive,
         Action::ChatRunning,
         Action::ChatFailed,
         Action::SlingshotAim,
@@ -76,6 +78,7 @@ impl Action {
             Action::WalkRight => "walk_right",
             Action::WalkLeft => "walk_left",
             Action::ChatTyping => "chat_typing",
+            Action::ChatAttentive => "chat_attentive",
             Action::ChatRunning => "chat_running",
             Action::ChatFailed => "chat_failed",
             Action::SlingshotAim => "slingshot_aim",
@@ -185,6 +188,37 @@ impl Recipe {
         (last, !self.hold)
     }
 
+    /// End of the last pass completed by `elapsed` after the start: the intro
+    /// or a whole turn of the loop. Without a loop, the last frame stays after
+    /// the intro, so any moment from there on counts. `None` during the first.
+    pub fn last_pass_end(&self, elapsed: Duration) -> Option<Duration> {
+        let t = elapsed.as_millis() as u64;
+        let intro = total(&self.intro);
+        if t < intro {
+            return None;
+        }
+        let end = if self.looped.is_empty() {
+            t
+        } else {
+            let pass = total(&self.looped).max(1);
+            intro + (t - intro) / pass * pass
+        };
+        (end > 0).then(|| Duration::from_millis(end))
+    }
+
+    /// Same row and frames, leaving the outro aside.
+    pub fn same_sequence(&self, other: &Recipe) -> bool {
+        self.row == other.row
+            && self.intro == other.intro
+            && self.looped == other.looped
+            && self.hold == other.hold
+    }
+
+    fn without_outro(mut self) -> Recipe {
+        self.outro.clear();
+        self
+    }
+
     /// The `i`-th frame of a speed-driven cycle (wraps around).
     pub fn cycle(&self, i: usize) -> usize {
         let frames = if self.looped.is_empty() {
@@ -270,6 +304,9 @@ pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
             outro: vec![(3, 150), (4, 150), (5, 280)],
             ..Recipe::new(row::REVIEW, &[], &[(0, 150), (1, 150), (2, 150), (1, 150)])
         },
+        // Paused while writing: the writing loop goes on. `Recipes::resolve`
+        // follows the pet's own `chat_typing` the same way.
+        Action::ChatAttentive => default_recipe(Action::ChatTyping, has_look).without_outro(),
         Action::ChatRunning => Recipe::new(row::RUNNING, &[], &guide(6, 120, 220)),
         Action::ChatFailed => Recipe::new(row::FAILED, &guide(8, 140, 240), &[]),
         Action::SlingshotAim | Action::StalkedAnnoyed => {
@@ -520,6 +557,7 @@ impl Recipes {
                 out.set(a, r);
             }
         }
+        let mut own_attentive = false;
         for src in sources {
             let text = match &src.text {
                 Ok(None) => continue,
@@ -582,10 +620,19 @@ impl Recipes {
                     continue;
                 };
                 match parse_recipe(action, v, counts) {
-                    Ok(r) => out.set(action, r),
+                    Ok(r) => {
+                        own_attentive |= action == Action::ChatAttentive;
+                        out.set(action, r);
+                    }
                     Err(e) => warn(&mut out, format!("\"{name}\": {e}; using the previous one")),
                 }
             }
+        }
+        if !own_attentive {
+            // Attentive not defined by the pet: same as its writing action,
+            // whichever file that came from.
+            let typing = out.get(Action::ChatTyping).clone().without_outro();
+            out.set(Action::ChatAttentive, typing);
         }
         for w in &out.warnings {
             eprintln!("animation recipes: {w}");
@@ -772,6 +819,67 @@ mod tests {
     }
 
     #[test]
+    fn attentive_falls_back_to_the_effective_writing_action() {
+        let file = |label: &str, actions: &str| {
+            src(
+                label,
+                &format!(r#"{{"version":1,"actions":{{{actions}}}}}"#),
+            )
+        };
+        let typing = |col: usize| {
+            format!(r#""chat_typing":{{"row":"review","loop":[[{col},200]],"outro":[[5,100]]}}"#)
+        };
+        let attentive =
+            |col: usize| format!(r#""chat_attentive":{{"row":"review","loop":[[{col},200]]}}"#);
+        let looped = |sources: &[Source]| {
+            let rs = Recipes::resolve(true, &COUNTS, sources);
+            let a = rs.get(Action::ChatAttentive);
+            assert!(a.outro.is_empty());
+            (a.looped.clone(), rs.warnings.len())
+        };
+        // No files: the built-in writing loop.
+        assert_eq!(
+            looped(&[]),
+            (default_recipe(Action::ChatTyping, true).looped, 0)
+        );
+        // Only writing defined: the user's one, the effective one, is used.
+        let files = [file("pkg", &typing(1)), file("user", &typing(2))];
+        assert_eq!(looped(&files), (vec![(2, 200)], 0));
+        // Defined in either file: its own recipe, whatever writing does.
+        let pkg = format!("{},{}", typing(1), attentive(0));
+        let files = [file("pkg", &pkg), file("user", &typing(2))];
+        assert_eq!(looped(&files), (vec![(0, 200)], 0));
+        // A rejected one (not drawn, or with an outro) counts as missing.
+        let bad = r#""chat_attentive":{"row":"review","loop":[[0,200]],"outro":[[5,100]]}"#;
+        for bad in [attentive(6).as_str(), bad] {
+            let pkg = format!("{},{bad}", typing(1));
+            assert_eq!(looped(&[file("pkg", &pkg)]), (vec![(1, 200)], 1));
+        }
+    }
+
+    #[test]
+    fn pass_ends_are_the_intro_and_each_turn_of_the_loop() {
+        let ends = |rc: &Recipe, times: &[u64]| -> Vec<Option<u64>> {
+            times
+                .iter()
+                .map(|t| rc.last_pass_end(ms(*t)).map(|d| d.as_millis() as u64))
+                .collect()
+        };
+        let rc = r(&[(0, 100)], &[(1, 50), (2, 50)], &[], false);
+        assert_eq!(
+            ends(&rc, &[0, 99, 100, 199, 200, 350]),
+            [None, None, Some(100), Some(100), Some(200), Some(300)]
+        );
+        let no_intro = r(&[], &[(1, 50)], &[], false);
+        assert_eq!(ends(&no_intro, &[0, 49, 50]), [None, None, Some(50)]);
+        let no_loop = r(&[(0, 100)], &[], &[], true);
+        assert_eq!(
+            ends(&no_loop, &[99, 100, 170]),
+            [None, Some(100), Some(170)]
+        );
+    }
+
+    #[test]
     fn rows_without_frames_are_rejected() {
         // A v1 sheet: no look rows.
         let counts = [6, 8, 8, 4, 5, 8, 6, 6, 6];
@@ -818,14 +926,6 @@ mod tests {
         // Without an outro, the end request finishes at once.
         let plain = r(&[], &[(0, 150)], &[], false);
         assert!(plain.frame(ms(500), Some(ms(400))).1);
-    }
-
-    #[test]
-    fn continuing_during_the_outro_restarts_the_loop() {
-        // The chat restarts the action (a new start, no end request).
-        let rc = default_recipe(Action::ChatTyping, true);
-        assert_eq!(rc.frame(ms(0), None), (0, false));
-        assert_eq!(rc.frame(ms(450), None), (1, false));
     }
 
     #[test]

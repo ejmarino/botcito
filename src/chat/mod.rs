@@ -18,6 +18,7 @@ mod select;
 mod sessions_ui;
 mod textnav;
 mod theme;
+mod typing;
 
 use crate::app::AppState;
 use crate::claude::setup::{self, SetupProblem};
@@ -39,6 +40,7 @@ use input::{InputEvent, TextInput};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use typing::TypingAnim;
 
 actions!(
     chat_window,
@@ -59,41 +61,21 @@ const EDGE: f32 = 6.;
 /// Plain fades, used when Windows animations are turned off.
 /// After the user stops typing, the pet keeps showing the review row this long.
 const TYPING_REVIEW_HOLD: Duration = Duration::from_secs(3);
+/// A pause this long counts as attentive instead of writing: longer than the
+/// normal gap between keys, clearly shorter than `TYPING_REVIEW_HOLD`.
+const TYPING_ATTENTIVE_AFTER: Duration = Duration::from_millis(700);
 
 /// The pet's state in the chat when nothing one-shot is playing: the review
 /// row while the user types (and for `TYPING_REVIEW_HOLD` after), the running
 /// row while Claude thinks or writes, idle otherwise (also while a card waits
 /// for an answer).
-fn chat_anim(typing: bool, ending: bool, turn_active: bool, open_cards: usize) -> Anim {
-    if typing || ending {
+fn chat_anim(typing: bool, turn_active: bool, open_cards: usize) -> Anim {
+    if typing {
         Anim::Review
     } else if turn_active && open_cards == 0 {
         Anim::Working
     } else {
         Anim::Rest
-    }
-}
-
-/// What the typing animation (`chat_typing`: a note-taking loop, then an
-/// ending) does this tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TypingStep {
-    Keep,
-    /// Typed again during the ending: back to the loop.
-    Restart,
-    /// The hold after the last keystroke ran out: play the ending.
-    End,
-    /// The ending has played: leave the typing state.
-    Finish,
-}
-
-fn typing_step(typing: bool, ending: bool, ending_done: bool) -> TypingStep {
-    match (typing, ending) {
-        (true, true) => TypingStep::Restart,
-        (true, false) => TypingStep::Keep,
-        (false, false) => TypingStep::End,
-        (false, true) if ending_done => TypingStep::Finish,
-        (false, true) => TypingStep::Keep,
     }
 }
 
@@ -410,8 +392,8 @@ pub struct ChatView {
     pet_activity_noted: Option<Instant>,
     /// Last time the user typed in the chat input or a card field.
     typed_at: Option<Instant>,
-    /// When the typing animation was asked to end (its ending plays from there).
-    review_end: Option<Instant>,
+    /// Writing, attentive or ending, while `anim` is `Review`.
+    typing_anim: Option<TypingAnim>,
     phase: Phase,
     gesture: Option<Gesture>,
     pending_click: Option<Instant>,
@@ -594,7 +576,7 @@ impl ChatView {
             anim_start: req.anim_start,
             pet_activity_noted: None,
             typed_at: None,
-            review_end: None,
+            typing_anim: None,
             born: req.born,
             next_blink: now + blink_delay(),
             phase: Phase::Opening { since: now },
@@ -706,48 +688,43 @@ impl ChatView {
 
     fn set_anim(&mut self, anim: Anim) {
         if self.anim != anim {
+            let now = Instant::now();
             self.anim = anim;
-            self.anim_start = Instant::now();
-            self.review_end = None;
+            self.anim_start = now;
+            self.typing_anim =
+                (anim == Anim::Review).then(|| TypingAnim::new(now, self.typing_phase(now)));
         }
     }
 
-    /// The pet's frame now, and whether a one-shot (or the typing ending) is done.
+    /// The pet's frame now, and whether a one-shot is done.
     fn pet_frame(&self, now: Instant) -> ((usize, usize), bool) {
-        let end = self.review_end.filter(|_| self.anim == Anim::Review);
-        frame_at(&self.pet, self.anim, self.anim_start, now, end)
+        match &self.typing_anim {
+            Some(t) => (t.frame(&self.pet.recipes), false),
+            None => frame_at(&self.pet, self.anim, self.anim_start, now),
+        }
     }
 
-    /// The typing ending is playing.
-    fn review_ending(&self) -> bool {
-        self.anim == Anim::Review && self.review_end.is_some()
+    fn typing_phase(&self, now: Instant) -> typing::Phase {
+        self.typed_at.map_or(typing::Phase::Ending, |t| {
+            typing::phase_for(now.saturating_duration_since(t))
+        })
     }
 
+    /// The user is writing or paused, or the typing animation is not over yet.
     fn typing(&self, now: Instant) -> bool {
-        self.typed_at
-            .is_some_and(|t| now.duration_since(t) < TYPING_REVIEW_HOLD)
+        self.typing_anim.is_some() || self.typing_phase(now) != typing::Phase::Ending
     }
 
     /// The user typed in the chat input or a card field.
     pub(super) fn note_typing(&mut self) {
         let now = Instant::now();
         self.typed_at = Some(now);
-        if self.review_ending() {
-            // Typing again during the ending: back to the note-taking loop.
-            self.review_end = None;
-            self.anim_start = now;
-        }
         self.settle_anim(now);
     }
 
     /// Shows the state `chat_anim` picks. Idle keeps a blink that is playing.
     pub(super) fn settle_anim(&mut self, now: Instant) {
-        let anim = chat_anim(
-            self.typing(now),
-            self.review_ending(),
-            self.turn_active,
-            self.open_cards(),
-        );
+        let anim = chat_anim(self.typing(now), self.turn_active, self.open_cards());
         if anim == Anim::Rest && self.anim == Anim::Blink {
             return;
         }
@@ -1265,35 +1242,23 @@ impl ChatView {
             self.close(cx);
         }
 
+        let wanted = self.typing_phase(now);
+        if let Some(t) = &mut self.typing_anim
+            && t.advance(now, wanted, &self.pet.recipes)
+        {
+            // The ending has played: `chat_anim` picks what follows.
+            self.set_anim(Anim::Rest);
+            self.next_blink = now + blink_delay();
+        }
+
         if let Some(g) = self.gesture {
             out.delay = Duration::from_millis(8);
             out.set_rect = self.track_gesture(g, now, cx);
         } else {
             let (_, finished) = self.pet_frame(now);
-            let typing = self.typing(now);
-            if self.anim == Anim::Review {
-                match typing_step(typing, self.review_end.is_some(), finished) {
-                    TypingStep::Keep => {}
-                    TypingStep::Restart => {
-                        self.review_end = None;
-                        self.anim_start = now;
-                    }
-                    TypingStep::End => self.review_end = Some(now),
-                    TypingStep::Finish => {
-                        // Leave the typing state: `chat_anim` picks what follows.
-                        self.set_anim(Anim::Rest);
-                        self.next_blink = now + blink_delay();
-                    }
-                }
-            }
             match self.anim {
                 Anim::Working | Anim::Review | Anim::Rest | Anim::Blink => {
-                    let want = chat_anim(
-                        typing,
-                        self.review_ending(),
-                        self.turn_active,
-                        self.open_cards(),
-                    );
+                    let want = chat_anim(self.typing(now), self.turn_active, self.open_cards());
                     if want != Anim::Rest {
                         self.set_anim(want);
                     } else if self.anim == Anim::Blink && finished || self.anim == Anim::Working {
@@ -2678,49 +2643,14 @@ mod pet_state_tests {
     #[test]
     fn chat_pet_state_follows_typing_claude_and_idle() {
         // Nothing going on, or a card waiting for an answer: idle.
-        assert_eq!(chat_anim(false, false, false, 0), Anim::Rest);
-        assert_eq!(chat_anim(false, false, true, 1), Anim::Rest);
+        assert_eq!(chat_anim(false, false, 0), Anim::Rest);
+        assert_eq!(chat_anim(false, true, 1), Anim::Rest);
         // Claude thinking or writing: running row.
-        assert_eq!(chat_anim(false, false, true, 0), Anim::Working);
-        // The user typing (or within the hold after): review row, over the rest.
-        assert_eq!(chat_anim(true, false, false, 0), Anim::Review);
-        assert_eq!(chat_anim(true, false, true, 0), Anim::Review);
-        assert_eq!(chat_anim(true, false, true, 1), Anim::Review);
-        // The typing ending still playing: review row, even if Claude runs.
-        assert_eq!(chat_anim(false, true, true, 0), Anim::Review);
+        assert_eq!(chat_anim(false, true, 0), Anim::Working);
+        // The user writing (until the ending has played): over the rest.
+        assert_eq!(chat_anim(true, false, 0), Anim::Review);
+        assert_eq!(chat_anim(true, true, 0), Anim::Review);
+        assert_eq!(chat_anim(true, true, 1), Anim::Review);
         assert_eq!(TYPING_REVIEW_HOLD, Duration::from_secs(3));
-    }
-
-    #[test]
-    fn typing_loops_then_ends_once_and_typing_again_restarts() {
-        // Typing: keep looping.
-        assert_eq!(typing_step(true, false, false), TypingStep::Keep);
-        // Hold ran out: play the ending.
-        assert_eq!(typing_step(false, false, false), TypingStep::End);
-        // Ending playing.
-        assert_eq!(typing_step(false, true, false), TypingStep::Keep);
-        // Ending played: leave.
-        assert_eq!(typing_step(false, true, true), TypingStep::Finish);
-        // Typed again during the ending: back to the loop.
-        assert_eq!(typing_step(true, true, false), TypingStep::Restart);
-
-        // The default recipe: notes loop 0,1,2,1, then 3,4,5 once.
-        let pet = Pet::bundled(crate::pet::DEFAULT_BUNDLED);
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let cols = |end: Option<Instant>, times: &[u64]| -> Vec<usize> {
-            times
-                .iter()
-                .map(|t| frame_at(&pet, Anim::Review, start, at(*t), end).0.1)
-                .collect()
-        };
-        assert_eq!(
-            cols(None, &[0, 150, 300, 450, 600, 5000]),
-            [0, 1, 2, 1, 0, 1]
-        );
-        let end = Some(at(3000));
-        assert_eq!(cols(end, &[3000, 3150, 3300]), [3, 4, 5]);
-        assert!(frame_at(&pet, Anim::Review, start, at(3580), end).1);
-        assert!(!frame_at(&pet, Anim::Review, start, at(3579), end).1);
     }
 }
