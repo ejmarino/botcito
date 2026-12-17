@@ -445,8 +445,25 @@ mod tests {
             let pet = Pet::bundled(id);
             assert_eq!(pet.id, id);
             let counts: Vec<usize> = (0..9).map(|r| pet.frame_count(r)).collect();
-            assert_eq!(counts, vec![6, 8, 8, 4, 5, 8, 6, 6, 6], "{id}");
+            // v2 art: the idle row has one more frame than the guide's 6.
+            assert_eq!(counts, vec![7, 8, 8, 4, 5, 8, 6, 6, 6], "{id}");
+            assert!(pet.has_look(), "{id}");
         }
+    }
+
+    #[test]
+    fn bundled_sheet_cropped_to_nine_rows_has_no_look() {
+        let src = image::load_from_memory(BUNDLED[0].2).unwrap().into_rgba8();
+        let v1 = imageops::crop_imm(&src, 0, 0, src.width(), MIN_ROWS * CELL_H).to_image();
+        let mut bytes = Vec::new();
+        v1.write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let pet = Pet::from_parts(BUNDLED[0].1, &bytes, "otto").unwrap();
+        assert!(!pet.has_look());
+        assert_eq!(pet.frame_count(row::IDLE), 7);
     }
 
     #[test]
@@ -478,7 +495,7 @@ mod tests {
         assert_eq!(pet.display_name, "Otto");
         assert_eq!(pet.personality_file, None);
         assert_eq!(pet.personality_seed(), pet.description);
-        assert_eq!(pet.frame_count(row::IDLE), 6);
+        assert_eq!(pet.frame_count(row::IDLE), 7);
         std::fs::write(dir.join(PERSONALITY_SEED_FILE), "Calm and kind.\n").unwrap();
         let pet = Pet::load_dir(&dir).unwrap();
         assert_eq!(pet.personality_seed(), "Calm and kind.");
@@ -535,7 +552,7 @@ mod tests {
         let sheet = sheet_bytes(9, &[], &[]);
         let pet = Pet::from_parts(V2_JSON, &sheet, "t").unwrap();
         assert!(!pet.has_look());
-        assert_eq!(pet.frame_count(row::IDLE), 6);
+        assert_eq!(pet.frame_count(row::IDLE), 7);
         // A look pose falls back to the idle frame.
         assert!(std::ptr::eq(
             pet.frame_ref(FrameRef::Look(3)),

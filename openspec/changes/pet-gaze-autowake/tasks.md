@@ -10,8 +10,8 @@ All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never touch or stop t
 
 ## 2. Bundled pets to v2
 
-- [ ] 2.1 Copy `pet.json` and `spritesheet.webp` from `C:\Users\emiliano\Downloads\otto-codex-pet` and `...\gesia-codex-pet` into `assets/pets/otto` and `assets/pets/gesia` as data only (copy, run nothing), keeping `personality.md` and the repo's line endings. Verify: both sheets are 1536 × 2288 and `git diff --stat` shows only those four files.
-- [ ] 2.2 Update `bundled_pets_match_the_codex_layout` to expect `[7, 8, 8, 4, 5, 8, 6, 6, 6]` and `look.is_some()`. Add a test that crops a bundled sheet to 9 rows and gets `look == None`. Verify: `cargo test pet::` passes, including the personality seed tests.
+- [x] 2.1 Copy `pet.json` and `spritesheet.webp` from `C:\Users\emiliano\Downloads\otto-codex-pet` and `...\gesia-codex-pet` into `assets/pets/otto` and `assets/pets/gesia` as data only (copy, run nothing), keeping `personality.md` and the repo's line endings. Verify: both sheets are 1536 × 2288 and `git diff --stat` shows only those four files.
+- [x] 2.2 Update `bundled_pets_match_the_codex_layout` to expect `[7, 8, 8, 4, 5, 8, 6, 6, 6]` and `look.is_some()`. Add a test that crops a bundled sheet to 9 rows and gets `look == None`. Verify: `cargo test pet::` passes, including the personality seed tests.
 
 ## 3. Gaze tracker
 
