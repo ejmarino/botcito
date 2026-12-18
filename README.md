@@ -94,24 +94,26 @@ Microsoft Store or [aka.ms/getwinget](https://aka.ms/getwinget) first.
 Then build and run:
 
 ```powershell
-.\scripts\build.ps1 -NoInstaller
+cargo xtask build      # botcito.exe and the interaction plugins next to it
 .\target\release\botcito.exe
 ```
 
-That script checks the dependencies and builds everything: `botcito.exe` and the
-interaction plugins. Without `-NoInstaller` it builds the installer too.
-
 **`cargo build` alone does not build the plugins**, because they are compiled for
-WebAssembly. Botcito works without them, but with no interactions. While developing,
-build each part with its own command:
+WebAssembly. Botcito works without them, but with no interactions. `cargo xtask`
+does what cargo alone does not:
 
-```powershell
-cargo build                                          # or cargo run
-.\scripts\build-plugins.ps1 -Configuration debug     # release, if you leave it out
-```
+| Task | What it does |
+|---|---|
+| `cargo xtask build` | `botcito.exe` and the plugins in `target\release`. With `--debug`, in `target\debug` |
+| `cargo xtask plugins` | Only the plugins, next to the `botcito.exe` of that configuration (`--debug` too) |
+| `cargo xtask run` | Builds the debug version with its plugins and starts it (`--release` for the other one) |
+| `cargo xtask test` | `cargo fmt --check`, clippy with no warnings allowed, and every test |
+| `cargo xtask installer` | The release build and `dist\botcito-setup-<version>.exe` |
 
-The second one puts them in `action-plugins`, next to the `botcito.exe` of that
-configuration. Repeat it only when a plugin changes.
+It is a small program in `xtask/`, and `.cargo/config.toml` has the alias, so there is
+nothing to install. The scripts in `scripts\` and `installer\build.ps1` call it too:
+`.\scripts\build.ps1` checks the dependencies first and then builds the installer
+(`-NoInstaller` to skip it).
 
 `rust-toolchain.toml` pins Rust **1.100.1**, and rustup installs it
 automatically the first time. gpui 0.3.0 does not compile on 1.99. All direct
@@ -125,7 +127,7 @@ open a console window; debug builds (`cargo run`) do, which is handy for logs.
 Only one Botcito runs at a time; launching it again does nothing. Optional flags:
 `--options` and `--about` open those windows at startup.
 
-Run the tests with `cargo test --workspace`. They check, among other things, the locale
+Run the checks with `cargo xtask test`, or only the tests with `cargo test --workspace`. They check, among other things, the locale
 files, the bundled assistants, and that the bundled interactions play exactly as in
 their recordings (`action-plugins/recordings`). For that, they build the plugins.
 
@@ -167,7 +169,7 @@ $env:BOTCITO_FAKE_CLAUDE_VERSION = "2.1.100"; cargo run -- --chat
 
 ```powershell
 winget install --id JRSoftware.InnoSetup -e --scope user   # once
-.\installer\build.ps1
+.\installer\build.ps1                                     # or: cargo xtask installer
 ```
 
 This builds the release binary, the interaction plugins and
@@ -412,6 +414,7 @@ src/config.rs       settings file
 src/i18n.rs         string tables from locales/*.json
 crates/pet-space/   where the pet can be and how it bounces: monitors, edges, the way home
 crates/action-plugin/  helper crate to write interaction plugins
+xtask/              the tasks of `cargo xtask`
 action-plugins/     the bundled interactions (slingshot, catch-me) and their recordings
 assets/pets/        bundled assistants (otto, gesia)
 docs/               codex-pet format, recipes, how to write a plugin, screenshots

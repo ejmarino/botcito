@@ -191,7 +191,7 @@ crates/action-plugin/         helper crate: trait, data types, exports, random n
 action-plugins/slingshot/     plugin.json, src/lib.rs
 action-plugins/catch-me/      plugin.json, src/lib.rs
 ```
-`scripts/build-plugins.ps1` builds them for `wasm32-unknown-unknown` and puts each one in `action-plugins\<id>\`, next to the built program. It takes a profile and respects `CARGO_TARGET_DIR`. `build.ps1` calls it, and the installer copies the folder, deleting the old one first. With `cargo run` alone and no plugins built, Botcito works without interactions and the tab says where it looked. The folder of an external plugin is exactly the same thing, so copying a bundled one with another id is a good start for a new one.
+`cargo xtask plugins` (a small program in `xtask/`, also behind `scripts/build-plugins.ps1`) builds them for `wasm32-unknown-unknown` and puts each one in `action-plugins\<id>\`, next to the built program. It takes a profile and respects `CARGO_TARGET_DIR`. `cargo xtask build` and `build.ps1` call it, and the installer copies the folder, deleting the old one first. With `cargo run` alone and no plugins built, Botcito works without interactions and the tab says where it looked. The folder of an external plugin is exactly the same thing, so copying a bundled one with another id is a good start for a new one.
 
 ### D13. Proving that the modes stay the same
 The order of the work gives the proof:

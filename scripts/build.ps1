@@ -21,9 +21,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Missing dependencies. Run .\scripts\setup.ps1 
 if ($NoInstaller) {
     Push-Location $root
     try {
-        cargo build --release
-        if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-        & "$PSScriptRoot\build-plugins.ps1"
+        cargo xtask build
+        if ($LASTEXITCODE -ne 0) { throw 'cargo xtask build failed' }
         Write-Host "Binary: $root\target\release\botcito.exe"
     } finally {
         Pop-Location

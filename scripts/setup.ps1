@@ -370,7 +370,7 @@ if ($script:needNewTerminal -or $installedAny) {
     Write-Host 'PATH was refreshed for this session. Open a new terminal so other windows see the new tools.' -ForegroundColor Yellow
 }
 if (-not $bad) {
-    Write-Host 'Ready. Build with:  .\scripts\build.ps1 -NoInstaller   (installer: .\installer\build.ps1)' -ForegroundColor Green
+    Write-Host 'Ready. Build with:  cargo xtask build   (all the tasks: cargo xtask)' -ForegroundColor Green
     exit 0
 }
 if ($Check) {
