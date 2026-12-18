@@ -3,6 +3,9 @@
 use crate::app::AppState;
 use crate::config::{IdleMode, Modifiers};
 use crate::gaze::{self, Pose};
+#[cfg(debug_assertions)]
+use crate::interactions::FakeMouse;
+use crate::interactions::{self, Launch};
 use crate::pet::{CELL_H, CELL_W, FrameRef, Pet};
 use crate::platform::{self, Handle};
 use crate::prefs::Prefs;
@@ -19,7 +22,7 @@ const DRAG_THRESHOLD: i32 = 4;
 /// Floating idle mode: peak height (cell pixels) and period of the bob.
 const FLOAT_AMPLITUDE: f32 = 8.0;
 const FLOAT_PERIOD_SECS: f32 = 3.2;
-/// Walking speed back home after a slingshot, logical px/s at 100% pet size.
+/// Walking speed back home after an interaction, logical px/s at 100% pet size.
 const WALK_SPEED: f32 = 130.0;
 
 /// Distance (in physical pixels at 100% pet size) the pet travels per running frame,
@@ -172,13 +175,13 @@ pub struct PetView {
     /// Recent consecutive clicks: only a lone one can open the chat.
     click_streak: u32,
     last_click: Instant,
-    /// The slingshot overlay owns the pet right now.
+    /// The overlay of an interaction owns the pet right now.
     in_overlay: bool,
     /// The chat window owns the pet right now (this window is hidden).
     in_chat: bool,
     /// A lone click waiting to see whether a second one follows (double click).
     pending_click: Option<Instant>,
-    /// Window positions (screen px) still to walk to after a slingshot, the
+    /// Window positions (screen px) still to walk to after an interaction, the
     /// next one last. Empty when it is not walking.
     walk_path: Vec<(f32, f32)>,
     /// Exact window position while walking (sub-pixel).
@@ -531,44 +534,28 @@ impl PetView {
         let r = platform::window_rect(h);
         self.interrupt_walk(cx);
         let cfg = &cx.global::<AppState>().config;
-        let what = press_action(
-            platform::modifiers_down(),
-            cfg.slingshot_keys,
-            cfg.catch_keys,
-        );
-        if what != Press::Plain {
-            self.in_overlay = true;
-            self.drag = None;
-            self.pending_click = None;
-            self.click_streak = 0;
-            self.last_interaction = Instant::now();
-        }
-        if what == Press::CatchMe {
-            crate::stalked::start(
-                crate::stalked::Start {
-                    pet: self.pet.clone(),
-                    pet_handle: h,
-                    pet_rect: r,
-                    #[cfg(debug_assertions)]
-                    fake_mouse: None,
-                },
-                cx,
-            );
-            return;
-        }
-        if what == Press::Slingshot {
-            crate::slingshot::start(
-                crate::slingshot::Launch {
-                    pet: self.pet.clone(),
-                    pet_handle: h,
-                    pet_rect: r,
-                    anchor: cursor,
-                    #[cfg(debug_assertions)]
-                    auto_pull: None,
-                },
-                cx,
-            );
-            return;
+        let (keys, active) = (cfg.interaction_keys, cfg.active_interaction.clone());
+        let held = platform::modifiers_down();
+        if press_action(Button::Left, held, keys, Place::Desktop) == Press::Start {
+            let ready = interactions::prepare_active(cx);
+            // With the animations of the interaction, if they were just read.
+            self.pet = cx.global::<AppState>().pet.clone();
+            let launch = Launch {
+                pet: self.pet.clone(),
+                pet_handle: h,
+                pet_rect: r,
+                cursor,
+                #[cfg(debug_assertions)]
+                fake_mouse: None,
+            };
+            if ready && interactions::start(&active, launch, cx) {
+                self.in_overlay = true;
+                self.drag = None;
+                self.pending_click = None;
+                self.click_streak = 0;
+                self.last_interaction = Instant::now();
+                return;
+            }
         }
         self.drag = Some(Drag {
             cursor_start: cursor,
@@ -583,38 +570,42 @@ impl PetView {
         });
     }
 
-    /// Debug builds: "Catch me if you can" without a mouse (`BOTCITO_CATCH`).
-    #[cfg(debug_assertions)]
-    pub fn catch_me(&mut self, mouse: (f32, f32), cx: &mut Context<Self>) {
-        let Some(h) = self.handle else { return };
-        self.in_overlay = true;
-        crate::stalked::start(
-            crate::stalked::Start {
-                pet: self.pet.clone(),
-                pet_handle: h,
-                pet_rect: platform::window_rect(h),
-                fake_mouse: Some(mouse),
-            },
-            cx,
-        );
+    /// The right button: with the keys held, the list of interactions. The pet
+    /// goes on with what it was doing.
+    fn on_right_press(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let place = if self.in_chat {
+            Place::Chat
+        } else if self.in_overlay || self.drag.is_some() {
+            Place::Busy
+        } else {
+            Place::Desktop
+        };
+        let keys = cx.global::<AppState>().config.interaction_keys;
+        let held = platform::modifiers_down();
+        if press_action(Button::Right, held, keys, place) == Press::List {
+            self.open_list(cx);
+        }
     }
 
-    /// Debug builds: a slingshot shot without a mouse (`BOTCITO_THROW`).
+    pub fn open_list(&mut self, cx: &mut Context<Self>) {
+        if let Some(h) = self.handle {
+            cx.defer(move |cx| interactions::open_list(h, cx));
+        }
+    }
+
+    /// Debug builds: an interaction without a mouse (`BOTCITO_THROW`, `BOTCITO_CATCH`).
     #[cfg(debug_assertions)]
-    pub fn throw(&mut self, pull: (f32, f32), cx: &mut Context<Self>) {
+    pub fn play(&mut self, id: &str, fake_mouse: FakeMouse, cx: &mut Context<Self>) {
         let Some(h) = self.handle else { return };
         let r = platform::window_rect(h);
-        self.in_overlay = true;
-        crate::slingshot::start(
-            crate::slingshot::Launch {
-                pet: self.pet.clone(),
-                pet_handle: h,
-                pet_rect: r,
-                anchor: (r.x + r.w / 2, r.y + r.h / 2),
-                auto_pull: Some(pull),
-            },
-            cx,
-        );
+        let launch = Launch {
+            pet: self.pet.clone(),
+            pet_handle: h,
+            pet_rect: r,
+            cursor: (r.x + r.w / 2, r.y + r.h / 2),
+            fake_mouse: Some(fake_mouse),
+        };
+        self.in_overlay = interactions::start(id, launch, cx);
     }
 
     /// Advances the running cycle in proportion to the distance dragged, but never
@@ -640,7 +631,7 @@ impl PetView {
         drag.last_step = now;
     }
 
-    /// Called by the slingshot overlay when the pet comes to rest (or the shot is cancelled).
+    /// Called by the overlay of an interaction when it ends.
     pub fn end_overlay(
         &mut self,
         outcome: crate::overlay::Outcome,
@@ -683,8 +674,14 @@ impl PetView {
         if let crate::overlay::Outcome::Landed { x, y, home } = outcome {
             // "Gets up" with a jump first, then maybe walks back to where it was released.
             self.set_anim(Anim::Wake);
-            if cx.global::<AppState>().config.slingshot_return_home {
-                let r = self.rect_at((x, y), cx);
+            if let Some(home) = home {
+                let state = cx.global::<AppState>();
+                let reachable = |at| {
+                    let r = self.rect_at(at, cx);
+                    state.layout.user_place(r, &state.pet_shape())
+                };
+                let (r, home) = (reachable((x, y)), reachable(home));
+                let ((x, y), home) = ((r.x, r.y), (home.x, home.y));
                 platform::move_window(h, x, y);
                 self.place(r, window, cx);
                 self.walk_path = self.way_home(r, home, cx);
@@ -1060,6 +1057,7 @@ impl Render for PetView {
             .w(sz.width)
             .h(sz.height)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_press))
             .child(
                 sprite(&self.pet, frame, sz, lift, cfg.shadow)
                     .absolute()
@@ -1091,24 +1089,44 @@ impl Render for PetView {
     }
 }
 
-/// What a press on the pet starts, by the modifier keys held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Button {
+    Left,
+    Right,
+}
+
+/// Where the pet is when it is pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// On its own: resting, asleep, walking home, or with the chat minimized.
+    Desktop,
+    /// In the open chat.
+    Chat,
+    /// Being dragged, or in an interaction (which catches the left button).
+    Busy,
+}
+
+/// What a press on the pet does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Press {
     /// A click or a drag.
     Plain,
-    Slingshot,
-    CatchMe,
+    /// Starts the active interaction.
+    Start,
+    /// Opens the list of interactions.
+    List,
+    Nothing,
 }
 
-pub(crate) fn press_action(held: Modifiers, slingshot: Modifiers, catch_me: Modifiers) -> Press {
-    if held.is_empty() {
-        Press::Plain
-    } else if held == slingshot {
-        Press::Slingshot
-    } else if held == catch_me {
-        Press::CatchMe
-    } else {
-        Press::Plain
+/// The keys of the interactions (`keys`) count when exactly those are held.
+pub(crate) fn press_action(button: Button, held: Modifiers, keys: Modifiers, at: Place) -> Press {
+    let with_keys = !keys.is_empty() && held == keys;
+    match (button, at) {
+        (_, Place::Busy) => Press::Nothing,
+        (Button::Left, _) if !with_keys => Press::Plain,
+        (Button::Left, Place::Desktop) => Press::Start,
+        (Button::Right, Place::Desktop) if with_keys => Press::List,
+        _ => Press::Nothing,
     }
 }
 
@@ -1121,7 +1139,7 @@ struct GazeGate {
     option_on: bool,
     /// A chat window exists, open (pet inside it) or minimized.
     chat_window: bool,
-    /// Dragged, in the slingshot or "Catch me" overlay, or walking home.
+    /// Dragged, in an interaction, or walking home.
     busy: bool,
     /// Asleep or falling asleep.
     asleep: bool,
@@ -1139,20 +1157,34 @@ mod tests {
 
     #[test]
     fn the_keys_held_decide_what_a_press_does() {
+        use Button::{Left, Right};
+        use Place::{Busy, Chat, Desktop};
         let none = Modifiers::default();
         let ctrl = Modifiers { ctrl: true, ..none };
         let alt = Modifiers { alt: true, ..none };
         let both = Modifiers { alt: true, ..ctrl };
-        assert_eq!(press_action(alt, ctrl, alt), Press::CatchMe);
-        assert_eq!(press_action(ctrl, ctrl, alt), Press::Slingshot);
-        // Exactly those keys, not more.
-        assert_eq!(press_action(both, ctrl, alt), Press::Plain);
-        assert_eq!(press_action(none, ctrl, alt), Press::Plain);
-        // Off: an empty set never matches a press without keys.
-        assert_eq!(press_action(none, none, none), Press::Plain);
-        assert_eq!(press_action(alt, ctrl, none), Press::Plain);
-        // Never both: the slingshot wins.
-        assert_eq!(press_action(alt, alt, alt), Press::Slingshot);
+        let press = |button, held, at| press_action(button, held, ctrl, at);
+        assert_eq!(press(Left, ctrl, Desktop), Press::Start);
+        assert_eq!(press(Right, ctrl, Desktop), Press::List);
+        // Exactly those keys, not more and not others.
+        for held in [none, alt, both] {
+            assert_eq!(press(Left, held, Desktop), Press::Plain, "{held:?}");
+            assert_eq!(press(Right, held, Desktop), Press::Nothing, "{held:?}");
+        }
+        // With the chat open the keys do nothing, and without them all is as usual.
+        assert_eq!(press(Left, ctrl, Chat), Press::Nothing);
+        assert_eq!(press(Right, ctrl, Chat), Press::Nothing);
+        assert_eq!(press(Left, none, Chat), Press::Plain);
+        assert_eq!(press(Left, alt, Chat), Press::Plain);
+        for button in [Left, Right] {
+            assert_eq!(press(button, ctrl, Busy), Press::Nothing);
+        }
+        // Off: no keys chosen never matches a press without keys.
+        for held in [none, ctrl] {
+            assert_eq!(press_action(Left, held, none, Desktop), Press::Plain);
+            assert_eq!(press_action(Right, held, none, Desktop), Press::Nothing);
+            assert_eq!(press_action(Left, held, none, Chat), Press::Plain);
+        }
     }
 
     #[test]

@@ -24,7 +24,7 @@ For each action, the first **valid** recipe wins, in this order:
 
 1. the user's file;
 2. the assistant's file;
-3. Botcito's built-in default.
+3. Botcito's built-in default, or the one of the interaction that brings the action.
 
 A file overrides only the actions it lists. If a recipe in the user's file is rejected, the assistant's recipe for that action is used, and if that one is missing or rejected too, the default.
 
@@ -141,10 +141,13 @@ A new size applies when you save, also with the assistant on the screen or the c
 | `chat_failed` | failed | intro 0-7: 140 ×7, 240 (guide) | a turn error, a crash, a setup card |
 | `slingshot_aim` | waving | loop 0-3: 140, 140, 140, 280 (guide) | being pulled back |
 | `slingshot_flight_right`, `slingshot_flight_left` | running-right, running-left | loop 0-7 (speed-driven) | flying |
-| `slingshot_landed` | failed | intro `[5, 700]`, hold | knocked out after landing |
+| `slingshot_landed` | failed | intro `[5, 700]`, hold | knocked out after landing, if it slammed into an edge in that flight |
+| `slingshot_landed_soft` | idle | intro `[0, 700]`, hold | after landing without slamming into anything |
 | `stalked_annoyed` | waving | loop 0-3: 140, 140, 140, 280 (guide) | "Catch me if you can" with fire or bubbles: escaping slowly |
 | `stalked_escape_right`, `stalked_escape_left` | running-right, running-left | loop 0-7 (speed-driven) | "Catch me if you can" with fire or bubbles: escaping fast |
 | `stalked_thrusters` | jumping | loop 1, 2, 3, 2: 180, 260, 180, 260 | "Catch me if you can" with the gas jets: floating, the whole time |
+
+The `slingshot_*` and `stalked_*` actions come from the two bundled interactions, and their defaults are in `action-plugins/<name>/plugin.json`. Other [interaction plugins](action-plugins.md) can bring their own actions, and they are changed in the same way, by their names. **Edit animations** includes the ones of every interaction installed when the file is made. If you install one later and you had already edited your file, add its actions by hand. An edited action whose interaction is not installed any more is listed as unknown, and does nothing.
 
 The chat's idle state uses `rest` and `blink`. With the default recipes, the slingshot flight and the `stalked_*` escapes and thrusters cycle only through the cells the sheet has drawn in that row.
 
@@ -169,7 +172,7 @@ Botcito never fails to load an assistant because of `animations.json`.
 - A missing file is skipped without a word.
 - A file that cannot be read, is not valid JSON, or does not have `"version": 1` is skipped whole, with one problem listed. For JSON that is not valid, it has the line and the column.
 - A single recipe is skipped, with its problem listed, and the next source is used for that action, when:
-  - the action name is unknown;
+  - the action name is unknown, or its interaction is not installed;
   - it has a field the action does not support (for example `outro` on anything but `chat_typing`, or `intro` on a speed-driven action);
   - a field has the wrong type;
   - the row is unknown, or has no drawn frames in this spritesheet;
@@ -214,6 +217,7 @@ The bundled Otto's `animations.json`. It spells out every action. All of them ha
     "slingshot_flight_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
     "slingshot_flight_left":  { "row": "running-left",  "loop": [0, 1, 2, 3, 4, 5, 6, 7] },
     "slingshot_landed":       { "row": "failed", "intro": [[5, 700]], "hold": true },
+    "slingshot_landed_soft":  { "row": "idle", "intro": [[0, 700]], "hold": true },
 
     "stalked_annoyed":      { "row": "waving", "loop": [[0, 140], [1, 140], [2, 140], [3, 280]] },
     "stalked_escape_right": { "row": "running-right", "loop": [0, 1, 2, 3, 4, 5, 6, 7] },

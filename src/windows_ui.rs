@@ -2,13 +2,11 @@
 
 use crate::app::{self, AppState};
 use crate::claude::credentials;
-use crate::config::{
-    AUTO_WAKE_CHOICES, ClaudeMode, Config, DRAG_FPS_CHOICES, FlightRange, MAX_STALKED_SPEED,
-    MIN_STALKED_SPEED, Modifiers, ThemePref, Thruster,
-};
-use crate::i18n::{self, t, tf};
+use crate::config::{AUTO_WAKE_CHOICES, ClaudeMode, Config, DRAG_FPS_CHOICES, ThemePref};
+use crate::i18n::{self, Message, t, tf};
 
 mod assistants_tab;
+mod interactions_tab;
 mod pet_section;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
@@ -90,13 +88,39 @@ fn row(label: String, control: impl IntoElement) -> impl IntoElement {
         .child(control)
 }
 
-/// The title of a group of settings.
-fn heading(text: String) -> AnyElement {
+/// A group of settings in a box, with its title.
+fn section(title: String, rows: Vec<AnyElement>) -> AnyElement {
     div()
-        .pt_4()
-        .pb_1()
+        .flex()
+        .flex_col()
+        .px_4()
+        .pt_3()
+        .pb_2()
+        .mb_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(border())
+        .bg(surface())
+        .child(
+            div()
+                .pb_1()
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+/// The title over some sections that belong together.
+fn group(title: String) -> AnyElement {
+    div()
+        .pt_2()
+        .pb_2()
+        .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text)
+        .text_color(muted())
+        .child(title.to_uppercase())
         .into_any_element()
 }
 
@@ -120,65 +144,19 @@ fn locked(control: impl IntoElement) -> impl IntoElement {
         )
 }
 
-/// The row that picks the modifier keys of a mode, and a line under it when
-/// some key is dimmed because it would give the `other` mode's combination.
-fn keys_rows(
-    label: String,
-    id: &'static str,
-    keys: Modifiers,
-    other: Modifiers,
-    field: fn(&mut Config) -> &mut Modifiers,
-) -> Vec<AnyElement> {
-    type Flip = fn(&mut Modifiers);
-    let all: [(&'static str, bool, Flip); 4] = [
-        ("Ctrl", keys.ctrl, |m| m.ctrl = !m.ctrl),
-        ("Alt", keys.alt, |m| m.alt = !m.alt),
-        ("Shift", keys.shift, |m| m.shift = !m.shift),
-        ("Win", keys.meta, |m| m.meta = !m.meta),
-    ];
-    let mut any_taken = false;
-    let mut buttons = div().flex().items_center().gap_1();
-    for (i, (name, on, flip)) in all.into_iter().enumerate() {
-        let mut new = keys;
-        flip(&mut new);
-        let taken = Modifiers::taken(new, other);
-        any_taken |= taken;
-        buttons = buttons.child(div().when(taken, |d| d.opacity(0.35)).child(button(
-            (id, i),
-            name,
-            on,
-            move |_, _, cx| {
-                if !taken {
-                    app::update_config(cx, |c| flip(field(c)));
-                }
-            },
-        )));
-    }
-    if keys.is_empty() {
-        buttons = buttons.child(
-            div()
-                .pl_1()
-                .text_size(px(12.))
-                .text_color(muted())
-                .child(t("options.disabled")),
-        );
-    }
-    let mut out = vec![row(label, buttons).into_any_element()];
-    if any_taken {
-        out.push(
-            div()
-                .pt_1()
-                .text_size(px(12.))
-                .text_color(muted())
-                .child(t("options.keys_taken"))
-                .into_any_element(),
-        );
-    }
-    out
+/// An on/off setting of Botcito.
+fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl IntoElement {
+    switch(id, value, move |cx| {
+        app::update_config(cx, |c| set(c, !value))
+    })
 }
 
 /// On/off switch: a pill with a sliding knob.
-fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl IntoElement {
+fn switch(
+    id: impl Into<ElementId>,
+    value: bool,
+    flip: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
     let (track, knob_offset) = if value {
         (accent(), px(20.))
     } else {
@@ -193,7 +171,7 @@ fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl Int
         .bg(track)
         .cursor_pointer()
         .hover(|s| s.opacity(0.85))
-        .on_click(move |_, _, cx| app::update_config(cx, |c| set(c, !value)))
+        .on_click(move |_, _, cx| flip(cx))
         .child(
             div()
                 .absolute()
@@ -207,18 +185,19 @@ fn toggle(id: &'static str, value: bool, set: fn(&mut Config, bool)) -> impl Int
 }
 
 fn stepper(
-    id: &'static str,
+    id: impl Into<ElementId>,
     value: String,
     dec: impl Fn(&mut App) + 'static,
     inc: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
+        .id(id.into())
         .flex()
         .items_center()
         .gap_2()
-        .child(button((id, 0usize), "-", false, move |_, _, cx| dec(cx)))
+        .child(button("less", "-", false, move |_, _, cx| dec(cx)))
         .child(div().min_w(px(64.)).flex().justify_center().child(value))
-        .child(button((id, 1usize), "+", false, move |_, _, cx| inc(cx)))
+        .child(button("more", "+", false, move |_, _, cx| inc(cx)))
 }
 
 fn page(window: &mut Window, title: String) -> gpui::Div {
@@ -258,11 +237,44 @@ pub enum Tab {
     #[default]
     General,
     Assistants,
+    Interactions,
+}
+
+impl Tab {
+    const ALL: [Tab; 3] = [Tab::General, Tab::Assistants, Tab::Interactions];
+
+    fn title(self) -> String {
+        t(match self {
+            Tab::General => "options.tab_general",
+            Tab::Assistants => "options.tab_assistants",
+            Tab::Interactions => "options.tab_interactions",
+        })
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::General => "icons/settings.svg",
+            Tab::Assistants => "icons/assistant.svg",
+            Tab::Interactions => "icons/interactions.svg",
+        }
+    }
+}
+
+fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
+    gpui::svg()
+        .path(path)
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn sidebar_bg() -> Hsla {
+    c(0xeef1f4, 0x010409)
 }
 
 pub struct OptionsView {
     /// Where each tab is scrolled to.
-    scroll: [ScrollHandle; 2],
+    scroll: [ScrollHandle; 3],
     assistants: assistants_tab::AssistantsTab,
     _subs: Vec<Subscription>,
     /// The saved API key, masked; `None` when there is none.
@@ -271,6 +283,8 @@ pub struct OptionsView {
     pets: pet_section::PetSection,
     /// Result of the last key action: (text, is error).
     notice: Option<(String, bool)>,
+    /// Why the folder of plugins could not be opened.
+    plugin_folder_error: Option<Message>,
 }
 
 /// Anthropic's page on third-party use of plan logins (linked from Options).
@@ -287,12 +301,14 @@ impl OptionsView {
             }),
         ];
         app::refresh_assistants(cx);
+        crate::interactions::refresh(cx, |_| {});
         let mut v = Self {
             scroll: Default::default(),
             assistants: assistants_tab::AssistantsTab::new(cx),
             _subs: subs,
             masked_key: None,
             notice: None,
+            plugin_folder_error: None,
             pets: pet_section::PetSection::new(window, cx),
         };
         v.refresh_key();
@@ -302,8 +318,8 @@ impl OptionsView {
     }
 
     /// Debug builds: for screenshots and tests without a mouse.
-    /// `BOTCITO_OPTIONS` has steps separated by commas: `assistants` (that
-    /// tab), `list` (open it), `edit` (make the animations copy, without an
+    /// `BOTCITO_OPTIONS` has steps separated by commas: `assistants` and
+    /// `interactions` (those tabs), `list` (open it), `edit` (make the animations copy, without an
     /// editor) and `scroll=500`. `BOTCITO_IMPORT` is a zip to import.
     #[cfg(debug_assertions)]
     fn run_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -313,6 +329,7 @@ impl OptionsView {
         {
             match step.split_once('=').unwrap_or((step, "")) {
                 ("assistants", _) => self.show_tab(Tab::Assistants, window, cx),
+                ("interactions", _) => self.show_tab(Tab::Interactions, window, cx),
                 ("list", _) => self.open_list(cx),
                 ("edit", _) => self.edit_animations(false, cx),
                 ("scroll", y) => {
@@ -340,6 +357,9 @@ impl OptionsView {
             // So the list can be used with the keyboard.
             window.focus(&self.assistants.focus.clone(), cx);
             app::refresh_assistants(cx);
+        }
+        if tab == Tab::Interactions {
+            crate::interactions::refresh(cx, |_| {});
         }
         cx.notify();
     }
@@ -422,7 +442,6 @@ impl OptionsView {
     /// The "Claude" part of Options: payment mode, key, CLI path.
     fn claude_section(&mut self, cfg: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        out.push(heading(t("options.claude.title")));
         let mode = cfg.claude.mode;
         out.push(
             row(
@@ -574,198 +593,90 @@ impl Render for OptionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::appearance::apply(window, cx);
         let tab = cx.global::<AppState>().options_tab;
-        let tab_button = |id: &'static str, label: &str, to: Tab| {
-            button(
-                id,
-                t(label),
-                tab == to,
-                cx.listener(move |this, _: &ClickEvent, window, cx| this.show_tab(to, window, cx)),
-            )
+        let item = |to: Tab| {
+            let selected = tab == to;
+            let fg = if selected {
+                gpui::white()
+            } else {
+                text_color()
+            };
+            div()
+                .id(("tab", to as usize))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py(px(7.))
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(fg)
+                .when(selected, |d| d.bg(accent()))
+                .when(!selected, |d| d.hover(|s| s.bg(divider())))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.show_tab(to, window, cx)
+                }))
+                .child(icon(to.icon(), 16., fg))
+                .child(to.title())
         };
-        let tabs = div()
+        let sidebar = div()
             .flex()
+            .flex_col()
             .flex_none()
+            .w(px(200.))
             .gap_1()
-            .px_5()
-            .pt_4()
-            .pb_3()
-            .border_b_1()
+            .p_3()
+            .bg(sidebar_bg())
+            .border_r_1()
             .border_color(border())
-            .child(tab_button(
-                "tab-general",
-                "options.tab_general",
-                Tab::General,
-            ))
-            .child(tab_button(
-                "tab-assistants",
-                "options.tab_assistants",
-                Tab::Assistants,
-            ));
+            .children(Tab::ALL.map(item));
         let rows = match tab {
             Tab::General => self.general_tab(cx),
             Tab::Assistants => self.assistants_tab(cx),
+            Tab::Interactions => self.interactions_tab(cx),
         };
         let close = button("close", t("options.close"), true, |_, window, _| {
             window.remove_window()
         });
-        page(window, t("options.title")).child(tabs).child(
-            div()
-                .id(("tab", tab as usize))
-                .track_scroll(&self.scroll[tab as usize])
-                .overflow_y_scroll()
-                .flex_1()
-                .min_h_0()
-                .px_5()
-                .pb_5()
-                .pt_1()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(rows)
-                        .child(div().flex().justify_end().pt_3().child(close)),
-                ),
-        )
+        let title = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pb_3()
+            .text_size(px(22.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(icon(tab.icon(), 22., accent()))
+            .child(tab.title());
+        let content = div()
+            .id(("page", tab as usize))
+            .track_scroll(&self.scroll[tab as usize])
+            .overflow_y_scroll()
+            .flex_1()
+            .min_w_0()
+            .px_6()
+            .py_5()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(title)
+                    .children(rows)
+                    .child(div().flex().justify_end().pt_1().child(close)),
+            );
+        page(window, t("options.title"))
+            .flex_row()
+            .child(sidebar)
+            .child(content)
     }
 }
 
 impl OptionsView {
-    /// What is not about the assistants.
+    /// What is about neither the assistants nor the interactions.
     fn general_tab(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cfg = cx.global::<AppState>().config.clone();
 
         // Claude (payment mode, key, program)
-        let mut children = self.claude_section(&cfg, cx);
-        children.push(div().pt_3().into_any_element());
-
-        // Slingshot: modifier keys (multi-select) and what happens after landing.
-        children.extend(keys_rows(
-            t("options.slingshot_keys"),
-            "key",
-            cfg.slingshot_keys,
-            cfg.catch_keys,
-            |c| &mut c.slingshot_keys,
-        ));
-        let home = cfg.slingshot_return_home;
-        children.push(
-            row(
-                t("options.slingshot_after"),
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(button(
-                        "sl-home",
-                        t("options.return_home"),
-                        home,
-                        |_, _, cx| app::update_config(cx, |c| c.slingshot_return_home = true),
-                    ))
-                    .child(button("sl-stay", t("options.stay"), !home, |_, _, cx| {
-                        app::update_config(cx, |c| c.slingshot_return_home = false)
-                    })),
-            )
-            .into_any_element(),
-        );
-
-        let range_button = |id: &'static str, label: String, range: FlightRange| {
-            button(id, label, cfg.slingshot_range == range, move |_, _, cx| {
-                app::update_config(cx, |c| c.slingshot_range = range)
-            })
-        };
-        children.push(
-            row(
-                t("options.slingshot_range"),
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(range_button(
-                        "range-all",
-                        t("options.range_all"),
-                        FlightRange::All,
-                    ))
-                    .child(range_button(
-                        "range-monitor",
-                        t("options.range_monitor"),
-                        FlightRange::Monitor,
-                    )),
-            )
-            .into_any_element(),
-        );
-
-        children.push(
-            row(
-                t("options.slingshot_trajectory"),
-                toggle("trajectory", cfg.slingshot_trajectory, |c, v| {
-                    c.slingshot_trajectory = v
-                }),
-            )
-            .into_any_element(),
-        );
-
-        // "Catch me if you can"
-        children.extend(keys_rows(
-            t("options.catch_keys"),
-            "catch-key",
-            cfg.catch_keys,
-            cfg.slingshot_keys,
-            |c| &mut c.catch_keys,
-        ));
-        children.push(
-            row(
-                t("options.stalked_speed"),
-                stepper(
-                    "stalked-speed",
-                    format!("{}%", cfg.stalked_speed),
-                    |cx| {
-                        app::update_config(cx, |c| {
-                            c.stalked_speed = c
-                                .stalked_speed
-                                .saturating_sub(25)
-                                .clamp(MIN_STALKED_SPEED, MAX_STALKED_SPEED)
-                        })
-                    },
-                    |cx| {
-                        app::update_config(cx, |c| {
-                            c.stalked_speed =
-                                (c.stalked_speed + 25).clamp(MIN_STALKED_SPEED, MAX_STALKED_SPEED)
-                        })
-                    },
-                ),
-            )
-            .into_any_element(),
-        );
-        let effect_button = |id: &'static str, label: String, effect: Thruster| {
-            button(
-                id,
-                label,
-                cfg.catch_propulsion == effect,
-                move |_, _, cx| app::update_config(cx, |c| c.catch_propulsion = effect),
-            )
-        };
-        children.push(
-            row(
-                t("options.stalked_effect"),
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(effect_button(
-                        "fx-gas",
-                        t("options.effect_gas"),
-                        Thruster::Gas,
-                    ))
-                    .child(effect_button(
-                        "fx-fire",
-                        t("options.effect_fire"),
-                        Thruster::Fire,
-                    ))
-                    .child(effect_button(
-                        "fx-bubbles",
-                        t("options.effect_bubbles"),
-                        Thruster::Bubbles,
-                    )),
-            )
-            .into_any_element(),
-        );
+        let claude = self.claude_section(&cfg, cx);
+        let mut children: Vec<AnyElement> = Vec::new();
 
         children.push(
             row(
@@ -833,18 +744,15 @@ impl OptionsView {
         }
         children.push(row(t("options.language"), langs).into_any_element());
 
-        children.push(
-            div()
-                .pt_3()
-                .text_size(px(11.))
-                .text_color(muted())
-                .child(tf(
-                    "options.saved_to",
-                    &[("path", &Config::path().display().to_string())],
-                ))
-                .into_any_element(),
+        let saved_to = tf(
+            "options.saved_to",
+            &[("path", &Config::path().display().to_string())],
         );
-        children
+        vec![
+            section(t("options.claude.title"), claude),
+            section(t("options.app"), children),
+            note(saved_to).pb_3().into_any_element(),
+        ]
     }
 }
 
@@ -855,65 +763,66 @@ impl Render for AboutView {
         crate::appearance::apply(window, cx);
         let pet = cx.global::<AppState>().pet.clone();
         let frame = pet.frame(0, 0).image.clone();
-        let children: Vec<AnyElement> = vec![
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(img(frame).w(px(96.)).h(px(104.)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(px(24.))
-                                .font_weight(FontWeight::BOLD)
-                                .child("Botcito"),
-                        )
-                        .child(div().text_color(muted()).child(tf(
-                            "about.version",
-                            &[("version", env!("CARGO_PKG_VERSION"))],
-                        ))),
-                )
-                .into_any_element(),
-            div()
-                .py_2()
-                .text_color(muted())
-                .child(t("about.tagline"))
-                .into_any_element(),
-            div()
-                .mt_2()
-                .p_3()
-                .rounded_md()
-                .bg(surface())
-                .border_1()
-                .border_color(border())
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(muted())
-                        .child(t("about.pet")),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{} ({})", pet.display_name, pet.id)),
-                )
-                .child(div().child(pet.description.clone()))
-                .into_any_element(),
-            div()
-                .flex()
-                .justify_end()
-                .pt_3()
-                .child(button("close", t("about.close"), true, |_, window, _| {
-                    window.remove_window()
-                }))
-                .into_any_element(),
-        ];
+        let children: Vec<AnyElement> =
+            vec![
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(img(frame).w(px(96.)).h(px(104.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(24.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("Botcito"),
+                            )
+                            .child(div().text_color(muted()).child(tf(
+                                "about.version",
+                                &[("version", env!("BOTCITO_VERSION"))],
+                            ))),
+                    )
+                    .into_any_element(),
+                div()
+                    .py_2()
+                    .text_color(muted())
+                    .child(t("about.tagline"))
+                    .into_any_element(),
+                div()
+                    .mt_2()
+                    .p_3()
+                    .rounded_md()
+                    .bg(surface())
+                    .border_1()
+                    .border_color(border())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(muted())
+                            .child(t("about.pet")),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} ({})", pet.display_name, pet.id)),
+                    )
+                    .child(div().child(pet.description.clone()))
+                    .into_any_element(),
+                div()
+                    .flex()
+                    .justify_end()
+                    .pt_3()
+                    .child(button("close", t("about.close"), true, |_, window, _| {
+                        window.remove_window()
+                    }))
+                    .into_any_element(),
+            ];
         page(window, t("about.title"))
             .p_5()
             .gap_1()

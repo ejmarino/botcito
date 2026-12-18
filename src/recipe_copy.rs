@@ -53,8 +53,20 @@ pub fn state(data: &PetData, pet: &Pet) -> State {
         return State::Unedited;
     }
     State::Edited {
-        original_changed: base.is_some() && base != comparable(&original_text(pet)),
+        original_changed: match (base, comparable(&original_text(pet))) {
+            (Some(base), Some(now)) => changed(&base, &now),
+            _ => false,
+        },
     }
+}
+
+/// Whether something that the base has is different now. Actions that are only
+/// in one of them come from installing or removing an interaction.
+fn changed(base: &Value, now: &Value) -> bool {
+    let of = |v: &Value, part: &str| v[part].as_object().cloned().unwrap_or_default();
+    let (was, is) = (of(base, "actions"), of(now, "actions"));
+    of(base, "settings") != of(now, "settings")
+        || was.iter().any(|(k, v)| is.get(k).is_some_and(|n| n != v))
 }
 
 /// The contents of a file without its notes, to tell whether two say the same.
@@ -102,12 +114,11 @@ pub fn restore(data: &PetData) -> io::Result<()> {
 }
 
 /// When an action comes after these, the file gets a blank line.
-const GROUP_ENDS: [Action; 5] = [
+const GROUP_ENDS: [Action; 4] = [
     Action::Wake,
     Action::Stir,
     Action::WalkLeft,
     Action::ChatFailed,
-    Action::SlingshotLanded,
 ];
 
 /// What the assistant plays without the user's file, and every setting, as a
@@ -119,10 +130,15 @@ pub fn original_text(pet: &Pet) -> String {
     let mut lines = Vec::new();
     for a in Action::ALL {
         let recipe = drawn(pet.recipes.get(a), &counts);
-        lines.push((a.name(), recipe_json(a, &recipe), GROUP_ENDS.contains(&a)));
+        let json = recipe_json(a.speed_driven(), &recipe);
+        lines.push((a.name(), json, GROUP_ENDS.contains(&a)));
         if a == Action::WalkLeft {
             lines.push(("gaze", gaze_json(&pet.recipes.gaze), true));
         }
+    }
+    for (a, recipe) in pet.recipes.of_plugins() {
+        let json = recipe_json(a.follows_speed, &drawn(recipe, &counts));
+        lines.push((&a.name, json, false));
     }
     let last = lines.len() - 1;
     let mut out = String::from("{\n  \"version\": 1,\n\n");
@@ -174,11 +190,11 @@ fn drawn(recipe: &Recipe, counts: &[usize]) -> Recipe {
     }
 }
 
-fn recipe_json(action: Action, r: &Recipe) -> String {
+fn recipe_json(follows_speed: bool, r: &Recipe) -> String {
     let frames = |list: &[Frame]| -> Value {
         list.iter()
             .map(|&(col, ms)| {
-                if action.speed_driven() {
+                if follows_speed {
                     json!(col)
                 } else {
                     json!([col, ms])
@@ -431,6 +447,51 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         ensure(&data, &before).unwrap();
         assert_eq!(read(&path), "{");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_new_interaction_is_not_a_change_of_the_original() {
+        let root = temp_root("plugins");
+        let data = PetData::new(&root, "otto");
+        let pet = Pet::bundled("otto");
+        let path = ensure(&data, &pet).unwrap();
+        let full = read(&path);
+        assert!(full.contains("\"slingshot_aim\": {") && full.contains("\"stalked_thrusters\": {"));
+        // A copy from before an interaction was installed.
+        let without = |text: &str| {
+            let mut v: Value = serde_json::from_str(text).unwrap();
+            let actions = v["actions"].as_object_mut().unwrap();
+            actions.remove("stalked_thrusters").unwrap();
+            v.to_string()
+        };
+        let base = data.dir().join(BASE_FILE);
+        std::fs::write(&base, without(&full)).unwrap();
+        let mine = without(&full.replace("[[0, 1000]]", "[[0, 500]]"));
+        std::fs::write(&path, &mine).unwrap();
+        let edited = State::Edited {
+            original_changed: false,
+        };
+        assert_eq!(state(&data, &pet), edited);
+        ensure(&data, &pet).unwrap();
+        assert_eq!(read(&path), mine, "an edited file is not touched");
+        assert!(resolve(&pet, &data).warnings.is_empty());
+        // Not edited: it gets the new action.
+        std::fs::write(&path, without(&full)).unwrap();
+        ensure(&data, &pet).unwrap();
+        assert_eq!(read(&path), full);
+        // The interaction is not there any more: only an edited action is told.
+        let gone = full.replace("slingshot_aim", "gone_aim");
+        std::fs::write(&base, &gone).unwrap();
+        std::fs::write(&path, &gone).unwrap();
+        assert_eq!(resolve(&pet, &data), pet.recipes);
+        let aim = "\"gone_aim\": { \"row\": ";
+        assert!(gone.contains(&format!("{aim}\"waving\"")));
+        let edit = gone.replace(&format!("{aim}\"waving\""), &format!("{aim}\"idle\""));
+        std::fs::write(&path, edit).unwrap();
+        let problems = resolve(&pet, &data).warnings;
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].text().contains("gone_aim"));
         let _ = std::fs::remove_dir_all(root);
     }
 

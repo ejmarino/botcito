@@ -1,12 +1,26 @@
-//! Embeds every `locales/*.json` file into the binary, and puts the bundled
+//! Gives the program its version from the git tags, embeds every
+//! `locales/*.json` file into the binary, and puts the bundled
 //! assistants (`assets/pets`) in a `pets` folder next to the built program.
 //! Adding a language or an assistant only requires adding its files.
 use std::{env, fs, io, path::Path};
+
+#[path = "xtask/src/version.rs"]
+#[allow(dead_code)]
+mod version;
 
 fn main() {
     let root = env::var("CARGO_MANIFEST_DIR").unwrap();
     let out_dir = env::var("OUT_DIR").unwrap();
     embed_locales(&Path::new(&root).join("locales"), Path::new(&out_dir));
+
+    // The version, from the git tags (see xtask/src/version.rs).
+    let version = version::current(Path::new(&root), &env::var("CARGO_PKG_VERSION").unwrap());
+    println!("cargo:rustc-env=BOTCITO_VERSION={version}");
+    println!("cargo:rerun-if-env-changed=BOTCITO_VERSION");
+    println!("cargo:rerun-if-changed=xtask/src/version.rs");
+    for file in version::watched_files(Path::new(&root)) {
+        println!("cargo:rerun-if-changed={file}");
+    }
 
     // Cargo looks at every file inside the folder.
     println!("cargo:rerun-if-changed=assets/pets");

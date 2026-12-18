@@ -6,6 +6,7 @@
 //! of the code stays portable.
 
 pub use imp::*;
+pub use pet_space::Rect;
 
 /// Opens a file or a folder as a double click would, without blocking. If no
 /// program is set for the file, Windows asks which one to use.
@@ -16,15 +17,6 @@ pub async fn open_path(path: std::path::PathBuf) -> Result<(), String> {
         let _ = tx.send(open_path_blocking(&path));
     });
     rx.await.unwrap_or_else(|_| Err("?".into()))
-}
-
-/// Screen rectangle in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
 }
 
 /// Moves and resizes a window so it ends exactly at `r`. Entering a monitor
@@ -297,6 +289,23 @@ mod imp {
                 WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0;
             SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex | extra as isize);
             let _ = SetLayeredWindowAttributes(hwnd(h), COLORREF(0), 255, LWA_ALPHA);
+        }
+    }
+
+    /// Shows a menu at the cursor and waits until it closes, with every other
+    /// window going on meanwhile. Call it outside gpui updates. A menu only
+    /// closes with a click elsewhere if its window `h` is in front, so the
+    /// program that was there loses the focus for that moment.
+    pub fn show_menu(menu: &tray_icon::menu::Menu, h: Handle) {
+        use tray_icon::menu::ContextMenu;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        // SAFETY: `h` is the pet window, which lives as long as the program.
+        unsafe {
+            let front = GetForegroundWindow();
+            menu.show_context_menu_for_hwnd(h, None);
+            if GetForegroundWindow() == hwnd(h) && !front.is_invalid() {
+                let _ = SetForegroundWindow(front);
+            }
         }
     }
 
@@ -680,6 +689,7 @@ mod imp {
     pub fn modifiers_down() -> crate::config::Modifiers {
         crate::config::Modifiers::default()
     }
+    pub fn show_menu(_menu: &tray_icon::menu::Menu, _h: Handle) {}
     pub fn set_window_region(_h: Handle, _runs: &[Run], _sx: f32, _sy: f32) {}
     pub fn clear_window_region(_h: Handle) {}
     pub fn set_window_region_rects(_h: Handle, _rects: &[Rect]) {}

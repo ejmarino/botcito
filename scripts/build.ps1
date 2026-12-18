@@ -1,9 +1,11 @@
 <#
 .SYNOPSIS
-    Checks the build dependencies, then builds the release binary and the installer.
+    Checks the build dependencies, then builds the release binary, the interaction
+    plugins and the installer.
 
 .PARAMETER NoInstaller
-    Build only target\release\botcito.exe, skipping Inno Setup.
+    Build only target\release (botcito.exe and the folders next to it), skipping
+    Inno Setup.
 #>
 [CmdletBinding()]
 param(
@@ -19,13 +21,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Missing dependencies. Run .\scripts\setup.ps1 
 if ($NoInstaller) {
     Push-Location $root
     try {
-        cargo build --release
-        if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+        cargo xtask build
+        if ($LASTEXITCODE -ne 0) { throw 'cargo xtask build failed' }
         Write-Host "Binary: $root\target\release\botcito.exe"
     } finally {
         Pop-Location
     }
 } else {
-    # installer\build.ps1 runs `cargo build --release` itself, then Inno Setup.
+    # installer\build.ps1 builds the same itself, and then runs Inno Setup.
     & "$root\installer\build.ps1"
 }

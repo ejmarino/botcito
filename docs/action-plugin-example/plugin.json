@@ -1,0 +1,31 @@
+{
+  "api": 1,
+  "id": "come-here",
+  "version": "1.0.0",
+  "author": "Your name",
+  "name": { "en": "Come here", "es": "Vení para acá" },
+  "description": {
+    "en": "It comes to the mouse, and rests when it gets there.",
+    "es": "Viene hasta el mouse, y descansa cuando llega."
+  },
+  "settings": [
+    {
+      "key": "speed",
+      "type": "number",
+      "min": 200,
+      "max": 2000,
+      "step": 200,
+      "default": 800,
+      "name": { "en": "Speed", "es": "Velocidad" }
+    },
+    {
+      "key": "trail",
+      "type": "toggle",
+      "default": true,
+      "name": { "en": "Leave a trail", "es": "Dejar una estela" }
+    }
+  ],
+  "actions": {
+    "come_here_glide": { "row": "jumping", "loop": [[1, 200], [2, 200]] }
+  }
+}

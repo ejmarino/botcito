@@ -26,7 +26,7 @@ use crate::monitors::{Extent, Layout, PetShape};
 use crate::pet::FrameRef;
 use crate::pet::{CELL_H, CELL_W, Pet};
 use crate::pet_view::{
-    Anim, Press, double_click_window, float_lift, frame_at, press_action, sprite,
+    Anim, Button, Place, Press, double_click_window, float_lift, frame_at, press_action, sprite,
 };
 use crate::platform::{self, Handle, Rect};
 use agent::AgentEvent;
@@ -1017,7 +1017,7 @@ impl ChatView {
 
     /// Restored from the taskbar: take the pet again and rebuild the window
     /// around wherever it is now. Returns the new window rect, or `None` when
-    /// the pet is busy (slingshot, stalked, being dragged): stay minimized.
+    /// the pet is busy (in an interaction, being dragged): stay minimized.
     fn unpark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Rect> {
         let pet_window = cx.global::<AppState>().pet_window?;
         let taken = pet_window
@@ -2741,10 +2741,10 @@ impl Render for ChatView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    let cfg = &cx.global::<AppState>().config;
+                    let keys = cx.global::<AppState>().config.interaction_keys;
                     let held = platform::modifiers_down();
-                    if press_action(held, cfg.slingshot_keys, cfg.catch_keys) == Press::CatchMe {
-                        // That mode is for the pet on its own; here the press
+                    if press_action(Button::Left, held, keys, Place::Chat) == Press::Nothing {
+                        // Interactions are for the pet on its own; here the press
                         // must not close the chat.
                         return;
                     }
@@ -2814,7 +2814,7 @@ impl Render for ChatView {
 mod placement_tests {
     use super::*;
     use crate::monitors::PetShape;
-    use crate::monitors::tests::owner;
+    use crate::monitors::testing::owner;
 
     const PET: PetShape = PetShape {
         body: (30, 25, 163, 202),

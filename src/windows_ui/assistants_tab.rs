@@ -3,8 +3,8 @@
 //! all. See `openspec/changes/assistants-tab`.
 
 use super::{
-    OptionsView, accent, border, button, danger, heading, locked, muted, note, row, step_auto_wake,
-    step_fps, stepper, surface, toggle,
+    OptionsView, accent, border, button, danger, group, locked, muted, note, row, section,
+    step_auto_wake, step_fps, stepper, surface, toggle,
 };
 use crate::app::{self, AppState};
 use crate::assistant_import::{self, ImportError, Prepared};
@@ -92,12 +92,19 @@ impl AssistantsTab {
 
 impl OptionsView {
     pub(super) fn assistants_tab(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = self.list_rows(cx);
-        out.extend(self.folder_rows(cx));
-        out.extend(self.animation_rows(cx));
-        out.extend(self.pets.render(cx, |v: &mut OptionsView| &mut v.pets));
-        out.extend(shared_rows(cx));
-        out
+        let mut choice = self.list_rows(cx);
+        choice.extend(self.folder_rows(cx));
+        let animations = self.animation_rows(cx);
+        let (texts, memory) = self.pets.render(cx, |v: &mut OptionsView| &mut v.pets);
+        vec![
+            group(t("assistants.group_assistant")),
+            section(t("assistants.choice"), choice),
+            section(t("animations.title"), animations),
+            section(t("shared.title"), shared_rows(cx)),
+            group(t("assistants.group_ai")),
+            section(t("assistants.character"), texts),
+            section(t("options.memory.title"), memory),
+        ]
     }
 
     // ---- The list ----
@@ -209,7 +216,7 @@ impl OptionsView {
             .flex()
             .flex_col()
             .gap_1()
-            .py_2()
+            .pb_2()
             .child(
                 div()
                     .flex()
@@ -604,7 +611,6 @@ impl OptionsView {
                 locked(restore).into_any_element()
             });
         let mut out = vec![
-            heading(t("animations.title")),
             note(tf("animations.help", &[("pet", &pet.display_name)])).into_any_element(),
             buttons.into_any_element(),
             note(path.display().to_string()).into_any_element(),
@@ -684,10 +690,7 @@ fn shared_rows(cx: &App) -> Vec<AnyElement> {
     let state = cx.global::<AppState>();
     let own = &state.pet.recipes.settings;
     let cfg = state.prefs();
-    let mut out = vec![
-        heading(t("shared.title")),
-        note(t("shared.help")).into_any_element(),
-    ];
+    let mut out = vec![note(t("shared.help")).into_any_element()];
     let mut add = |setting: Setting, control: AnyElement| {
         let label = setting.label().text();
         let why = match own.source(setting) {

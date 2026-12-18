@@ -40,10 +40,12 @@ character on the desktop rather than launching a chat client.
 - By default it sits in the bottom-right corner above the taskbar; the user can
   drag it anywhere and the position persists.
 - Existing click semantics: click wakes a sleeping assistant; click while awake makes
-  it wave; Ctrl+press (configurable) starts the slingshot; Alt+press
-  (configurable) starts "Catch me if you can".
-- Options has two tabs: General, and Assistants (the list, importing a zip, the
-  animations, personality and memory of the chosen one, and the settings for all).
+  it wave; Ctrl+press (configurable) starts the active interaction, and Ctrl+right
+  press opens the list to choose it. Interactions are plugins: the slingshot (active
+  at first) and "Catch me if you can" come with Botcito, and users can add others.
+- Options has three tabs: General, Assistants (the list, importing a zip, the
+  animations, personality and memory of the chosen one, and the settings for all),
+  and Interactions (the keys, the active one, and every plugin with its settings).
 - Tray icon with Options, About and Quit. Settings live in
   `%APPDATA%\botcito\config.json`. UI in English and Spanish (follows Windows).
 

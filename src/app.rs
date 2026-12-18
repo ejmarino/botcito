@@ -3,12 +3,14 @@
 use crate::assistants::{self, Entry, Origin, StandIn};
 use crate::config::Config;
 use crate::i18n::{self, t, tf};
+use crate::interactions::{self, Plugin};
 use crate::monitors::{self, Layout, PetShape};
 use crate::pet::{self, Pet, PetError};
 use crate::pet_view::{PetView, window_size};
 use crate::platform;
 use crate::prefs::Prefs;
 use crate::recipe_copy;
+use crate::recipes;
 use crate::windows_ui::{AboutView, OptionsView, Tab};
 use futures::StreamExt;
 use gpui::{
@@ -43,6 +45,12 @@ pub struct AppState {
     pub layout_gen: u64,
     /// Counts the uses of "Bring the pet back".
     pub recall_gen: u64,
+    /// Every interaction plugin found the last time, good or not.
+    pub plugins: Vec<Plugin>,
+    /// The animations of the plugins changed, and the recipes did not yet.
+    pub recipes_outdated: bool,
+    /// The list of interactions is open over the pet.
+    pub list_open: bool,
     options_window: Option<WindowHandle<OptionsView>>,
     about_window: Option<WindowHandle<AboutView>>,
     tray: Option<Tray>,
@@ -84,6 +92,18 @@ pub fn run(cx: &mut App) {
     // Prompt files of a run that did not end cleanly.
     crate::claude::prompt::clean_stale(&crate::claude::prompt::default_run_dir());
 
+    // Before the assistant: its recipes include the animations of the plugins.
+    let plugins = interactions::scan(&[]);
+    for p in &plugins {
+        if let Some(problem) = p.problem() {
+            let why = problem.message().text();
+            eprintln!(
+                "botcito: the plugin in {} can't be used: {why}",
+                p.dir.display()
+            );
+        }
+    }
+    recipes::set_plugin_actions(interactions::catalog::actions(&plugins));
     // If it fails, the choice stays in the settings.
     let (pet, stand_in) = assistants::load(&assistants::chosen_dir(&config), &default_dir());
     log_problems(&pet);
@@ -109,6 +129,9 @@ pub fn run(cx: &mut App) {
         layout,
         layout_gen: 0,
         recall_gen: 0,
+        plugins,
+        recipes_outdated: false,
+        list_open: false,
         options_window: None,
         about_window: None,
         tray: None,
@@ -146,7 +169,9 @@ fn watch_recipes(cx: &mut App) {
                 .background_executor()
                 .spawn(async move { recipe_copy::stamp(&looked) })
                 .await;
-            if watch.look(&dir, stamp) && cx.update(refresh_recipes) {
+            let changed = watch.look(&dir, stamp);
+            let outdated = cx.update(|cx| cx.global::<AppState>().recipes_outdated);
+            if (changed || outdated) && cx.update(refresh_recipes) && changed {
                 watch.applied();
             }
         }
@@ -164,6 +189,7 @@ pub fn refresh_recipes(cx: &mut App) -> bool {
     if busy == Some(true) {
         return false;
     }
+    cx.global_mut::<AppState>().recipes_outdated = false;
     let pet = Rc::new(old.with_user_recipes());
     if pet.recipes != old.recipes {
         log_problems(&pet);
@@ -300,6 +326,8 @@ fn create_tray(cx: &mut App) {
                     quit_app(cx);
                 } else if id == ids.3 {
                     bring_back(cx);
+                } else {
+                    interactions::menu_event(id.as_ref(), cx);
                 }
             });
         }
@@ -489,13 +517,17 @@ fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
 pub fn open_options(cx: &mut App) {
     if let Some(handle) = cx.global::<AppState>().options_window
         && handle
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, cx| {
+                window.activate_window();
+                // The tab may be another one.
+                cx.notify();
+            })
             .is_ok()
     {
         return;
     }
     let task = cx.open_window(
-        dialog_options(t("options.title"), 560., 860., cx),
+        dialog_options(t("options.title"), 860., 800., cx),
         |window, cx| {
             cx.new(|cx| {
                 // Follow Windows light/dark changes live.
@@ -559,20 +591,27 @@ pub fn open_chat_soon(cx: &mut App) {
 ///   px) and lets go; the time between drawn frames goes to stderr.
 /// - `BOTCITO_CATCH="x,y"`: after a moment, starts "Catch me if you can" with a
 ///   pretend mouse that stays at that offset from the pet for 3 s, then leaves.
+/// - `BOTCITO_PLAY=id`: the interaction that those two start, instead of theirs.
+/// - `BOTCITO_LIST=1`: after a moment, opens the list of interactions.
 /// - `BOTCITO_BRING_BACK=ms`: uses the tray's "Bring the pet back" that long
 ///   after the start.
 #[cfg(debug_assertions)]
 pub fn run_scripted_actions(cx: &mut App) {
+    use crate::config::{CATCH_ME, SLINGSHOT};
+    use crate::interactions::FakeMouse;
+    let play = std::env::var("BOTCITO_PLAY").ok();
+    let id = move |usual: &str| play.clone().unwrap_or_else(|| usual.to_string());
     let after = |ms: u64| std::time::Duration::from_millis(ms);
     if let Some((x, y)) = std::env::var("BOTCITO_THROW").ok().and_then(|v| {
         let (x, y) = v.split_once(',')?;
         Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
     }) {
+        let id = id(SLINGSHOT);
         cx.spawn(async move |cx| {
             cx.background_executor().timer(after(1500)).await;
             cx.update(|cx| {
                 if let Some(h) = cx.global::<AppState>().pet_window {
-                    let _ = h.update(cx, |v, _, cx| v.throw((x, y), cx));
+                    let _ = h.update(cx, |v, _, cx| v.play(&id, FakeMouse::Pull((x, y)), cx));
                 }
             });
         })
@@ -582,11 +621,23 @@ pub fn run_scripted_actions(cx: &mut App) {
         let (x, y) = v.split_once(',')?;
         Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
     }) {
+        let id = id(CATCH_ME);
         cx.spawn(async move |cx| {
             cx.background_executor().timer(after(1500)).await;
             cx.update(|cx| {
                 if let Some(h) = cx.global::<AppState>().pet_window {
-                    let _ = h.update(cx, |v, _, cx| v.catch_me((x, y), cx));
+                    let _ = h.update(cx, |v, _, cx| v.play(&id, FakeMouse::Near((x, y)), cx));
+                }
+            });
+        })
+        .detach();
+    }
+    if std::env::var_os("BOTCITO_LIST").is_some() {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(after(1500)).await;
+            cx.update(|cx| {
+                if let Some(h) = cx.global::<AppState>().pet_window {
+                    let _ = h.update(cx, |v, _, cx| v.open_list(cx));
                 }
             });
         })

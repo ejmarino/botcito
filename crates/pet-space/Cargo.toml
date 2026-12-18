@@ -1,0 +1,15 @@
+[package]
+name = "pet-space"
+version = "0.1.0"
+edition = "2024"
+description = "Where Botcito's assistant can be and how it moves: monitors, edges and bounces."
+
+[features]
+# Monitor layouts for the tests of other crates.
+testing = []
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+
+[dev-dependencies]
+fastrand = "=2.5.0"

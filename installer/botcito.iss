@@ -1,5 +1,6 @@
-; Botcito installer (Inno Setup 6). Build with installer\build.ps1, which passes
-; AppVersion from Cargo.toml:  ISCC /DAppVersion=0.1.0 installer\botcito.iss
+; Botcito installer (Inno Setup 6). Build with installer\build.ps1 (cargo xtask
+; installer), which passes the version from the git tags:
+;   ISCC /DAppVersion=0.2.1-alpha.0.3 /DFileVersion=0.2.1.3 installer\botcito.iss
 ;
 ; - Per-user install (no admin): %LOCALAPPDATA%\Programs\Botcito, Start menu
 ;   shortcut, entry in "Installed apps".
@@ -11,6 +12,10 @@
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+; Windows wants four numbers here, without "-alpha".
+#ifndef FileVersion
+  #define FileVersion "0.0.0.0"
 #endif
 ; Where cargo left the release build.
 #ifndef BuildDir
@@ -27,7 +32,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#FileVersion}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=
 DefaultDirName={autopf}\{#AppName}
@@ -77,10 +82,13 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
 ; The bundled assistants are installed from scratch, so one that a newer version
 ; no longer has does not stay. The user's are in another folder.
 Type: filesandordirs; Name: "{app}\pets"
+; The same for the bundled interactions.
+Type: filesandordirs; Name: "{app}\action-plugins"
 
 [Files]
 Source: "{#BuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\pets\*"; DestDir: "{app}\pets"; Flags: ignoreversion recursesubdirs
+Source: "{#BuildDir}\action-plugins\*"; DestDir: "{app}\action-plugins"; Flags: ignoreversion recursesubdirs
 Source: "botcito.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -105,8 +113,8 @@ begin
   RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', Result);
 end;
 
-{ Compares dotted versions like 0.1.10 vs 0.1.9. Returns -1, 0 or 1. }
-function CompareVersions(A, B: String): Integer;
+{ Compares dotted numbers like 0.1.10 and 0.1.9. Returns -1, 0 or 1. }
+function CompareNumbers(A, B: String): Integer;
 var
   PA, PB, NA, NB: Integer;
 begin
@@ -120,6 +128,35 @@ begin
     else begin NB := StrToIntDef(Copy(B, 1, PB - 1), 0); B := Copy(B, PB + 1, Length(B)); end;
     if NA < NB then Result := -1
     else if NA > NB then Result := 1;
+  end;
+end;
+
+{ Compares versions like 1.2.3, 1.2.4-alpha.0.5 and 1.2.4. A version with
+  something after "-" comes before the same one without it. Returns -1, 0 or 1. }
+function CompareVersions(A, B: String): Integer;
+var
+  PA, PB: Integer;
+  PreA, PreB, WordA, WordB: String;
+begin
+  PA := Pos('-', A); PB := Pos('-', B);
+  PreA := ''; PreB := '';
+  if PA > 0 then begin PreA := Copy(A, PA + 1, Length(A)); A := Copy(A, 1, PA - 1); end;
+  if PB > 0 then begin PreB := Copy(B, PB + 1, Length(B)); B := Copy(B, 1, PB - 1); end;
+  Result := CompareNumbers(A, B);
+  if Result <> 0 then Exit;
+  if (PreA = '') and (PreB <> '') then Result := 1
+  else if (PreA <> '') and (PreB = '') then Result := -1
+  else if PreA <> PreB then
+  begin
+    { alpha.0.5 and alpha.0.12: the same word, and then numbers. }
+    WordA := PreA; WordB := PreB;
+    if Pos('.', WordA) > 0 then WordA := Copy(WordA, 1, Pos('.', WordA) - 1);
+    if Pos('.', WordB) > 0 then WordB := Copy(WordB, 1, Pos('.', WordB) - 1);
+    if WordA = WordB then
+      Result := CompareNumbers(Copy(PreA, Length(WordA) + 2, Length(PreA)),
+        Copy(PreB, Length(WordB) + 2, Length(PreB)));
+    if Result = 0 then
+      if PreA < PreB then Result := -1 else Result := 1;
   end;
 end;
 

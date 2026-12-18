@@ -63,7 +63,7 @@ impl MemoryServer {
                     json!({
                         "protocolVersion": version,
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
+                        "serverInfo": {"name": SERVER, "version": env!("BOTCITO_VERSION")}
                     }),
                     None,
                 )
