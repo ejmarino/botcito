@@ -3,6 +3,8 @@ members = ["crates/*", "action-plugins/slingshot", "action-plugins/catch-me", "x
 
 [package]
 name = "botcito"
+# Only its major and minor count: they are the lowest version. The real one comes
+# from the git tags (see xtask/src/version.rs), as `cargo xtask version` shows.
 version = "0.1.0"
 edition = "2024"
 

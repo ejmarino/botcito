@@ -763,65 +763,66 @@ impl Render for AboutView {
         crate::appearance::apply(window, cx);
         let pet = cx.global::<AppState>().pet.clone();
         let frame = pet.frame(0, 0).image.clone();
-        let children: Vec<AnyElement> = vec![
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(img(frame).w(px(96.)).h(px(104.)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(px(24.))
-                                .font_weight(FontWeight::BOLD)
-                                .child("Botcito"),
-                        )
-                        .child(div().text_color(muted()).child(tf(
-                            "about.version",
-                            &[("version", env!("CARGO_PKG_VERSION"))],
-                        ))),
-                )
-                .into_any_element(),
-            div()
-                .py_2()
-                .text_color(muted())
-                .child(t("about.tagline"))
-                .into_any_element(),
-            div()
-                .mt_2()
-                .p_3()
-                .rounded_md()
-                .bg(surface())
-                .border_1()
-                .border_color(border())
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(muted())
-                        .child(t("about.pet")),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{} ({})", pet.display_name, pet.id)),
-                )
-                .child(div().child(pet.description.clone()))
-                .into_any_element(),
-            div()
-                .flex()
-                .justify_end()
-                .pt_3()
-                .child(button("close", t("about.close"), true, |_, window, _| {
-                    window.remove_window()
-                }))
-                .into_any_element(),
-        ];
+        let children: Vec<AnyElement> =
+            vec![
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(img(frame).w(px(96.)).h(px(104.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(24.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("Botcito"),
+                            )
+                            .child(div().text_color(muted()).child(tf(
+                                "about.version",
+                                &[("version", env!("BOTCITO_VERSION"))],
+                            ))),
+                    )
+                    .into_any_element(),
+                div()
+                    .py_2()
+                    .text_color(muted())
+                    .child(t("about.tagline"))
+                    .into_any_element(),
+                div()
+                    .mt_2()
+                    .p_3()
+                    .rounded_md()
+                    .bg(surface())
+                    .border_1()
+                    .border_color(border())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(muted())
+                            .child(t("about.pet")),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} ({})", pet.display_name, pet.id)),
+                    )
+                    .child(div().child(pet.description.clone()))
+                    .into_any_element(),
+                div()
+                    .flex()
+                    .justify_end()
+                    .pt_3()
+                    .child(button("close", t("about.close"), true, |_, window, _| {
+                        window.remove_window()
+                    }))
+                    .into_any_element(),
+            ];
         page(window, t("about.title"))
             .p_5()
             .gap_1()

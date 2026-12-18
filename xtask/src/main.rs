@@ -1,6 +1,10 @@
 //! `cargo xtask <task>`: what `cargo` alone does not do, in Windows and in Linux.
 //! The alias is in `.cargo/config.toml`. Run it without a task to see the list.
 
+// `build.rs` uses the rest of it.
+#[allow(dead_code)]
+mod version;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
@@ -13,6 +17,7 @@ cargo xtask <task> [--debug]
   run         build, and start Botcito (debug unless --release)
   test        cargo fmt --check, clippy and every test of the workspace
   installer   build, and dist\\botcito-setup-<version>.exe (needs Inno Setup 6)
+  version     the version of this commit, from the git tags (--file: four numbers)
 
   --debug     the debug configuration (build and plugins are release by default)
 ";
@@ -38,6 +43,18 @@ fn main() -> ExitCode {
         Some("run") => build(release).and_then(|()| run(release)),
         Some("test") => test(),
         Some("installer") => build(true).and_then(|()| installer()),
+        Some("version") => {
+            let v = current_version();
+            println!(
+                "{}",
+                if has("--file") {
+                    v.file_version()
+                } else {
+                    v.to_string()
+                }
+            );
+            Ok(())
+        }
         _ => {
             eprint!("{HELP}");
             return ExitCode::FAILURE;
@@ -165,14 +182,13 @@ fn test() -> Result {
     cargo(&["test", "--workspace"])
 }
 
-/// The version of Botcito, from its `Cargo.toml`.
-fn version() -> Result<String> {
-    let text = fs::read_to_string(root().join("Cargo.toml")).map_err(|e| e.to_string())?;
+/// The version of the commit checked out, from the git tags. See `version.rs`.
+fn current_version() -> version::Version {
+    let text = fs::read_to_string(root().join("Cargo.toml")).unwrap_or_default();
+    // The first `version` is the one of the package.
     let line = text.lines().find(|l| l.trim_start().starts_with("version"));
-    let value = line.and_then(|l| l.split('"').nth(1));
-    value
-        .map(str::to_string)
-        .ok_or("no version in Cargo.toml".into())
+    let cargo = line.and_then(|l| l.split('"').nth(1)).unwrap_or("0.0.0");
+    version::current(&root(), cargo)
 }
 
 /// Inno Setup's compiler: `ISCC`, or where winget and its installer put it.
@@ -199,11 +215,13 @@ fn iscc() -> Result<PathBuf> {
 }
 
 fn installer() -> Result {
-    let (iscc, version) = (iscc()?, version()?);
+    let iscc = iscc()?;
+    let version = current_version();
     let build = target_dir().join("release");
     let script = root().join("installer").join("botcito.iss");
     let status = Command::new(iscc)
         .arg(format!("/DAppVersion={version}"))
+        .arg(format!("/DFileVersion={}", version.file_version()))
         .arg(format!("/DBuildDir={}", build.display()))
         .arg(&script)
         .status()

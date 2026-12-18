@@ -194,6 +194,39 @@ To release a new version, bump `version` in `Cargo.toml` and run
 `installer\build.ps1` again. Never change the `AppId` in `botcito.iss`:
 upgrades and uninstall rely on it.
 
+## Versions and releases
+
+The version comes from the git tags, in the way of [MinVer](https://github.com/adamralph/minver):
+
+| The commit | Its version |
+|---|---|
+| Has the tag `v1.2.3` (or `1.2.3`) | `1.2.3` |
+| Is 4 commits after `v1.2.3` | `1.2.4-alpha.0.4` |
+| Is 3 commits after `v2.0.0-rc.1` | `2.0.0-rc.1.3` |
+| Has no version tag before it, 97 commits from the start | `0.1.0-alpha.0.97` |
+
+The `0.1` of the last row is the major and minor in `Cargo.toml`, the lowest version
+there can be. `cargo xtask version` shows the version of the current commit. Every
+build takes it, also a plain `cargo build`: About shows it, and the installer is named
+after it. `BOTCITO_VERSION=1.2.3` overrides it. The rules are in `xtask/src/version.rs`.
+
+To release a version, tag the commit and push the tag:
+
+```powershell
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+GitHub builds it (`.github/workflows/build.yml`, on Windows):
+
+- **A push to `main`**: the checks (`cargo xtask test`), and the installer of that alpha
+  version in the **alpha** prerelease, which each push replaces.
+- **A version tag**: the checks, and a release named after the tag with its installer.
+  A tag like `v1.2.3-rc.1` makes a prerelease.
+- **A pull request to `main`**: only the checks.
+
+The installer can tell an alpha from a release: `1.2.4-alpha.0.4` comes before `1.2.4`.
+
 ## Using it
 
 Right-click the tray icon (Otto's face) to open the menu:
