@@ -5,6 +5,7 @@ use super::http::{self, FetchError, Fetched, Sink};
 use super::net::Url;
 use super::version::Version;
 use serde::Deserialize;
+#[cfg(debug_assertions)]
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 

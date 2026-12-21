@@ -35,11 +35,27 @@ Approved by the owner on 2026-12-21: automatic default, a daily check besides th
 ## 5. Options, tray and texts
 
 - [x] 5.1 `updates` in `Config` with defaults (design D9). Verify: an old `config.json` loads unchanged with the defaults.
-- [ ] 5.2 `Tab::Updates` with the three boxes, progress, errors, questions and the note about what leaves the computer; `BOTCITO_OPTIONS=updates`. Verify: screenshots in English and Spanish, light and dark: up to date, update found, downloading, error, nothing published, main newer than the latest release.
+- [x] 5.2 `Tab::Updates` with the three boxes, progress, errors, questions and the note about what leaves the computer; `BOTCITO_OPTIONS=updates`. Verify: screenshots in English and Spanish, light and dark: up to date, update found, downloading, error, nothing published, main newer than the latest release.
+  - Done: `docs/screenshots/updates/*-en.png` and `*-es.png` (found, up to date, nothing published, newer than the release, downloading, mismatch, both questions, development build) and `found-es-dark.png`, from the debug build against fake releases. With `BOTCITO_UPDATE_SOURCE=github` the real github.com answered 404 for both files (no releases yet) and the section said "No versions published yet".
 - [x] 5.3 Tray: version item and "Check for updates" / "Update to X…", refreshed on language change and when a check ends. Verify: screenshot of the menu in both languages.
+  - The tray menu only opens with a real right click: on the manual list.
 - [x] 5.4 All texts in `locales/en.json` and `locales/es.json`. Verify: the existing i18n key test passes.
 
 ## 6. Documentation and final check
 
-- [ ] 6.1 README: how updates work, what is sent, the SmartScreen warning and its two clicks (design D8). Update `openspec/config.yaml`, which still says there is no remote.
-- [ ] 6.2 Run `cargo xtask test` and `openspec validate updates --strict`. The owner checks a full update by hand from a fake release, and later from the first real main push.
+- [x] 6.1 README: how updates work, what is sent, the SmartScreen warning and its two clicks (design D8). Update `openspec/config.yaml`, which still says there is no remote.
+- [x] 6.2 Run `cargo xtask test` and `openspec validate updates --strict`. The owner checks a full update by hand from a fake release, and later from the first real main push.
+  - Done for the commands. The manual checks are below.
+
+## Manual checks (the owner)
+
+Use a test Windows user or Windows Sandbox for 1 to 4: the installer closes every `botcito.exe` and replaces the install of that user.
+
+1. **Real installer, update and relaunch.** Install `dist\botcito-setup-<version>.exe` of this branch. Build a newer one (`$env:BOTCITO_VERSION="0.1.0-alpha.0.999"; cargo xtask installer`), make a folder with `cargo xtask fake-release C:\rel --tag alpha --version 0.1.0-alpha.0.999 --installer dist\botcito-setup-0.1.0-alpha.0.999.exe`, and run a debug Botcito with `BOTCITO_UPDATE_SOURCE=C:\rel` (release builds only read GitHub). Press "Download and update": the installer's progress window shows with no questions, Botcito starts again, About says 0.1.0-alpha.0.999, the settings and assistant are the same, and `%LOCALAPPDATA%\botcito\updates` is empty after the next start.
+2. **Failed install.** As in 1, but keep `%LOCALAPPDATA%\Programs\Botcito\botcito.exe` open in another program (for example, open it in a hex editor that locks it) so the install fails: the old Botcito starts again and Updates says the update did not finish; "Show the log" opens `install.log`.
+3. **Installer by hand.** Double-click an installer: it asks its usual questions and offers to start Botcito at the end, as before.
+4. **SmartScreen.** Download `botcito-setup-latest.exe` from GitHub with a browser after the first push: SmartScreen shows "Windows protected your PC"; "More info" and "Run anyway" install it.
+5. **Tray menu.** Right-click the tray icon: the first line is "Botcito <version>" (grey), then "Check for updates" / "Buscar actualizaciones". After a check finds something: "Update to X…" / "Actualizar a X…", and it opens Options on Updates. Change the language and look again.
+6. **Real chat.** With a fake release found, open the chat and ask Claude something long; press "Download and update" while it answers: it asks "Claude is answering…"; "Wait" leaves the chat answering. With the chat open and idle it asks "Botcito will close…".
+7. **First real push to main.** After pushing: the "alpha" prerelease has `botcito-setup-latest.exe` and `botcito-update.json`, the notes have the SHA-256, and an installed build older than it offers it in Updates. Then tag a version and check that its release has `botcito-setup-<version>.exe`, its JSON, and is "Latest".
+8. **Offline.** Turn the network off and press "Check now": "Couldn't check (no connection)", and nothing else happens.

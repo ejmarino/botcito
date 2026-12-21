@@ -172,6 +172,14 @@ What is offered ("follow" is the setting of D9; "newest" means the highest versi
 
 Nothing to migrate: the new settings have defaults, the state file is new. The first build with this change can only find updates after the owner pushes main (or a tag) with the new workflow.
 
+## Notes from the implementation
+
+- Dates are shown as `2026-12-21` and the last check as "hace 5 min" / "5 min ago": Rust's standard library has no local time zone, and a relative time needs none.
+- "Did the update finish?" compares the running version with the one that started the update (`pending_from` in `state.json`), not only with the target, so a failed "install anyway" of an older release is also noticed.
+- The tray's "Check for updates" opens Updates and starts a check; when an update is already offered it only opens the section.
+- Debug-only helpers besides `BOTCITO_UPDATE_SOURCE` (which also takes `github` for the real address): `BOTCITO_UPDATE_SLOW_MS` (see the progress bar), `BOTCITO_UPDATE_PRETEND_CHAT=open|busy` (see the questions), `BOTCITO_OPTIONS` steps `updates`, `check` and `download`, and the `fake-installer` program of xtask, which records its arguments instead of installing.
+- The release `botcito.exe` grows from 23,801,856 to 24,155,136 bytes (+353,280, about 1.5%).
+
 ## Decisions on the open questions
 
 On 2026-12-21 the owner approved this change and answered the open questions:

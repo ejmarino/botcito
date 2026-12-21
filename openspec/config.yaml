@@ -15,7 +15,7 @@ context: |
   All UI text is multi-language: one locale file per language (English and Spanish), with an Automatic option taken from the OS language.
   Settings are saved to %APPDATA%/botcito/config.json.
   Setup and build: scripts/setup.ps1 (installs or checks dependencies), scripts/build.ps1 (release build plus Inno Setup installer).
-  Local repository only, no remote. Branches are merged into main with a merge commit.
+  Public GitHub repository ejmarino/botcito; .github/workflows/build.yml publishes the main build and the releases. Branches are merged into main with a merge commit.
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
