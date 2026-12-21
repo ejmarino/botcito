@@ -527,6 +527,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2",
  "slingshot",
  "tray-icon",
  "unicode-segmentation",
