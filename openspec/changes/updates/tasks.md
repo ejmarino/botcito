@@ -4,9 +4,9 @@ Approved by the owner on 2026-12-21: automatic default, a daily check besides th
 
 ## 1. Versions and details file
 
-- [ ] 1.1 Add `Ord` with semver precedence to `Version` in `xtask/src/version.rs` (design D4). Verify: unit tests for every row of the ordering rules, including `alpha.0.9` < `alpha.0.10`, `1.2.4-alpha.0.5` < `1.2.4`, `0.1.0-alpha.0.108` < `0.1.0` and build metadata ignored.
-- [ ] 1.2 Add `cargo xtask update-info --channel <main|release> --tag <tag> --installer <file> --out <file>` writing `botcito-update.json` (design D1) with `sha2`. Verify: unit test of the JSON against a known file and hash, and that it contains no URL.
-- [ ] 1.3 Add `cargo xtask fake-release <folder> --tag <tag> [--latest] [--version <v>]` (design D10). Verify: the folder layout matches D10 and its details file matches the copied installer.
+- [x] 1.1 Add `Ord` with semver precedence to `Version` in `xtask/src/version.rs` (design D4). Verify: unit tests for every row of the ordering rules, including `alpha.0.9` < `alpha.0.10`, `1.2.4-alpha.0.5` < `1.2.4`, `0.1.0-alpha.0.108` < `0.1.0` and build metadata ignored.
+- [x] 1.2 Add `cargo xtask update-info --channel <main|release> --tag <tag> --installer <file> --out <file>` writing `botcito-update.json` (design D1) with `sha2`. Verify: unit test of the JSON against a known file and hash, and that it contains no URL.
+- [x] 1.3 Add `cargo xtask fake-release <folder> --tag <tag> [--latest] [--version <v>]` (design D10). Verify: the folder layout matches D10 and its details file matches the copied installer.
 
 ## 2. Workflow and installer
 

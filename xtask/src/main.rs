@@ -5,6 +5,8 @@
 #[allow(dead_code)]
 mod version;
 
+mod publish;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
@@ -18,6 +20,10 @@ cargo xtask <task> [--debug]
   test        cargo fmt --check, clippy and every test of the workspace
   installer   build, and dist\\botcito-setup-<version>.exe (needs Inno Setup 6)
   version     the version of this commit, from the git tags (--file: four numbers)
+  update-info botcito-update.json for an installer:
+                --tag <alpha|tag> --installer <file> --out <file> [--version <v>]
+  fake-release a folder like the releases on GitHub, for BOTCITO_UPDATE_SOURCE:
+                <folder> --tag <alpha|tag> [--latest] [--version <v>] [--installer <file>]
 
   --debug     the debug configuration (build and plugins are release by default)
 ";
@@ -33,6 +39,12 @@ fn main() -> ExitCode {
         .iter()
         .find(|a| !a.starts_with("--"))
         .map(String::as_str);
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .map(String::as_str)
+    };
     let release = match task {
         Some("run") => has("--release"),
         _ => !has("--debug"),
@@ -43,6 +55,19 @@ fn main() -> ExitCode {
         Some("run") => build(release).and_then(|()| run(release)),
         Some("test") => test(),
         Some("installer") => build(true).and_then(|()| installer()),
+        Some("update-info") => update_info(
+            value("--tag"),
+            value("--installer"),
+            value("--out"),
+            value("--version"),
+        ),
+        Some("fake-release") => fake_release(
+            args.get(1).map(String::as_str),
+            value("--tag"),
+            has("--latest"),
+            value("--version"),
+            value("--installer"),
+        ),
         Some("version") => {
             let v = current_version();
             println!(
@@ -233,5 +258,102 @@ fn installer() -> Result {
         .join("dist")
         .join(format!("botcito-setup-{version}.exe"));
     println!("Installer: {}", out.display());
+    Ok(())
+}
+
+/// The version given with `--version`, or the one of this commit.
+fn version_or_current(given: Option<&str>) -> Result<version::Version> {
+    match given {
+        Some(v) => version::Version::parse(v).ok_or(format!("not a version: {v}")),
+        None => Ok(current_version()),
+    }
+}
+
+fn git_out(args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(root())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The details of an installer, as `botcito-update.json`. The commit and its
+/// date are the ones checked out, so building the same commit again gives the
+/// same file.
+fn details_for(
+    tag: &str,
+    installer: &Path,
+    name: &str,
+    version: &version::Version,
+) -> Result<String> {
+    let (size, sha256) = publish::size_and_sha256(installer)?;
+    let commit = git_out(&["rev-parse", "HEAD"]).unwrap_or_default();
+    let secs = git_out(&["show", "-s", "--format=%ct", "HEAD"])
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    publish::details(&publish::Info {
+        version,
+        tag,
+        commit: &commit,
+        date: &publish::utc_date(secs),
+        name,
+        size,
+        sha256: &sha256,
+    })
+}
+
+fn update_info(
+    tag: Option<&str>,
+    installer: Option<&str>,
+    out: Option<&str>,
+    version: Option<&str>,
+) -> Result {
+    let (Some(tag), Some(installer), Some(out)) = (tag, installer, out) else {
+        return Err("update-info needs --tag, --installer and --out".into());
+    };
+    let version = version_or_current(version)?;
+    let name = publish::installer_name(tag, &version);
+    let text = details_for(tag, Path::new(installer), &name, &version)?;
+    fs::write(out, &text).map_err(|e| format!("{out}: {e}"))?;
+    print!("{text}");
+    Ok(())
+}
+
+/// `<folder>/<tag>/` with the installer and its details, and the same in
+/// `<folder>/latest/` with `--latest`: the layout `BOTCITO_UPDATE_SOURCE` reads.
+fn fake_release(
+    folder: Option<&str>,
+    tag: Option<&str>,
+    latest: bool,
+    version: Option<&str>,
+    installer: Option<&str>,
+) -> Result {
+    let (Some(folder), Some(tag)) = (folder.filter(|f| !f.starts_with("--")), tag) else {
+        return Err("fake-release needs a folder and --tag".into());
+    };
+    let version = version_or_current(version)?;
+    let installer = match installer {
+        Some(file) => PathBuf::from(file),
+        None => root()
+            .join("dist")
+            .join(format!("botcito-setup-{}.exe", current_version())),
+    };
+    let name = publish::installer_name(tag, &version);
+    let text = details_for(tag, &installer, &name, &version)?;
+    let mut dirs = vec![Path::new(folder).join(tag)];
+    if latest {
+        dirs.push(Path::new(folder).join("latest"));
+    }
+    for dir in dirs {
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::copy(&installer, dir.join(&name))
+            .map_err(|e| format!("{}: {e}", installer.display()))?;
+        fs::write(dir.join("botcito-update.json"), &text)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        println!("Fake release: {}", dir.display());
+    }
     Ok(())
 }

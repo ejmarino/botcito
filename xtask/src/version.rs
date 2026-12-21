@@ -13,10 +13,13 @@
 //!
 //! Shared by `build.rs` and `xtask`, so it only uses the standard library.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::process::Command;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Equal and ordered by semver precedence: the height is only a copy of the
+/// last part of `pre` and does not count.
+#[derive(Debug, Clone)]
 pub struct Version {
     pub major: u64,
     pub minor: u64,
@@ -81,6 +84,57 @@ impl Version {
         format!("{}.{}.{}.{height}", self.major, self.minor, self.patch)
     }
 }
+
+impl Ord for Version {
+    /// Semver precedence: the three numbers; a version with a `-` part before
+    /// the same one without it; then the parts one by one, numbers as numbers
+    /// and below words, words in ASCII order, and fewer parts first.
+    fn cmp(&self, other: &Self) -> Ordering {
+        let core =
+            (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
+        if core != Ordering::Equal {
+            return core;
+        }
+        match (self.pre.is_empty(), other.pre.is_empty()) {
+            (true, true) => return Ordering::Equal,
+            (true, false) => return Ordering::Greater,
+            (false, true) => return Ordering::Less,
+            (false, false) => {}
+        }
+        let number = |p: &str| {
+            p.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| p.parse::<u64>().ok())
+                .flatten()
+        };
+        for (a, b) in self.pre.iter().zip(&other.pre) {
+            let order = match (number(a), number(b)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => a.cmp(b),
+            };
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+        self.pre.len().cmp(&other.pre.len())
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Version {}
 
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -203,6 +257,40 @@ mod tests {
         assert_eq!(v(Some(("v0.0.9", 2)), 97), "0.1.0-alpha.0.97");
         // Tags that are not versions don't count.
         assert_eq!(v(Some(("v1.2", 2)), 97), "0.1.0-alpha.0.97");
+    }
+
+    #[test]
+    fn order() {
+        let p = |t: &str| Version::parse(t).unwrap();
+        // Each one is older than the next.
+        let sorted = [
+            "0.1.0-alpha.0.9",
+            "0.1.0-alpha.0.10",
+            "0.1.0-alpha.0.108",
+            "0.1.0",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "1.2.3",
+            "1.2.4-alpha.0.5",
+            "1.2.4",
+            "1.10.0",
+            "2.0.0",
+        ];
+        for pair in sorted.windows(2) {
+            assert!(p(pair[0]) < p(pair[1]), "{} < {}", pair[0], pair[1]);
+            assert!(p(pair[1]) > p(pair[0]));
+        }
+        // Build metadata and the `v` don't count.
+        assert_eq!(p("1.2.3+abc"), p("v1.2.3"));
+        assert_eq!(p("1.2.3+abc").cmp(&p("1.2.3+def")), Ordering::Equal);
+        // The height is only a copy of the last part.
+        assert_eq!(p("1.2.3").after(5), p("1.2.4-alpha.0.5"));
     }
 
     #[test]
