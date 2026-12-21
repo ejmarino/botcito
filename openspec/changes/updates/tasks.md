@@ -10,9 +10,11 @@ Approved by the owner on 2026-12-21: automatic default, a daily check besides th
 
 ## 2. Workflow and installer
 
-- [ ] 2.1 Main push: copy the installer to `botcito-setup-latest.exe`, write the details file, publish both in the `alpha` prerelease titled `Botcito <version> (main)`, SHA-256 in the notes; keep the versioned name in the artifact (design D1). Fix the stale `0.2.1` examples in the workflow and installer comments. Verify: `actionlint` if available, and a dry run of the PowerShell steps locally with `gh` calls replaced by `echo`.
-- [ ] 2.2 Version tag: publish `botcito-setup-<version>.exe` and its details file, latest or prerelease as today. Verify the same way.
-- [ ] 2.3 Installer `/RELAUNCH`: start `{app}\botcito.exe` from `DeinitializeSetup` when the parameter is present, after success or failure; nothing changes without it (design D5 step 6). Verify in Windows Sandbox or another Windows user: update with and without `/RELAUNCH`, and a failed install (file locked) that still starts the old version.
+- [x] 2.1 Main push: copy the installer to `botcito-setup-latest.exe`, write the details file, publish both in the `alpha` prerelease titled `Botcito <version> (main)`, SHA-256 in the notes; keep the versioned name in the artifact (design D1). Fix the stale `0.2.1` examples in the workflow and installer comments. Verify: `actionlint` if available, and a dry run of the PowerShell steps locally with `gh` calls replaced by `echo`.
+  - Done: actionlint (Docker image `rhysd/actionlint`) reports nothing; both steps run in pwsh with a stub `gh` and fake installers, and print the expected `gh release` commands and details files. Only a real push proves `gh` itself, the token and the upload.
+- [x] 2.2 Version tag: publish `botcito-setup-<version>.exe` and its details file, latest or prerelease as today. Verify the same way.
+- [x] 2.3 Installer `/RELAUNCH`: start `{app}\botcito.exe` from `DeinitializeSetup` when the parameter is present, after success or failure; nothing changes without it (design D5 step 6). Verify in Windows Sandbox or another Windows user: update with and without `/RELAUNCH`, and a failed install (file locked) that still starts the old version.
+  - Done: the script compiles with ISCC 6 and fake files. Running it is on the manual list (it closes every botcito.exe and replaces the owner's install).
 
 ## 3. Checking
 

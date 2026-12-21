@@ -1,12 +1,14 @@
 ; Botcito installer (Inno Setup 6). Build with installer\build.ps1 (cargo xtask
 ; installer), which passes the version from the git tags:
-;   ISCC /DAppVersion=0.2.1-alpha.0.3 /DFileVersion=0.2.1.3 installer\botcito.iss
+;   ISCC /DAppVersion=0.1.0-alpha.0.3 /DFileVersion=0.1.0.3 installer\botcito.iss
 ;
 ; - Per-user install (no admin): %LOCALAPPDATA%\Programs\Botcito, Start menu
 ;   shortcut, entry in "Installed apps".
 ; - Running it again over an existing install upgrades in place (same AppId):
 ;   it says which version is installed, closes the running app, replaces the
 ;   files and keeps the user's settings.
+; - /RELAUNCH (Botcito passes it when it updates itself, with /SILENT): when
+;   setup ends, it starts Botcito again, whether it installed or failed.
 ; - The uninstaller closes the app, removes the program folder, the "Start with
 ;   Windows" entry, and optionally the settings in %APPDATA%\botcito.
 
@@ -168,6 +170,36 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE,
     ewWaitUntilTerminated, Code);
   Sleep(300);
+end;
+
+{ Botcito started this setup to update itself: start it again at the end. }
+function Relaunch(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then
+      Result := True;
+end;
+
+{ Where Botcito is installed: what the last install recorded, or the default. }
+function InstalledExe(): String;
+var
+  Dir: String;
+begin
+  if not RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Dir) then
+    Dir := ExpandConstant('{userpf}\{#AppName}');
+  Result := AddBackslash(Dir) + '{#AppExe}';
+end;
+
+{ Called last, after a good install and also after a failure or a cancel. }
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+begin
+  if Relaunch() and FileExists(InstalledExe()) then
+    Exec(InstalledExe(), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 function InitializeSetup(): Boolean;
