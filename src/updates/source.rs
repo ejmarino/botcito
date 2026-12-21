@@ -130,8 +130,6 @@ pub fn parse_details(bytes: &[u8]) -> Option<Details> {
 /// Where the files are read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// Debug builds never use it on their own.
-    #[cfg_attr(debug_assertions, allow(dead_code))]
     GitHub,
     /// Debug builds: `<folder>\latest\X` and `<folder>\<tag>\X`.
     #[cfg(debug_assertions)]
@@ -143,7 +141,8 @@ pub enum Source {
 
 impl Source {
     /// GitHub in release builds. In debug builds only what
-    /// `BOTCITO_UPDATE_SOURCE` says (a folder or a loopback address), and
+    /// `BOTCITO_UPDATE_SOURCE` says (a folder, a loopback address, or
+    /// `github` for the real one), and
     /// nothing without it, so a development build never offers updates.
     pub fn from_env() -> Option<Source> {
         #[cfg(debug_assertions)]
@@ -157,6 +156,9 @@ impl Source {
 
     #[cfg(debug_assertions)]
     fn debug(value: &str) -> Option<Source> {
+        if value == "github" {
+            return Some(Source::GitHub);
+        }
         if value.starts_with("http://") {
             let url = Url::parse(value)?;
             let base = format!("http://127.0.0.1:{}/", url.port);
@@ -376,6 +378,7 @@ pub(crate) mod tests {
             Some(Source::Local("http://127.0.0.1:8123/".into()))
         );
         assert_eq!(Source::debug("http://example.com:8123"), None);
+        assert_eq!(Source::debug("github"), Some(Source::GitHub));
         assert_eq!(
             Source::debug("C:\\tmp\\rel"),
             Some(Source::Folder("C:\\tmp\\rel".into()))
