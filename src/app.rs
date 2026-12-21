@@ -51,6 +51,10 @@ pub struct AppState {
     pub recipes_outdated: bool,
     /// The list of interactions is open over the pet.
     pub list_open: bool,
+    /// Claude is answering in the chat, or a card waits for the user.
+    pub chat_busy: bool,
+    /// Checking, downloading and installing updates.
+    pub updates: crate::updates::Updates,
     options_window: Option<WindowHandle<OptionsView>>,
     about_window: Option<WindowHandle<AboutView>>,
     tray: Option<Tray>,
@@ -80,6 +84,10 @@ impl AppState {
 
 struct Tray {
     icon: TrayIcon,
+    /// "Botcito <version>", not clickable.
+    version: MenuItem,
+    /// "Check for updates", or "Update to <version>…".
+    updates: MenuItem,
     options: MenuItem,
     about: MenuItem,
     bring_back: MenuItem,
@@ -132,6 +140,8 @@ pub fn run(cx: &mut App) {
         plugins,
         recipes_outdated: false,
         list_open: false,
+        chat_busy: false,
+        updates: crate::updates::Updates::new(),
         options_window: None,
         about_window: None,
         tray: None,
@@ -140,6 +150,7 @@ pub fn run(cx: &mut App) {
     crate::chat::init(cx);
     open_pet_window(cx);
     create_tray(cx);
+    crate::updates::init(cx);
     watch_monitors(cx);
     watch_recipes(cx);
 }
@@ -275,13 +286,30 @@ fn tray_icon_for(pet: &Pet) -> Option<Icon> {
     Icon::from_rgba(rgba, w, h).ok()
 }
 
+/// The text of the updates entry of the tray.
+fn updates_text(state: &AppState) -> String {
+    match state.updates.told(state.config.updates.skipped.as_deref()) {
+        Some(d) => tf("tray.update_to", &[("version", &d.version.to_string())]),
+        None => t("tray.check_updates"),
+    }
+}
+
+fn version_text() -> String {
+    tf("tray.version", &[("version", env!("BOTCITO_VERSION"))])
+}
+
 fn create_tray(cx: &mut App) {
+    let version = MenuItem::new(version_text(), false, None);
+    let updates = MenuItem::new(updates_text(cx.global::<AppState>()), true, None);
     let options = MenuItem::new(t("tray.options"), true, None);
     let about = MenuItem::new(t("tray.about"), true, None);
     let bring_back_item = MenuItem::new(t("tray.bring_back"), true, None);
     let quit = MenuItem::new(t("tray.quit"), true, None);
     let menu = Menu::new();
     let _ = menu.append_items(&[
+        &version,
+        &updates,
+        &PredefinedMenuItem::separator(),
         &options,
         &about,
         &PredefinedMenuItem::separator(),
@@ -313,6 +341,7 @@ fn create_tray(cx: &mut App) {
         about.id().clone(),
         quit.id().clone(),
         bring_back_item.id().clone(),
+        updates.id().clone(),
     );
     cx.spawn(async move |cx| {
         while let Some(event) = rx.next().await {
@@ -326,6 +355,11 @@ fn create_tray(cx: &mut App) {
                     quit_app(cx);
                 } else if id == ids.3 {
                     bring_back(cx);
+                } else if id == ids.4 {
+                    open_options_at(Tab::Updates, cx);
+                    if cx.global::<AppState>().updates.told(None).is_none() {
+                        crate::updates::check_now(cx);
+                    }
                 } else {
                     interactions::menu_event(id.as_ref(), cx);
                 }
@@ -336,6 +370,8 @@ fn create_tray(cx: &mut App) {
 
     cx.global_mut::<AppState>().tray = Some(Tray {
         icon,
+        version,
+        updates,
         options,
         about,
         bring_back: bring_back_item,
@@ -343,10 +379,12 @@ fn create_tray(cx: &mut App) {
     });
 }
 
-/// Refreshes texts and icon of the tray after a language or pet change.
-fn refresh_tray(cx: &mut App) {
+/// Refreshes texts and icon of the tray after a language, pet or update change.
+pub fn refresh_tray(cx: &mut App) {
     let state = cx.global::<AppState>();
     if let Some(tray) = &state.tray {
+        tray.version.set_text(version_text());
+        tray.updates.set_text(updates_text(state));
         tray.options.set_text(t("tray.options"));
         tray.about.set_text(t("tray.about"));
         tray.bring_back.set_text(t("tray.bring_back"));
@@ -382,6 +420,12 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
     }
     if after.start_with_windows != before.start_with_windows {
         platform::set_autostart(after.start_with_windows);
+    }
+    if after.updates != before.updates {
+        refresh_tray(cx);
+    }
+    if after.updates.follow != before.updates.follow {
+        crate::updates::check_now(cx);
     }
     let only_position = Config {
         position: before.position,
@@ -512,6 +556,12 @@ fn dialog_options(title: String, w: f32, h: f32, cx: &App) -> WindowOptions {
         app_id: Some("botcito".into()),
         ..Default::default()
     }
+}
+
+/// Opens Options on a section.
+pub fn open_options_at(tab: Tab, cx: &mut App) {
+    cx.global_mut::<AppState>().options_tab = tab;
+    open_options(cx);
 }
 
 pub fn open_options(cx: &mut App) {

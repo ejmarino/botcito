@@ -114,6 +114,39 @@ pub struct Config {
     pub chat_size: Option<[f32; 2]>,
     pub theme: ThemePref,
     pub claude: ClaudeSettings,
+    pub updates: UpdateSettings,
+}
+
+/// Which builds Botcito looks for.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Follow {
+    /// Main for a main build, releases for a release.
+    #[default]
+    Auto,
+    Releases,
+    Main,
+}
+
+/// Settings of the updates (see `src/updates`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub follow: Follow,
+    /// Look at startup and once a day.
+    pub check_at_startup: bool,
+    /// A version the user does not want to hear about.
+    pub skipped: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            follow: Follow::Auto,
+            check_at_startup: true,
+            skipped: None,
+        }
+    }
 }
 
 /// How the chat pays for Claude.
@@ -196,6 +229,7 @@ impl Default for Config {
             chat_size: None,
             theme: ThemePref::System,
             claude: ClaudeSettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -372,6 +406,23 @@ mod tests {
             value(CATCH_ME, "speed"),
             value(CATCH_ME, "propulsion"),
         ]
+    }
+
+    #[test]
+    fn update_settings_default_when_missing() {
+        // A config.json from before the updates.
+        let cfg = load(r#"{"language":"es","scale":1.0}"#);
+        assert_eq!(cfg.updates, UpdateSettings::default());
+        assert_eq!(cfg.updates.follow, Follow::Auto);
+        assert!(cfg.updates.check_at_startup);
+        assert_eq!(cfg.language, "es");
+        let cfg = load(r#"{"updates":{"follow":"main"}}"#);
+        assert_eq!(cfg.updates.follow, Follow::Main);
+        assert!(cfg.updates.check_at_startup);
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(
+            json.contains(r#""updates":{"follow":"main","check_at_startup":true,"skipped":null}"#)
+        );
     }
 
     #[test]

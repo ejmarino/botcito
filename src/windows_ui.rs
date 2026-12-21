@@ -8,6 +8,7 @@ use crate::i18n::{self, Message, t, tf};
 mod assistants_tab;
 mod interactions_tab;
 mod pet_section;
+mod updates_tab;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
     Render, ScrollHandle, SharedString, Styled, Subscription, Window, div, img, prelude::*, px,
@@ -238,16 +239,23 @@ pub enum Tab {
     General,
     Assistants,
     Interactions,
+    Updates,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::General, Tab::Assistants, Tab::Interactions];
+    const ALL: [Tab; 4] = [
+        Tab::General,
+        Tab::Assistants,
+        Tab::Interactions,
+        Tab::Updates,
+    ];
 
     fn title(self) -> String {
         t(match self {
             Tab::General => "options.tab_general",
             Tab::Assistants => "options.tab_assistants",
             Tab::Interactions => "options.tab_interactions",
+            Tab::Updates => "options.tab_updates",
         })
     }
 
@@ -256,6 +264,7 @@ impl Tab {
             Tab::General => "icons/settings.svg",
             Tab::Assistants => "icons/assistant.svg",
             Tab::Interactions => "icons/interactions.svg",
+            Tab::Updates => "icons/update.svg",
         }
     }
 }
@@ -274,7 +283,7 @@ fn sidebar_bg() -> Hsla {
 
 pub struct OptionsView {
     /// Where each tab is scrolled to.
-    scroll: [ScrollHandle; 3],
+    scroll: [ScrollHandle; 4],
     assistants: assistants_tab::AssistantsTab,
     _subs: Vec<Subscription>,
     /// The saved API key, masked; `None` when there is none.
@@ -318,9 +327,9 @@ impl OptionsView {
     }
 
     /// Debug builds: for screenshots and tests without a mouse.
-    /// `BOTCITO_OPTIONS` has steps separated by commas: `assistants` and
+    /// `BOTCITO_OPTIONS` has steps separated by commas: `assistants`, `updates` and
     /// `interactions` (those tabs), `list` (open it), `edit` (make the animations copy, without an
-    /// editor) and `scroll=500`. `BOTCITO_IMPORT` is a zip to import.
+    /// editor), `check` and `download` (an update, once found) and `scroll=500`. `BOTCITO_IMPORT` is a zip to import.
     #[cfg(debug_assertions)]
     fn run_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for step in std::env::var("BOTCITO_OPTIONS")
@@ -330,6 +339,9 @@ impl OptionsView {
             match step.split_once('=').unwrap_or((step, "")) {
                 ("assistants", _) => self.show_tab(Tab::Assistants, window, cx),
                 ("interactions", _) => self.show_tab(Tab::Interactions, window, cx),
+                ("updates", _) => self.show_tab(Tab::Updates, window, cx),
+                ("check", _) => crate::updates::check_now(cx),
+                ("download", _) => crate::updates::download_when_found(cx),
                 ("list", _) => self.open_list(cx),
                 ("edit", _) => self.edit_animations(false, cx),
                 ("scroll", y) => {
@@ -633,6 +645,7 @@ impl Render for OptionsView {
             Tab::General => self.general_tab(cx),
             Tab::Assistants => self.assistants_tab(cx),
             Tab::Interactions => self.interactions_tab(cx),
+            Tab::Updates => self.updates_tab(cx),
         };
         let close = button("close", t("options.close"), true, |_, window, _| {
             window.remove_window()

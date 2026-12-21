@@ -590,7 +590,9 @@ impl ChatView {
                 }
                 if out.remove {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        cx.global_mut::<AppState>().chat_window = None;
+                        let state = cx.global_mut::<AppState>();
+                        state.chat_window = None;
+                        state.chat_busy = false;
                         window.remove_window()
                     });
                     break;
@@ -1397,6 +1399,12 @@ impl ChatView {
             out.delay = Duration::from_millis(8);
             cx.notify();
             return out;
+        }
+
+        // For the updates: whether closing Botcito would cut something.
+        let busy = self.turn_active || self.open_cards() > 0;
+        if cx.global::<AppState>().chat_busy != busy {
+            cx.global_mut::<AppState>().chat_busy = busy;
         }
 
         // Pending single click on the pet: close once no second click came.

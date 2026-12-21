@@ -21,6 +21,7 @@ mod prefs;
 mod problems;
 mod recipe_copy;
 mod recipes;
+mod updates;
 mod windows_ui;
 
 use pet_space::monitors;

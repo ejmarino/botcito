@@ -3,6 +3,9 @@ name = "xtask"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "xtask"
 description = "The tasks of `cargo xtask`: building the plugins, the installer, the checks."
 
 [dependencies]
+# The SHA-256 of the installer, in botcito-update.json.
+sha2 = "=0.11.3"

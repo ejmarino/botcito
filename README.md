@@ -109,6 +109,8 @@ does what cargo alone does not:
 | `cargo xtask run` | Builds the debug version with its plugins and starts it (`--release` for the other one) |
 | `cargo xtask test` | `cargo fmt --check`, clippy with no warnings allowed, and every test |
 | `cargo xtask installer` | The release build and `dist\botcito-setup-<version>.exe` |
+| `cargo xtask update-info` | `botcito-update.json` for an installer (`--tag`, `--installer`, `--out`, `--version`), as the workflow publishes it |
+| `cargo xtask fake-release <folder>` | A folder like the releases on GitHub (`--tag`, `--latest`, `--version`, `--installer`), for `BOTCITO_UPDATE_SOURCE` |
 
 It is a small program in `xtask/`, and `.cargo/config.toml` has the alias, so there is
 nothing to install. The scripts in `scripts\` and `installer\build.ps1` call it too:
@@ -152,7 +154,10 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_LIST=1` | Shortly after the start, open the list of interactions. |
 | `BOTCITO_BRING_BACK=ms` | Use the tray's "Bring the assistant back" that long after the start. |
 | `BOTCITO_LAYOUT=file` | Pretend the monitors in this text file, read again all the time, so plugging and unplugging can be tried. One monitor per line, the primary first: `left top right bottom`, the same four for the area without the taskbar, and the scale (`1.5` is 150%). |
-| `BOTCITO_OPTIONS` | Comma-separated steps when Options opens: `assistants` and `interactions` (those tabs), `list` (open it), `edit` (make the animations copy, without an editor), `scroll=500`. |
+| `BOTCITO_OPTIONS` | Comma-separated steps when Options opens: `assistants`, `interactions` and `updates` (those tabs), `list` (open it), `edit` (make the animations copy, without an editor), `check` (look for updates), `download` (download and install what was found), `scroll=500`. |
+| `BOTCITO_UPDATE_SOURCE` | Where updates come from. Debug builds look for none without it. A folder made by `cargo xtask fake-release`, `http://127.0.0.1:<port>` (a local server with GitHub's paths), or `github` for the real one. |
+| `BOTCITO_UPDATE_SLOW_MS` | With a folder source, wait this long after each 64 KB, to see the progress bar. |
+| `BOTCITO_UPDATE_PRETEND_CHAT` | `open` or `busy`: install as if the chat were open, or Claude were answering, to see the questions. |
 | `BOTCITO_IMPORT=file` | Import this zip when Options opens. |
 | `BOTCITO_NO_FOCUS=1` | Open the windows without taking the keyboard. |
 | `BOTCITO_ALLOW_SECOND_INSTANCE=1` | Start even when another Botcito is running. Pair it with a temporary `APPDATA` so the two never share settings, memory or sessions. |
@@ -173,7 +178,7 @@ winget install --id JRSoftware.InnoSetup -e --scope user   # once
 ```
 
 This builds the release binary, the interaction plugins and
-`dist\botcito-setup-<version>.exe`, using Inno Setup and `installer\botcito.iss`. The version comes from `Cargo.toml`.
+`dist\botcito-setup-<version>.exe`, using Inno Setup and `installer\botcito.iss`. The version comes from the git tags (see *Versions and releases*).
 
 - **Install**: per user, with no admin rights, into
   `%LOCALAPPDATA%\Programs\Botcito`. It adds a Start menu shortcut, an optional
@@ -188,10 +193,10 @@ This builds the release binary, the interaction plugins and
   app and removes the program folder, the shortcuts and the *Start with Windows*
   entry. Then it asks whether to delete your settings (`%APPDATA%\botcito`).
   A silent uninstall (`/VERYSILENT`) keeps them.
-- Silent install: `botcito-setup-<version>.exe /VERYSILENT`.
+- Silent install: `botcito-setup-<version>.exe /VERYSILENT`. Add `/RELAUNCH` to
+  start Botcito again when it ends, whatever happened (Botcito's own updates use it).
 
-To release a new version, bump `version` in `Cargo.toml` and run
-`installer\build.ps1` again. Never change the `AppId` in `botcito.iss`:
+To release a new version, tag it (see *Versions and releases*). Never change the `AppId` in `botcito.iss`:
 upgrades and uninstall rely on it.
 
 ## Versions and releases
@@ -219,13 +224,45 @@ git push origin v1.2.3
 
 GitHub builds it (`.github/workflows/build.yml`, on Windows):
 
-- **A push to `main`**: the checks (`cargo xtask test`), and the installer of that alpha
-  version in the **alpha** prerelease, which each push replaces.
-- **A version tag**: the checks, and a release named after the tag with its installer.
-  A tag like `v1.2.3-rc.1` makes a prerelease.
+- **A push to `main`**: the checks (`cargo xtask test`), and `botcito-setup-latest.exe`
+  (always that name; its version is inside) in the **alpha** prerelease, which each
+  push replaces. The link never changes:
+  `https://github.com/ejmarino/botcito/releases/download/alpha/botcito-setup-latest.exe`.
+- **A version tag**: the checks, and a release named after the tag with
+  `botcito-setup-<version>.exe`. A tag like `v1.2.3-rc.1` makes a prerelease.
+
+Both also publish `botcito-update.json`: the version, commit, date, size and SHA-256 of
+the installer (the SHA-256 is in the release notes too). Botcito reads it to offer
+updates.
 - **A pull request to `main`**: only the checks.
 
 The installer can tell an alpha from a release: `1.2.4-alpha.0.4` comes before `1.2.4`.
+
+## Updates
+
+Options → **Updates** shows the version, looks for a newer one with **Check now**, and
+**Download and update** installs it: Botcito downloads the installer to
+`%LOCALAPPDATA%\botcito\updates`, checks its size and SHA-256 against
+`botcito-update.json`, asks first if the chat is open, starts the installer without
+questions and closes. The installer keeps the settings and starts Botcito again, also
+if it failed (then Botcito says so, with the installer's log).
+
+- **What it follows**: a build from `main` follows `main` and the releases; a release
+  follows only releases. Options can change it. Going back to releases with a newer
+  `main` build installed offers nothing, but has a button to install the latest
+  release anyway.
+- **When**: 20 seconds after it starts and then once a day, in the background. It can
+  be turned off; **Check now** always works. A version can be skipped.
+- **What is sent**: only a request to github.com for `botcito-update.json` of
+  ejmarino/botcito (no API, no token, nothing about you). The tray menu shows the
+  version and *Check for updates*, or *Update to …* when there is one.
+- Nothing is downloaded or installed until you press the button.
+
+**Windows SmartScreen.** The installers are not signed. An installer downloaded with a
+browser shows *Windows protected your PC* (*Unknown publisher*): choose *More info* and
+then *Run anyway*. Updates downloaded by Botcito don't carry the browser's "from the
+internet" mark, so normally Windows does not ask; if *Smart App Control* is on, it may
+block an unsigned installer anyway.
 
 ## Using it
 
