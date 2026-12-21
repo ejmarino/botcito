@@ -32,6 +32,8 @@ Botcito is now on GitHub (ejmarino/botcito) with a workflow that builds an insta
 
 ## Defaults chosen
 
+Approved by the owner on 2026-12-21, with 1, 2 and 4 confirmed as written (see design, "Decisions on the open questions").
+
 1. Builds to follow: **releases** when the running version is a release (`1.2.3`), **main** when it is a main build (`…-alpha.…`). So the owner, who runs main builds, follows main, and someone who installed a release gets only releases. The user can change it.
 2. Check at startup: **on**, and the daily check while it runs goes with it.
 3. When the main build is followed, the newer of main's build and the latest release is offered.

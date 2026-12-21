@@ -172,9 +172,11 @@ What is offered ("follow" is the setting of D9; "newest" means the highest versi
 
 Nothing to migrate: the new settings have defaults, the state file is new. The first build with this change can only find updates after the owner pushes main (or a tag) with the new workflow.
 
-## Open Questions
+## Decisions on the open questions
 
-1. Default of `follow`: `auto` as in D9, or always releases? Recommendation: `auto`.
-2. The daily check while Botcito runs, besides the startup one. Recommendation: yes, with the same toggle.
-3. "Install 1.2.3 anyway" when following releases with a newer main build. Recommendation: keep it, as a plain button.
-4. Signing: decide later (D8). Recommendation: README note now, look at SignPath Foundation before the first public release.
+On 2026-12-21 the owner approved this change and answered the open questions:
+
+1. Default of `follow`: automatic (D9). A main build follows main; a release follows releases only.
+2. A daily check while Botcito runs, besides the startup one, under the same toggle (D3).
+3. Leaving main with a build newer than the latest release: offer to install that release anyway, with a separate button, never automatically (D4).
+4. Signing stays out of this change; installers stay unsigned (D8).

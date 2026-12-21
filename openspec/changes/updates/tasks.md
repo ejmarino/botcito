@@ -1,6 +1,6 @@
 # Tasks
 
-Not approved yet. All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never close the owner's Botcito, install over `%LOCALAPPDATA%\Programs\Botcito`, or test with the real `%APPDATA%\botcito`. Never push, tag or create releases: the first real run of the workflow is the owner's.
+Approved by the owner on 2026-12-21: automatic default, a daily check besides the startup one, and a separate button to install an older release when leaving main. All builds and tests use `CARGO_TARGET_DIR=target-worker`. Never close the owner's Botcito, install over `%LOCALAPPDATA%\Programs\Botcito`, or test with the real `%APPDATA%\botcito`. Never push, tag or create releases: the first real run of the workflow is the owner's.
 
 ## 1. Versions and details file
 
