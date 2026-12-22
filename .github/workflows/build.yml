@@ -1,12 +1,26 @@
-# Builds Botcito on Windows.
+# THE OWNER PASTES THIS FILE into .github/workflows/build.yml with GitHub's web
+# editor (see docs/release/signing.md, "Pasting the workflow"). It lives here
+# because a Git credential without the `workflow` scope can't push changes
+# under .github/workflows/.
+#
+# Builds Botcito on Windows, and publishes signed updates.
 # - A push to main: the checks, and botcito-setup-latest.exe (its version, like
 #   0.1.0-alpha.0.<commits>, is inside; see xtask/src/version.rs) with its
-#   botcito-update.json in the "alpha" prerelease, replaced each time.
-# - A version tag (1.2.3 or v1.2.3, also 1.2.3-rc.1): the checks, and a release with
-#   that name, botcito-setup-<version>.exe and its botcito-update.json.
-# botcito-update.json (cargo xtask update-info) has the version, commit, date, size
-# and SHA-256 of the installer; Botcito reads it to offer updates.
+#   botcito-update.json and botcito-update.json.sig in the "alpha" prerelease,
+#   replaced each time.
+# - A version tag v1.2.3 (also v1.2.3-rc.1): the checks, and a release with that
+#   name, botcito-setup-<version>.exe, its botcito-update.json and its .sig.
+#   Tags without the v (1.2.3) publish nothing.
 # - A pull request: only the checks.
+# botcito-update.json (cargo xtask update-info) has the version, commit, date,
+# size and SHA-256 of the installer; botcito-update.json.sig is its minisign
+# signature (cargo xtask sign). Botcito installs only what a key in
+# keys/update-keys.pub signed (openspec/changes/signed-updates).
+#
+# Two jobs: "build" compiles and tests with read-only access and no secrets;
+# "publish" runs in the protected environment update-signing (main and v* tags
+# only), checks and signs what "build" made, and publishes it. The signing key
+# is only in the one step that signs.
 name: build
 
 on:
@@ -14,12 +28,11 @@ on:
     branches: [main]
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+*"
-      - "[0-9]+.[0-9]+.[0-9]+*"
   pull_request:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   # One build per branch or tag at a time; a newer push to main replaces the older one.
@@ -29,11 +42,17 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      installer: ${{ steps.details.outputs.installer }}
     steps:
       - uses: actions/checkout@v4
         with:
           # The whole history and its tags: the version is counted from them.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Rust
         # rust-toolchain.toml says which version, its components and the WebAssembly target.
@@ -42,6 +61,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Inno Setup
+        if: github.event_name == 'push'
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --no-progress -y
@@ -62,44 +82,102 @@ jobs:
         if: github.event_name == 'push'
         run: cargo xtask installer
 
+      - name: Details
+        id: details
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $tag = if ($env:GITHUB_REF -eq 'refs/heads/main') { 'alpha' } else { $env:GITHUB_REF_NAME }
+          $name = if ($tag -eq 'alpha') { 'botcito-setup-latest.exe' } else { "botcito-setup-$env:VERSION.exe" }
+          New-Item -ItemType Directory -Force publish | Out-Null
+          Copy-Item "dist/botcito-setup-$env:VERSION.exe" "publish/$name"
+          cargo xtask update-info --tag $tag --version $env:VERSION `
+            --installer "publish/$name" --out publish/botcito-update.json
+          if ($LASTEXITCODE -ne 0) { throw 'no update info' }
+          "installer=$name" >> $env:GITHUB_OUTPUT
+
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
           name: botcito-setup-${{ steps.version.outputs.version }}
           path: dist/*.exe
 
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: publish
+          path: publish/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: windows-latest
+    # Only main and v* tags can use it; its secret UPDATE_SIGNING_KEY is the
+    # private signing key (docs/release/signing.md).
+    environment: update-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish
+          path: publish
+
+      - name: Sign
+        # Checks the installer against the details, signs, and verifies the
+        # signature with keys/update-keys.pub; fails before anything is published.
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          INSTALLER: ${{ needs.build.outputs.installer }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'the secret UPDATE_SIGNING_KEY of the environment update-signing is missing' }
+          cargo xtask sign publish/botcito-update.json --installer "publish/$env:INSTALLER"
+          if ($LASTEXITCODE -ne 0) { throw 'not signed' }
+
+      - name: Verify
+        env:
+          INSTALLER: ${{ needs.build.outputs.installer }}
+        run: |
+          cargo xtask verify publish/botcito-update.json --installer "publish/$env:INSTALLER"
+          if ($LASTEXITCODE -ne 0) { throw 'not verified' }
+
       - name: Main build
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          New-Item -ItemType Directory -Force publish | Out-Null
-          Copy-Item "dist/botcito-setup-$env:VERSION.exe" publish/botcito-setup-latest.exe
-          cargo xtask update-info --tag alpha --version $env:VERSION `
-            --installer publish/botcito-setup-latest.exe --out publish/botcito-update.json
-          if ($LASTEXITCODE -ne 0) { throw 'no update info' }
           $sha = (Get-FileHash publish/botcito-setup-latest.exe -Algorithm SHA256).Hash.ToLower()
           $notes = "Built from $env:GITHUB_SHA on main. It is replaced by the next push.`n`n" +
-            "botcito-setup-latest.exe is version $env:VERSION. SHA-256: ``$sha``"
+            "botcito-setup-latest.exe is version $env:VERSION. SHA-256: ``$sha```n`n" +
+            "botcito-update.json.sig is its signature; check a download with ``cargo xtask verify`` (README)."
           gh release delete alpha --cleanup-tag --yes 2>$null
           gh release create alpha publish/botcito-setup-latest.exe publish/botcito-update.json `
+            publish/botcito-update.json.sig `
             --prerelease --target $env:GITHUB_SHA `
             --title "Botcito $env:VERSION (main)" --notes $notes
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          INSTALLER: ${{ needs.build.outputs.installer }}
         run: |
-          $installer = "dist/botcito-setup-$env:VERSION.exe"
-          New-Item -ItemType Directory -Force publish | Out-Null
-          cargo xtask update-info --tag $env:GITHUB_REF_NAME --version $env:VERSION `
-            --installer $installer --out publish/botcito-update.json
-          if ($LASTEXITCODE -ne 0) { throw 'no update info' }
-          $sha = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+          $sha = (Get-FileHash "publish/$env:INSTALLER" -Algorithm SHA256).Hash.ToLower()
           $pre = if ($env:VERSION.Contains('-')) { '--prerelease' } else { '--latest' }
-          gh release create $env:GITHUB_REF_NAME $installer publish/botcito-update.json $pre `
+          gh release create $env:GITHUB_REF_NAME "publish/$env:INSTALLER" publish/botcito-update.json `
+            publish/botcito-update.json.sig $pre `
             --title "Botcito $env:VERSION" --generate-notes `
-            --notes "botcito-setup-$env:VERSION.exe SHA-256: ``$sha``"
+            --notes "$env:INSTALLER SHA-256: ``$sha``. botcito-update.json.sig is its signature."
