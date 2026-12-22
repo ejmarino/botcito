@@ -232,8 +232,8 @@ fn guide(n: usize, each: u64, last: u64) -> Vec<Frame> {
 }
 
 /// Built-in default for `action`. `has_look`: the pet has the v2 look poses,
-/// so it sleeps on its waiting row (drawn as falling asleep in v2 Otto and
-/// Gesia); v1 pets sleep on part of the failed row.
+/// so it sleeps on its waiting row (drawn as falling asleep in v2 Otto,
+/// Gesia and Vera); v1 pets sleep on part of the failed row.
 pub fn default_recipe(action: Action, has_look: bool) -> Recipe {
     let speed = |r| Recipe::new(r, &[], &(0..8).map(|c| (c, 0)).collect::<Vec<_>>());
     match action {

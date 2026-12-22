@@ -263,7 +263,17 @@ mod tests {
 
     #[test]
     fn bundled_pets_write_pause_and_end_on_their_frames() {
-        for (id, writing, attentive) in [("otto", vec![1, 2], 0), ("gesia", vec![0, 1], 0)] {
+        // Otto and Gesia end on the guide's columns 3, 4, 5; Vera first puts
+        // her tablet away (column 2), as the owner asked.
+        let guide = vec![(3, 150), (4, 150), (5, 280)];
+        let vera = vec![(2, 150), (3, 150), (4, 150), (5, 280)];
+        // Vera's attentive pose loops review 2-3 slowly (400 ms), as the
+        // owner asked.
+        for (id, writing, attentive, attentive_ms, outro) in [
+            ("otto", vec![1, 2], vec![0], 150, guide.clone()),
+            ("gesia", vec![0, 1], vec![0], 150, guide),
+            ("vera", vec![0, 1], vec![2, 3], 400, vera),
+        ] {
             let pet = Pet::bundled(id);
             let rs = &pet.recipes;
             assert!(rs.warnings.is_empty(), "{id}: {:?}", rs.warnings);
@@ -271,23 +281,38 @@ mod tests {
             assert_eq!(rs.get(Action::ChatTyping).row, row::REVIEW, "{id}");
             assert_eq!(rs.get(Action::ChatAttentive).row, row::REVIEW, "{id}");
             assert_eq!(cols(Action::ChatTyping), writing, "{id}");
-            assert_eq!(cols(Action::ChatAttentive), [attentive], "{id}");
+            assert_eq!(cols(Action::ChatAttentive), attentive, "{id}");
             // Guide timings: 150 ms per frame, 280 on the last of the row.
-            for a in [Action::ChatTyping, Action::ChatAttentive] {
-                assert!(rs.get(a).looped.iter().all(|f| f.1 == 150), "{id}");
-            }
-            assert_eq!(
-                rs.get(Action::ChatTyping).outro,
-                [(3, 150), (4, 150), (5, 280)],
+            assert!(
+                rs.get(Action::ChatTyping).looped.iter().all(|f| f.1 == 150),
                 "{id}"
             );
+            let paused = &rs.get(Action::ChatAttentive).looped;
+            assert!(paused.iter().all(|f| f.1 == attentive_ms), "{id}");
+            assert_eq!(rs.get(Action::ChatTyping).outro, outro, "{id}");
 
             let (shown, done) = run(rs, &[0], 9000);
             let cols: Vec<usize> = shown.iter().map(|s| s.1).collect();
-            let from_pause = cols.len() - 4;
-            assert_eq!(cols[from_pause..], [attentive, 3, 4, 5], "{id}");
-            let written = cols[..from_pause].iter().all(|c| writing.contains(c));
-            assert!(written, "{id}: {cols:?}");
+            // The whole outro plays at the end; its first column merges with
+            // the last attentive one when both are the same column.
+            let tail: Vec<usize> = outro.iter().map(|f| f.0).collect();
+            assert!(cols.ends_with(&tail[1..]), "{id}: {cols:?}");
+            // The pause is the run of attentive columns (or the outro's first)
+            // right before the rest of the outro; everything before it is
+            // writing. Gesia writes and waits on the same column 0.
+            let body = &cols[..cols.len() - (tail.len() - 1)];
+            let waits = |c: &usize| attentive.contains(c) || *c == tail[0];
+            let kept = body.iter().rev().take_while(|c| waits(c)).count();
+            let (written, waited) = body.split_at(body.len() - kept);
+            assert!(!written.is_empty(), "{id}: {cols:?}");
+            assert!(
+                written.iter().all(|c| writing.contains(c)),
+                "{id}: {cols:?}"
+            );
+            assert!(
+                waited.iter().any(|c| attentive.contains(c)),
+                "{id}: {cols:?}"
+            );
             assert!(done.is_some(), "{id}");
         }
     }

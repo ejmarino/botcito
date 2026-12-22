@@ -68,7 +68,7 @@ is saved in `%APPDATA%\botcito\pets\<id>\PERSONALITY.md`.
 
 The file does not change the format for Codex, which ignores files it does not
 know, and a package without it loads in Botcito exactly as before. The bundled
-Otto and Gesia ship one (`assets/pets/<id>/personality.md`). Importing a zip
+Otto, Gesia and Vera ship one (`assets/pets/<id>/personality.md`). Importing a zip
 leaves it out: that text goes to Claude, so it should not arrive unseen.
 
 `id` also names the pet's data folder in Botcito (`%APPDATA%\botcito\pets\<id>`,
@@ -116,10 +116,10 @@ the idle loop.
 
 ## What we verified on the bundled pets
 
-The bundled Otto and Gesia are v2 packages: `assets/pets/<id>/spritesheet.webp`
+The bundled Otto, Gesia and Vera are v2 packages: `assets/pets/<id>/spritesheet.webp`
 is 1536 × 2288 RGBA (8 × 11 cells) and `pet.json` says `"spriteVersionNumber": 2`.
 Counting the non-empty leading cells of each row (any pixel with alpha > 0) gives,
-for both:
+for all three:
 
 | Row | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |-----|---|---|---|---|---|---|---|---|---|---|----|
@@ -130,10 +130,11 @@ glance in column 6). Botcito loads it and keeps the blink on columns 0-5 with th
 guide's timings, so column 6 is unused. A unit test checks this layout
 (`pet::tests::bundled_pets_match_the_codex_layout`). Visually:
 
-- Row 0 (idle): eyes open → half closed → closed → half → open → open, plus a glance.
+- Row 0 (idle): eyes open → half closed → closed → half → open → open, plus a glance (Vera: open, open, closed, closed, open, open).
+- Row 8 (review): Otto and Gesia hold a tablet on cols 0-2; Vera holds it only on cols 0-1, looks at you on cols 2-3 and smiles with closed eyes on cols 4-5.
 - Rows 1/2: the pet leans and runs to the right / left.
 - Row 5 (failed): sad, slumping.
-- Row 6 (waiting): drawn as **falling asleep**: eyes open (col 0), drowsy (cols 1-2), eyes closed (cols 3-5).
+- Row 6 (waiting): drawn as **falling asleep**: eyes open (col 0), drowsy (cols 1-2), eyes closed (cols 3-5). Vera already closes her eyes on col 2.
 - Rows 9/10: the head turns towards each of the 16 directions; the pet stays on the same spot of the cell.
 
 The earlier v1 sheets (1536 × 1872, rows 0-8 with 6 idle frames) are in git history.
@@ -177,9 +178,9 @@ Botcito's own uses of part of a row are not timed by the guide; they are marked
 | Catch me if you can, fire or bubbles, fast | Row 1 / row 2 by horizontal direction, cycling with speed |
 | Walking back home               | Row 1 / row 2 looped with the guide timings (120 ms, last 220) |
 | Chat: nothing going on, a card waiting for an answer, reply done | Row 0, resting with the normal blink |
-| Chat: the user writing (input or card field) | Row 8 (review) columns 0, 1, 2, 1 looped, 150 ms each (taking notes). Bundled Otto: 1, 2. Bundled Gesia: 0, 1 |
-| Chat: a pause while writing (0.7 s to 3 s after the last key) | The same loop goes on. Bundled Otto and Gesia: row 8 column 0 (attentive) |
-| Chat: the user stopped writing (3 s after the last key) | Row 8 columns 3, 4, 5 once with the guide timings (150, 150, 280), then resting |
+| Chat: the user writing (input or card field) | Row 8 (review) columns 0, 1, 2, 1 looped, 150 ms each (taking notes). Bundled Otto: 1, 2. Bundled Gesia and Vera: 0, 1 |
+| Chat: a pause while writing (0.7 s to 3 s after the last key) | The same loop goes on. Bundled Otto, Gesia and Vera: row 8 column 0 (attentive) |
+| Chat: the user stopped writing (3 s after the last key) | Row 8 columns 3, 4, 5 once with the guide timings (150, 150, 280), then resting. Bundled Vera: columns 2, 3, 4, 5 (150, 150, 150, 280): she puts the tablet away, looks up and smiles |
 | Chat: Claude thinking or writing | Row 7 (running) looped with the guide timings (120 ms, last 220) |
 | Chat: something failed (turn error, process exit or crash, setup card) | Row 5 (failed) once with the guide timings (140 ms, last 240), then resting |
 
