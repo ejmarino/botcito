@@ -34,9 +34,9 @@ What Botcito runs is decided by `botcito-update.json`: it names the installer, i
 | | Format | In the program | Adds to a release exe (measured, minimal program, `--release`) | Notes |
 |---|---|---|---|---|
 | **minisign** (chosen) | standard minisign: key id, Ed25519 over BLAKE2b-512 of the file, signed trusted comment | `minisign-verify` 0.3.2, no dependencies | about +84 KB (139,264 → 223,744 bytes) | `minisign` 0.11 in xtask creates keys (scrypt-protected) and signs; anyone can verify by hand with the `minisign` CLI; Tauri's updater uses the same crates |
-| ed25519-dalek | our own (key id + 64-byte signature) | `ed25519-dalek` 3.0.0 (curve25519-dalek 5.1, shares our sha2 0.11.3) | about +68 KB (139,264 → 207,872) | more audited curve code; we would design and document the file format, the key file and its password protection ourselves |
+| ed25519-dalek | our own (key id + 64-byte signature) | `ed25519-dalek` 3.0.0 (curve25519-dalek 5.1, shares our sha2 0.11.3) | about +68 KB (139,264 → 207,872) | more audited curve code; we would design and document the file format and the key file ourselves |
 
-Both are about 0.3% of the 24 MB `botcito.exe`. **Decision: minisign**: a format others already use and can check with a common tool, key ids built in (needed for rotation, D5), password-protected secret keys without our own crypto code, and the trusted comment. Ed25519 as the owner decided (minisign's "ED" algorithm is Ed25519 over a BLAKE2b-512 prehash; it does not use SLH-DSA unless asked). The trusted comment carries `botcito-update.json <version> <channel>` for people who verify by hand; Botcito ignores it beyond the library's own check.
+Both are about 0.3% of the 24 MB `botcito.exe`. **Decision: minisign**: a format others already use and can check with a common tool, key ids built in (needed for rotation, D5), optionally password-protected secret keys without our own crypto code, and the trusted comment. Ed25519 as the owner decided (minisign's "ED" algorithm is Ed25519 over a BLAKE2b-512 prehash; it does not use SLH-DSA unless asked). The trusted comment carries `botcito-update.json <version> <channel>` for people who verify by hand; Botcito ignores it beyond the library's own check.
 
 **Signature file.** `botcito-update.json.sig` holds one or more minisign signature blocks (4 lines each), at most 4 blocks and 4 KB. Botcito accepts the file if any block is a valid signature by a trusted key (D5 needs two during a rotation). With a single block it is a plain minisign file: `minisign -Vm botcito-update.json -x botcito-update.json.sig -P <key>` works. Blocks that are malformed are an error for the whole file.
 
@@ -78,9 +78,9 @@ RWQ...base64...
 RWQ...base64...
 ```
 
-`build.rs` reads it, checks every non-comment line is a valid minisign public key (decoding it with the same crate), embeds the list, and fails release builds that have none (debug builds without keys only warn, so a fresh clone still builds and tests). Debug builds also trust `BOTCITO_UPDATE_TEST_KEY` (one public key), used with `fake-release`; release builds compile without that code (`cfg(debug_assertions)`), like `BOTCITO_UPDATE_SOURCE`.
+`build.rs` reads it, checks every non-comment line is a valid minisign public key (decoding it with the same crate), embeds the list, and fails release builds that have none (debug builds without keys only warn, so a fresh clone still builds and tests). A key whose comment line says `test` fails every release build, so a throwaway key can't ship by mistake. `BOTCITO_ALLOW_NO_KEYS=1` lets a release build compile without keys, for local trials such as measuring the exe before the owner has made the keys; such a build trusts nothing and installs no update. The workflow never sets it, and the repository holds no keys until the owner adds the real ones (D9). Debug builds also trust `BOTCITO_UPDATE_TEST_KEY` (one public key), used with `fake-release`; release builds compile without that code (`cfg(debug_assertions)`), like `BOTCITO_UPDATE_SOURCE`.
 
-**Two keys from day one (recommended, open question 1).** The signing key (its private part in GitHub and in the owner's offline backup) and a recovery key (its private part only offline, used only in an emergency). This is what makes a lost or leaked signing key survivable without asking every user to reinstall.
+**Two keys from day one (decided by the owner).** The signing key (its private part in GitHub and in the owner's offline backup) and a recovery key (its private part only offline, used only in an emergency). This is what makes a lost or leaked signing key survivable without asking every user to reinstall.
 
 **Planned rotation** (for example every few years, or when changing how the secret is kept):
 
@@ -92,13 +92,13 @@ RWQ...base64...
 
 **Signing key lost** (secret deleted, no backup): with a recovery key in the program, sign one release by hand with it, adding a new signing key; installs move on without noticing. Without a recovery key, or if both are lost, no existing install can verify anything new: every user has to download and run the new installer by hand (the browser download shows SmartScreen, as today), and the release notes and README must say so.
 
-**Signing by hand** (recovery only): `cargo xtask sign --key <file outside the repo> publish\botcito-update.json` asks for the password, adds its block to an existing `.sig` if there is one, and checks it; the owner uploads with `gh release upload <tag> botcito-update.json.sig --clobber`.
+**Signing by hand** (recovery only): `cargo xtask sign publish\botcito-update.json --installer <installer> --key <file outside the repo>` asks for the recovery key's password, adds its block to an existing `.sig` if there is one, and checks it; the owner uploads with `gh release upload <tag> botcito-update.json.sig --clobber`.
 
-**Offline backup** (in `docs/release/signing.md`): `keygen` writes a password-protected minisign key file outside the repository. The owner keeps that file in two places away from the PC (for example two USB drives, or one drive and a password manager that stores files), and the password in a password manager, never next to the file. The recovery key the same way, separately. The keygen file is what goes into the GitHub secret (its text) plus the password as a second secret; after that the owner deletes it from the PC's disk.
+**Offline backup** (in `docs/release/signing.md`): `keygen --role signing` writes the signing key without a password (the owner's decision: one secret, nothing to type in the workflow); its text is the GitHub secret `UPDATE_SIGNING_KEY`. Because the file alone is enough to sign, its offline copies must themselves be protected: a password manager that stores files, or an encrypted drive (BitLocker To Go or a VeraCrypt volume), in two places away from the PC; then the owner deletes it from the PC's disk. `keygen --role recovery` writes the recovery key with a password (asked twice; it is used by hand, rarely): two offline copies, the password in a password manager, never next to the file.
 
 ### D6. The secret on GitHub
 
-- **Environment `update-signing`**, created by the owner (Settings → Environments): deployment branches and tags "Selected", rules `main` (branch) and `v*` (tag). Secrets `UPDATE_SIGNING_KEY` (the text of the key file) and `UPDATE_SIGNING_PASSWORD`. No required reviewers (open question 3).
+- **Environment `update-signing`**, created by the owner (Settings → Environments): deployment branches and tags "Selected", rules `main` (branch) and `v*` (tag). One secret, `UPDATE_SIGNING_KEY` (the text of the unprotected key file). No required reviewers (owner's decision; it can be turned on later without code changes).
 - **A tag ruleset** (Settings → Rules) for `refs/tags/v*`: only the owner (repository admin) can create, update or delete them. Without it, any write access could push a `v*` tag that points to a commit with a changed workflow, and that tag would be allowed into the environment.
 - **Two jobs.** `build`: `permissions: contents: read`, no secrets; checks, installer, `cargo xtask update-info`, uploads `publish/` (installer and details) as an artifact. `publish`: `needs: build`, only on a push to main or a `v*` tag, `environment: update-signing`, `permissions: contents: write`; checks out the same commit, downloads the artifact, runs `cargo xtask sign` with the two secrets in its environment (only that step), and creates the release with `gh` as today. The secrets are never in the job that compiles the dependencies and runs the tests.
 - **Tags:** the trigger becomes only `v[0-9]+.[0-9]+.[0-9]+*`; bare `1.2.3` tags no longer publish (the environment would refuse them anyway). Both releases so far used `v`.
@@ -109,8 +109,8 @@ RWQ...base64...
 
 ### D7. Tooling
 
-- `cargo xtask keygen --out <file>`: refuses a path inside the repository's working tree (resolved with `git rev-parse --show-toplevel` and canonical paths) and an existing file; asks the password twice; writes the minisign secret key file; prints the public key line, the key id and the lines to paste into `keys/update-keys.pub`. Never prints the private key.
-- `cargo xtask sign <details.json> --installer <file>`: key from `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_PASSWORD`, or `--key <file outside the repo>` with a password prompt; recomputes size and SHA-256 of the installer, validates the details with the same rules as the program (channel and tag, D3 step 3), signs, appends to `<details>.sig` if it exists, then verifies the result with `keys/update-keys.pub` and fails if no key accepts it. Masks nothing in logs because it never prints the key.
+- `cargo xtask keygen --role <signing|recovery> --out <file>`: refuses a path inside the repository's working tree (resolved with `git rev-parse --show-toplevel` and canonical paths) and an existing file; for `recovery` asks the password twice, for `signing` writes the key without one; writes the minisign secret key file; prints the public key line, the key id and the lines to paste into `keys/update-keys.pub`. Never prints the private key.
+- `cargo xtask sign <details.json> --installer <file>`: key from `UPDATE_SIGNING_KEY` (no password), or `--key <file outside the repo>` (with a password prompt when the key has one); recomputes size and SHA-256 of the installer, validates the details with the same rules as the program (channel and tag, D3 step 3), signs, appends to `<details>.sig` if it exists, then verifies the result with `keys/update-keys.pub` and fails if no key accepts it. Masks nothing in logs because it never prints the key.
 - `cargo xtask verify <details.json> [--installer <file>] [--keys <file>]`: checks the signature (and the installer if given); for the README section "Checking a download by hand".
 - `cargo xtask fake-release … --sign-test-key <dir>`: creates a throwaway key in that (temporary) folder if missing, signs, and prints the `BOTCITO_UPDATE_TEST_KEY` value to use.
 - Tests: throwaway keys created in temporary folders with the same crate; no key file of any kind in the repository except public keys in `keys/update-keys.pub`. A test fails if a file under the repository looks like a minisign secret key (`untrusted comment: minisign encrypted secret key` or an `Ed` secret box).
@@ -136,7 +136,7 @@ Pasting the workflow before merging would fail on `cargo xtask sign`, which does
 
 - [A malicious build is signed: the signer trusts the build job] → Keep the build job without secrets or write access; the signer recomputes the hash of what it signs; dependencies stay pinned with `=` versions and `Cargo.lock`. A reproducible-build check is out of scope.
 - [Key leak, nothing revokes a key in an install that doesn't update] → Recovery key, an immediate release without the leaked key, and the plan in `signing.md`; the attacker also needs to serve the files to the victim (control of a release or of the traffic).
-- [Losing the key makes every install unable to update] → Recovery key from day one, two offline copies of each, password in a password manager.
+- [Losing the key makes every install unable to update] → Recovery key from day one, two offline copies of each (the signing key's on protected storage, since it has no password), the recovery key's password in a password manager.
 - [Forgetting to sign, or the secret is wrong] → `xtask sign` verifies with the repository's keys and fails the workflow before anything is published; the previous release stays as it was (for main, the old `alpha` is deleted only after signing succeeded: the publish job deletes and recreates the release in one step after signing).
 - [Verifying builds see "not signed" until the first signed release] → Publish a signed release right after the rollout (D8, D9).
 - [`minisign-verify` has its own Ed25519 code, less reviewed than dalek] → It comes from the author of libsodium and minisign, it is what Tauri uses, and it is pinned with `=`; switching to ed25519-dalek later changes only `signature.rs` and the format stays.
@@ -146,13 +146,12 @@ Pasting the workflow before merging would fail on `cargo xtask sign`, which does
 
 See D9 for the order. Nothing changes in `config.json` or `state.json`. Rollback: revert the merge and paste the previous `build.yml`; installs that already verify then see "not signed" and stop offering updates until a signed release exists again, so a rollback should keep signing even if other parts are reverted.
 
-## Open Questions
+## Decisions on the open questions
 
-Decisions for the owner, each with a recommendation; the specs and tasks assume the recommendation.
+On 2026-12-22 the owner approved this change and answered:
 
-1. **A recovery key from the start?** Recommended: **yes**. It costs one more keygen and backup now; without it, a lost or leaked signing key means every user reinstalls by hand.
-2. **Format: minisign (`minisign-verify`, +84 KB) or ed25519-dalek with our own format (+68 KB)?** Recommended: **minisign**, for the standard format, key ids, password-protected keys and manual checking with a common tool (D2).
-3. **Required reviewer on the environment** (the owner approves each publish job)? Recommended: **no** for now. It would stop a workflow pushed by someone else from reaching the secret, but whoever can push workflows to main is already the owner's account, it adds a click to every push to main, and it can be turned on later without code changes.
-4. **Password-protected key in the secret (key + password as two secrets) or an unprotected key?** Recommended: **protected**. The same file is the offline backup, so a copied backup alone is useless; in the environment both are exposed together, so it does not weaken or strengthen GitHub's side.
-5. **Stop publishing for bare tags `1.2.3`?** Recommended: **yes**, only `v*` (both releases so far used `v`), so the environment rule `v*` is the whole rule.
-6. **Version of the first signed release.** Recommended: `v0.2.0` right after the workflow is pasted (D8).
+1. Offline recovery key from day one: **yes** (D5).
+2. Signing key: **without a password, one secret** `UPDATE_SIGNING_KEY` (D5, D6). The recovery key, used only by hand, keeps a password.
+3. Required reviewer on the environment: **no**, for now (D6).
+4. Only `v1.2.3` tags publish; bare `1.2.3` tags no longer do (D6).
+5. Format: **minisign** (D2). First signed release: **v0.2.0** (D8).
