@@ -5,7 +5,12 @@
 #[allow(dead_code)]
 mod version;
 
+// `build.rs` and the program use the rest of it.
+#[allow(dead_code)]
+mod keys;
 mod publish;
+mod sigcheck;
+mod sign;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -24,6 +29,15 @@ cargo xtask <task> [--debug]
                 --tag <alpha|tag> --installer <file> --out <file> [--version <v>]
   fake-release a folder like the releases on GitHub, for BOTCITO_UPDATE_SOURCE:
                 <folder> --tag <alpha|tag> [--latest] [--version <v>] [--installer <file>]
+                [--sign-test-key <dir> | --key <file>] [--bad-signature]
+                (unsigned without --sign-test-key or --key)
+  keygen      a new key for the updates, written outside the repository:
+                --role <signing|recovery> --out <file>
+  sign        signs botcito-update.json into botcito-update.json.sig:
+                <details> --installer <file> [--key <file>] [--keys <file>]
+                (the key from UPDATE_SIGNING_KEY without --key)
+  verify      checks a details file, its signature and its installer:
+                <details> [--installer <file>] [--keys <file>]
 
   --debug     the debug configuration (build and plugins are release by default)
 ";
@@ -67,6 +81,22 @@ fn main() -> ExitCode {
             has("--latest"),
             value("--version"),
             value("--installer"),
+            value("--sign-test-key")
+                .or(value("--key"))
+                .map(|v| (v, has("--key"))),
+            has("--bad-signature"),
+        ),
+        Some("keygen") => keygen(value("--role"), value("--out")),
+        Some("sign") => sign_task(
+            args.get(1).map(String::as_str),
+            value("--installer"),
+            value("--key"),
+            value("--keys"),
+        ),
+        Some("verify") => verify_task(
+            args.get(1).map(String::as_str),
+            value("--installer"),
+            value("--keys"),
         ),
         Some("version") => {
             let v = current_version();
@@ -322,14 +352,79 @@ fn update_info(
     Ok(())
 }
 
+/// The first argument after the task, if it is not a flag.
+fn positional(arg: Option<&str>) -> Option<&str> {
+    arg.filter(|a| !a.starts_with("--"))
+}
+
+fn keys_file(given: Option<&str>) -> PathBuf {
+    given
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join(keys::KEYS_FILE))
+}
+
+fn keygen(role: Option<&str>, out: Option<&str>) -> Result {
+    let (Some(role), Some(out)) = (role, out) else {
+        return Err(
+            "keygen needs --role <signing|recovery> and --out <file outside the repository>".into(),
+        );
+    };
+    let line = sign::keygen(role, Path::new(out), &root())?;
+    println!("Private key written to {out}. Keep it offline (docs/release/signing.md).");
+    println!("Add this line to {}:", keys::KEYS_FILE);
+    println!();
+    println!("{line}");
+    Ok(())
+}
+
+fn sign_task(
+    details: Option<&str>,
+    installer: Option<&str>,
+    key: Option<&str>,
+    keys: Option<&str>,
+) -> Result {
+    let (Some(details), Some(installer)) = (positional(details), installer) else {
+        return Err("sign needs <details> and --installer <file>".into());
+    };
+    let id = sign::sign(
+        Path::new(details),
+        Some(Path::new(installer)),
+        key.map(Path::new),
+        &keys_file(keys),
+        &root(),
+    )?;
+    println!(
+        "Signed with key {id}: {}",
+        sign::sig_path(Path::new(details)).display()
+    );
+    Ok(())
+}
+
+fn verify_task(details: Option<&str>, installer: Option<&str>, keys: Option<&str>) -> Result {
+    let Some(details) = positional(details) else {
+        return Err("verify needs <details>".into());
+    };
+    let id = sign::verify(
+        Path::new(details),
+        installer.map(Path::new),
+        &keys_file(keys),
+    )?;
+    println!("Good signature by key {id}.");
+    Ok(())
+}
+
 /// `<folder>/<tag>/` with the installer and its details, and the same in
 /// `<folder>/latest/` with `--latest`: the layout `BOTCITO_UPDATE_SOURCE` reads.
+/// Signed with a throwaway key (`--sign-test-key <dir>`) or a given key
+/// (`--key <file>`); `--bad-signature` changes the details after signing.
 fn fake_release(
     folder: Option<&str>,
     tag: Option<&str>,
     latest: bool,
     version: Option<&str>,
     installer: Option<&str>,
+    signer: Option<(&str, bool)>,
+    bad_signature: bool,
 ) -> Result {
     let (Some(folder), Some(tag)) = (folder.filter(|f| !f.starts_with("--")), tag) else {
         return Err("fake-release needs a folder and --tag".into());
@@ -343,6 +438,15 @@ fn fake_release(
     };
     let name = publish::installer_name(tag, &version);
     let text = details_for(tag, &installer, &name, &version)?;
+    let (key, public) = match signer {
+        Some((file, true)) => (Some(PathBuf::from(file)), None),
+        Some((dir, false)) => {
+            fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+            let (key, public) = sign::test_key(Path::new(dir), &root())?;
+            (Some(key), Some(public))
+        }
+        None => (None, None),
+    };
     let mut dirs = vec![Path::new(folder).join(tag)];
     if latest {
         dirs.push(Path::new(folder).join("latest"));
@@ -351,9 +455,22 @@ fn fake_release(
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         fs::copy(&installer, dir.join(&name))
             .map_err(|e| format!("{}: {e}", installer.display()))?;
-        fs::write(dir.join("botcito-update.json"), &text)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let details = dir.join("botcito-update.json");
+        fs::write(&details, &text).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let _ = fs::remove_file(sign::sig_path(&details));
+        if let Some(key) = &key {
+            sign::sign_for_trials(&details, key)?;
+        }
+        if bad_signature {
+            // One byte of the size changed after signing.
+            fs::write(&details, text.replacen("\"size\": ", "\"size\": 1", 1))
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
         println!("Fake release: {}", dir.display());
+    }
+    if let Some(public) = public {
+        println!("Trust its key in a debug build with:");
+        println!("  $env:BOTCITO_UPDATE_TEST_KEY = \"{public}\"");
     }
     Ok(())
 }
