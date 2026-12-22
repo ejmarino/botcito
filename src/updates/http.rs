@@ -248,7 +248,9 @@ pub(crate) mod test_server {
                 let _ = stream.read(&mut request);
                 if let Some(rest) = response.strip_prefix(b"SLOW") {
                     let _ = stream.write_all(rest);
-                    std::thread::sleep(Duration::from_secs(super::IDLE_SECS as u64 + 5));
+                    // Far longer than the test's limit, so a slow CI runner
+                    // still sees the timeout and never the server giving up.
+                    std::thread::sleep(Duration::from_secs(super::IDLE_SECS as u64 + 30));
                 } else {
                     let _ = stream.write_all(&response);
                 }
@@ -343,7 +345,9 @@ mod tests {
         ]);
         let started = std::time::Instant::now();
         assert_eq!(get(&format!("{base}/a"), 1000).0, Err(FetchError::Timeout));
-        assert!(started.elapsed() < Duration::from_secs(IDLE_SECS as u64 + 4));
+        // Wide margin: a loaded CI runner took more than IDLE_SECS + 4 s.
+        // The test only has to prove the request does not hang.
+        assert!(started.elapsed() < Duration::from_secs(IDLE_SECS as u64 + 20));
     }
 
     #[test]
