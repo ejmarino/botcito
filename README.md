@@ -110,7 +110,10 @@ does what cargo alone does not:
 | `cargo xtask test` | `cargo fmt --check`, clippy with no warnings allowed, and every test |
 | `cargo xtask installer` | The release build and `dist\botcito-setup-<version>.exe` |
 | `cargo xtask update-info` | `botcito-update.json` for an installer (`--tag`, `--installer`, `--out`, `--version`), as the workflow publishes it |
-| `cargo xtask fake-release <folder>` | A folder like the releases on GitHub (`--tag`, `--latest`, `--version`, `--installer`), for `BOTCITO_UPDATE_SOURCE` |
+| `cargo xtask fake-release <folder>` | A folder like the releases on GitHub (`--tag`, `--latest`, `--version`, `--installer`), for `BOTCITO_UPDATE_SOURCE`. Signed with a throwaway key with `--sign-test-key <dir>` (or `--key <file>`), unsigned without; `--bad-signature` changes it after signing |
+| `cargo xtask keygen` | A new key for signing the updates (`--role signing` or `recovery`, `--out <file outside the repository>`); prints the line for `keys/update-keys.pub` |
+| `cargo xtask sign <details>` | Signs `botcito-update.json` into `botcito-update.json.sig` (`--installer`, `--key` or `UPDATE_SIGNING_KEY`, `--keys`) |
+| `cargo xtask verify <details>` | Checks a `botcito-update.json`, its signature and, with `--installer`, the installer |
 
 It is a small program in `xtask/`, and `.cargo/config.toml` has the alias, so there is
 nothing to install. The scripts in `scripts\` and `installer\build.ps1` call it too:
@@ -154,8 +157,9 @@ work in debug builds; release builds ignore them:
 | `BOTCITO_LIST=1` | Shortly after the start, open the list of interactions. |
 | `BOTCITO_BRING_BACK=ms` | Use the tray's "Bring the assistant back" that long after the start. |
 | `BOTCITO_LAYOUT=file` | Pretend the monitors in this text file, read again all the time, so plugging and unplugging can be tried. One monitor per line, the primary first: `left top right bottom`, the same four for the area without the taskbar, and the scale (`1.5` is 150%). |
-| `BOTCITO_OPTIONS` | Comma-separated steps when Options opens: `assistants`, `interactions` and `updates` (those tabs), `list` (open it), `edit` (make the animations copy, without an editor), `check` (look for updates), `download` (download and install what was found), `scroll=500`. |
+| `BOTCITO_OPTIONS` | Comma-separated steps when Options opens: `assistants`, `interactions` and `updates` (those tabs), `list` (open it), `edit` (make the animations copy, without an editor), `check` (look for updates), `download` (download and install what was found), `confirm=<ms>` (answer the question before installing after that long), `scroll=500`. |
 | `BOTCITO_UPDATE_SOURCE` | Where updates come from. Debug builds look for none without it. A folder made by `cargo xtask fake-release`, `http://127.0.0.1:<port>` (a local server with GitHub's paths), or `github` for the real one. |
+| `BOTCITO_UPDATE_TEST_KEY` | One more public key to trust, besides `keys/update-keys.pub`: the one `cargo xtask fake-release --sign-test-key` prints. |
 | `BOTCITO_UPDATE_SLOW_MS` | With a folder source, wait this long after each 64 KB, to see the progress bar. |
 | `BOTCITO_UPDATE_PRETEND_CHAT` | `open` or `busy`: install as if the chat were open, or Claude were answering, to see the questions. |
 | `BOTCITO_IMPORT=file` | Import this zip when Options opens. |
@@ -222,7 +226,9 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-GitHub builds it (`.github/workflows/build.yml`, on Windows):
+Only tags with the `v` publish (a tag `1.2.3` builds nothing). GitHub builds it
+(`.github/workflows/build.yml`, on Windows; the signed version of it is
+`docs/release/build.yml`, see [Signed updates](#signed-updates)):
 
 - **A push to `main`**: the checks (`cargo xtask test`), and `botcito-setup-latest.exe`
   (always that name; its version is inside) in the **alpha** prerelease, which each
@@ -231,10 +237,11 @@ GitHub builds it (`.github/workflows/build.yml`, on Windows):
 - **A version tag**: the checks, and a release named after the tag with
   `botcito-setup-<version>.exe`. A tag like `v1.2.3-rc.1` makes a prerelease.
 
-Both also publish `botcito-update.json`: the version, commit, date, size and SHA-256 of
-the installer (the SHA-256 is in the release notes too). Botcito reads it to offer
-updates.
 - **A pull request to `main`**: only the checks.
+
+Both also publish `botcito-update.json`: the version, commit, date, size and SHA-256 of
+the installer (the SHA-256 is in the release notes too), and its signature
+`botcito-update.json.sig`. Botcito reads them to offer updates.
 
 The installer can tell an alpha from a release: `1.2.4-alpha.0.4` comes before `1.2.4`.
 
@@ -242,7 +249,7 @@ The installer can tell an alpha from a release: `1.2.4-alpha.0.4` comes before `
 
 Options → **Updates** shows the version, looks for a newer one with **Check now**, and
 **Download and update** installs it: Botcito downloads the installer to
-`%LOCALAPPDATA%\botcito\updates`, checks its size and SHA-256 against
+`%LOCALAPPDATA%\botcito\updates`, checks its size and SHA-256 against the signed
 `botcito-update.json`, asks first if the chat is open, starts the installer without
 questions and closes. The installer keeps the settings and starts Botcito again, also
 if it failed (then Botcito says so, with the installer's log).
@@ -258,7 +265,32 @@ if it failed (then Botcito says so, with the installer's log).
   version and *Check for updates*, or *Update to …* when there is one.
 - Nothing is downloaded or installed until you press the button.
 
-**Windows SmartScreen.** The installers are not signed. An installer downloaded with a
+### Signed updates
+
+Botcito installs only what the owner's keys signed. Every build publishes
+`botcito-update.json.sig`, a [minisign](https://jedisct1.github.io/minisign/) Ed25519
+signature of `botcito-update.json`, which names the installer by size and SHA-256. Before
+offering anything Botcito checks that signature with the public keys compiled into it
+(`keys/update-keys.pub`), then that the file is for what it asked (main build or
+release), then that the version is newer; before running the installer it checks size
+and SHA-256, and the SHA-256 once more right before starting it. If anything fails it
+runs nothing, deletes the download, says so in Options → Updates, and writes the
+details to `%LOCALAPPDATA%\botcito\updates\updates.log`. There is no "install anyway".
+
+- Versions up to 0.1.1 can't check signatures: they install the first signed version
+  after the size and SHA-256 check, as before. Every update after that is checked.
+- To check a download by hand, put the installer, `botcito-update.json` and
+  `botcito-update.json.sig` in a folder and run
+  `cargo xtask verify <folder>\botcito-update.json --installer <folder>\<installer>`,
+  or `minisign -Vm botcito-update.json -x botcito-update.json.sig -P <key>` with a key
+  of `keys/update-keys.pub` and then compare the SHA-256 (`Get-FileHash`).
+- Making the keys, the GitHub environment and secret, rotating or recovering a key:
+  [docs/release/signing.md](docs/release/signing.md).
+- This is not Windows code signing (Authenticode), which would quiet SmartScreen for
+  browser downloads; that is a separate decision, and the Ed25519 signature stays
+  needed either way.
+
+**Windows SmartScreen.** The installers are not signed with Authenticode. An installer downloaded with a
 browser shows *Windows protected your PC* (*Unknown publisher*): choose *More info* and
 then *Run anyway*. Updates downloaded by Botcito don't carry the browser's "from the
 internet" mark, so normally Windows does not ask; if *Smart App Control* is on, it may

@@ -146,6 +146,15 @@ Pasting the workflow before merging would fail on `cargo xtask sign`, which does
 
 See D9 for the order. Nothing changes in `config.json` or `state.json`. Rollback: revert the merge and paste the previous `build.yml`; installs that already verify then see "not signed" and stop offering updates until a signed release exists again, so a rollback should keep signing even if other parts are reverted.
 
+## Notes from the implementation
+
+- Keys file lines are `<public key> <signing|recovery|test> [notes]`. A `test` key fails every release build; an empty file fails release builds unless `BOTCITO_ALLOW_NO_KEYS=1` (such a build trusts nothing). The repository holds no keys until the owner adds the real ones.
+- `xtask/src/keys.rs` (std only: the keys file, base64, the blocks of a `.sig`) is shared by `build.rs`, the program and xtask; `xtask/src/sigcheck.rs` (with `minisign-verify`) by the program and xtask, so `cargo xtask verify` and Botcito accept exactly the same files.
+- `cargo xtask sign` also requires a release's tag to be `v` plus its version.
+- "Install anyway" (`Ahead`) is offered only to a main build (design D4 of `updates`); a release that finds an older latest release is up to date.
+- The size of the release exe: 24,155,648 bytes on main, 24,316,416 with this change (+160,768, about 0.7%), more than the +84 KB of the minimal program because of the new code around it.
+- Debug-only `confirm=<ms>` step in `BOTCITO_OPTIONS`, to answer the question before installing in trial runs.
+
 ## Decisions on the open questions
 
 On 2026-12-22 the owner approved this change and answered:
