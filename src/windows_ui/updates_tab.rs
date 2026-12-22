@@ -5,7 +5,7 @@ use crate::config::Follow;
 use crate::updates::check::{self, Outcome};
 use crate::updates::download::DownloadError;
 use crate::updates::http::FetchError;
-use crate::updates::source::{Channel, Details};
+use crate::updates::source::{Channel, Details, LookupError};
 use crate::updates::{self, Ask, Download, Problem, state};
 
 /// `hace 5 min`, from seconds since 1970.
@@ -33,9 +33,30 @@ fn outcome_text(outcome: &Outcome) -> String {
             &[("version", &d.version.to_string()), ("date", &date(d))],
         ),
         Outcome::NothingPublished => t("updates.nothing_published"),
-        Outcome::Failed(FetchError::Offline | FetchError::Timeout) => t("updates.failed_offline"),
-        Outcome::Failed(_) => t("updates.failed_github"),
+        Outcome::Failed(LookupError::Fetch(FetchError::Offline | FetchError::Timeout)) => {
+            t("updates.failed_offline")
+        }
+        Outcome::Failed(LookupError::Fetch(_)) => t("updates.failed_github"),
+        Outcome::Failed(LookupError::Unsigned) => t("updates.error_unsigned"),
+        Outcome::Failed(LookupError::NotVerified(_)) => t("updates.error_not_verified"),
     }
+}
+
+/// A place whose signature failed while the other one answered.
+fn note_text(place: Channel, e: &LookupError) -> String {
+    match (place, e) {
+        (Channel::Release, LookupError::Unsigned) => t("updates.note_release_unsigned"),
+        (Channel::Main, LookupError::Unsigned) => t("updates.note_main_unsigned"),
+        (Channel::Release, _) => t("updates.note_release_not_verified"),
+        (Channel::Main, _) => t("updates.note_main_not_verified"),
+    }
+}
+
+/// Whether the section should point at `updates.log`.
+fn signature_trouble(u: &updates::Updates) -> bool {
+    !u.notes.is_empty()
+        || matches!(&u.last, Some((Outcome::Failed(e), _)) if e.is_signature())
+        || matches!(&u.problem, Some(Problem::Download(DownloadError::Mismatch)))
 }
 
 fn date(d: &Details) -> String {
@@ -147,7 +168,16 @@ impl OptionsView {
                 (None, Some(when)) => tf("updates.last_check", &[("when", &ago(when, now))]),
                 (None, None) => t("updates.never_checked"),
             };
-            this.push(line(status));
+            let failed_signature =
+                matches!(&u.last, Some((Outcome::Failed(e), _)) if e.is_signature());
+            if failed_signature {
+                this.push(warning(status));
+            } else {
+                this.push(line(status));
+            }
+            for (place, e) in &u.notes {
+                this.push(warning(note_text(*place, e)));
+            }
             let check = if u.checking {
                 locked(button("check", t("updates.checking"), false, |_, _, _| {}))
                     .into_any_element()
@@ -158,6 +188,19 @@ impl OptionsView {
                 .into_any_element()
             };
             this.push(actions(vec![check]));
+        }
+        if signature_trouble(u) {
+            let log = state::dir().join(updates::logfile::NAME);
+            this.push(note(t("updates.see_log")).into_any_element());
+            this.push(actions(vec![
+                button(
+                    "updates-log",
+                    t("updates.show_log"),
+                    false,
+                    move |_, _, cx| open_in_explorer(log.clone(), cx),
+                )
+                .into_any_element(),
+            ]));
         }
         if let Some(version) = &u.unfinished {
             this.push(warning(tf("updates.unfinished", &[("version", version)])));

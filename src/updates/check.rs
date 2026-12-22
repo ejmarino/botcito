@@ -1,7 +1,6 @@
 //! What to offer, from what was found (design D4).
 
-use super::http::FetchError;
-use super::source::{Channel, Details};
+use super::source::{Channel, Details, LookupError};
 use super::version::Version;
 use crate::config::Follow;
 
@@ -16,7 +15,7 @@ pub fn channel(follow: Follow, running: &Version) -> Channel {
 }
 
 /// What a check found for one place: `Ok(None)` is nothing published.
-pub type Lookup = Result<Option<Details>, FetchError>;
+pub type Lookup = Result<Option<Details>, LookupError>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -29,7 +28,8 @@ pub enum Outcome {
     Ahead(Details),
     /// Nothing has been published where it looked.
     NothingPublished,
-    Failed(FetchError),
+    /// Nothing usable: the network, GitHub, or a signature problem.
+    Failed(LookupError),
 }
 
 /// `main` is only looked at when following main.
@@ -52,6 +52,11 @@ pub fn decide(
             Err(e) => error = error.or(Some(e)),
         }
     }
+    // A place whose signature failed is ignored when the other place gave
+    // an answer; it is told apart (`signed-updates`, "Mixed results").
+    if !found.is_empty() && error.as_ref().is_some_and(LookupError::is_signature) {
+        error = None;
+    }
     // The newest; on a tie the release, which is the same version.
     let newest = found
         .iter()
@@ -71,7 +76,13 @@ pub fn decide(
     }
     match newest {
         None => Outcome::NothingPublished,
-        Some(n) if channel == Channel::Release && n.version < *running => Outcome::Ahead(n),
+        // Only a main build gets "install anyway": a release that finds an
+        // older release is being shown an old file (`signed-updates`).
+        Some(n)
+            if channel == Channel::Release && n.version < *running && !running.pre.is_empty() =>
+        {
+            Outcome::Ahead(n)
+        }
         Some(_) => Outcome::UpToDate,
     }
 }
@@ -89,6 +100,7 @@ pub fn tells(outcome: &Outcome, skipped: Option<&str>) -> Option<Details> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::updates::http::FetchError;
     use crate::updates::source::MAIN_TAG;
 
     fn v(t: &str) -> Version {
@@ -200,14 +212,19 @@ mod tests {
             Outcome::UpToDate
         );
         assert_eq!(
-            decide(&v("1.2.3"), Release, Err(FetchError::Offline), None),
-            Outcome::Failed(FetchError::Offline)
+            decide(
+                &v("1.2.3"),
+                Release,
+                Err(LookupError::Fetch(FetchError::Offline)),
+                None
+            ),
+            Outcome::Failed(LookupError::Fetch(FetchError::Offline))
         );
         // One place failed, the other has something newer: offered.
         let o = decide(
             &v("1.2.3"),
             Main,
-            Err(FetchError::Timeout),
+            Err(LookupError::Fetch(FetchError::Timeout)),
             main("1.2.4-alpha.0.1"),
         );
         assert_eq!(offered(&o).as_deref(), Some("1.2.4-alpha.0.1"));
@@ -216,9 +233,55 @@ mod tests {
             &v("1.2.3"),
             Main,
             rel("1.2.3"),
-            Some(Err(FetchError::Timeout)),
+            Some(Err(LookupError::Fetch(FetchError::Timeout))),
         );
-        assert_eq!(o, Outcome::Failed(FetchError::Timeout));
+        assert_eq!(o, Outcome::Failed(LookupError::Fetch(FetchError::Timeout)));
+    }
+
+    /// Signature problems (`signed-updates`, design D3).
+    #[test]
+    fn signatures() {
+        use Channel::{Main, Release};
+        let bad = || Err(LookupError::NotVerified("invalid".into()));
+        // Following releases, the release is not signed: nothing, and why.
+        assert_eq!(
+            decide(&v("1.2.3"), Release, Err(LookupError::Unsigned), None),
+            Outcome::Failed(LookupError::Unsigned)
+        );
+        // A main build following releases: a bad release gives no "install anyway".
+        assert!(matches!(
+            decide(&v("1.2.4-alpha.0.5"), Release, bad(), None),
+            Outcome::Failed(LookupError::NotVerified(_))
+        ));
+        // Following main: unsigned release (v0.1.1), signed newer main build.
+        let o = decide(
+            &v("0.1.1"),
+            Main,
+            Err(LookupError::Unsigned),
+            main("0.1.2-alpha.0.3"),
+        );
+        assert_eq!(offered(&o).as_deref(), Some("0.1.2-alpha.0.3"));
+        // The same, with the main build already installed: up to date.
+        let o = decide(
+            &v("0.1.2-alpha.0.3"),
+            Main,
+            Err(LookupError::Unsigned),
+            main("0.1.2-alpha.0.3"),
+        );
+        assert_eq!(o, Outcome::UpToDate);
+        // A bad main build and a good newer release: the release.
+        let o = decide(&v("1.2.3"), Main, rel("1.2.4"), Some(bad()));
+        assert_eq!(offered(&o).as_deref(), Some("1.2.4"));
+        // Both bad: the problem.
+        assert!(matches!(
+            decide(&v("1.2.3"), Main, bad(), Some(Err(LookupError::Unsigned))),
+            Outcome::Failed(LookupError::NotVerified(_))
+        ));
+        // An old signed release replayed at the latest address: nothing.
+        assert_eq!(
+            decide(&v("1.3.0"), Release, rel("1.2.0"), None),
+            Outcome::UpToDate
+        );
     }
 
     #[test]

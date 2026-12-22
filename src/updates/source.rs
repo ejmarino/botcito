@@ -58,6 +58,44 @@ impl Details {
     }
 }
 
+/// Why the details of a place can't be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookupError {
+    Fetch(FetchError),
+    /// The details are there, their signature file is not.
+    Unsigned,
+    /// The signature is not valid or not by a trusted key, or the signed
+    /// file is not for the place it was read from. The text is for the log.
+    NotVerified(String),
+}
+
+impl LookupError {
+    /// A problem with the signature, not with the network.
+    pub fn is_signature(&self) -> bool {
+        matches!(self, LookupError::Unsigned | LookupError::NotVerified(_))
+    }
+}
+
+/// Whether signed details are for the place they were read from: the main
+/// build says `main` and `alpha`; the latest release says `release`, another
+/// tag and a version without a pre-release part (design D3 step 3).
+pub fn matches_place(channel: Channel, d: &Details) -> Result<(), String> {
+    let ok = match channel {
+        Channel::Main => d.channel == Channel::Main && d.tag == MAIN_TAG,
+        Channel::Release => {
+            d.channel == Channel::Release && d.tag != MAIN_TAG && d.version.pre.is_empty()
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "read as {channel:?} but it says channel {:?}, tag {}, version {}",
+            d.channel, d.tag, d.version
+        ))
+    }
+}
+
 /// Letters, digits, `.`, `_` and `-`, up to 64, as a tag or a file name.
 pub fn safe_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
@@ -210,28 +248,64 @@ impl Source {
         http::fetch(&url, &user_agent(), max, sink, cancel)
     }
 
-    /// The details of a channel: `None` when nothing is published there.
+    /// The details of a channel, checked with the trusted keys: `None` when
+    /// nothing is published there.
     pub fn details(
         &self,
         channel: Channel,
         cancel: &AtomicBool,
-    ) -> Result<Option<Details>, FetchError> {
+    ) -> Result<Option<Details>, LookupError> {
+        self.details_with(channel, cancel, &super::signature::trusted())
+    }
+
+    /// The details of a channel, checked with `keys`: the signature over the
+    /// bytes received first, then the fields, then the place (design D3).
+    pub fn details_with(
+        &self,
+        channel: Channel,
+        cancel: &AtomicBool,
+        keys: &[String],
+    ) -> Result<Option<Details>, LookupError> {
+        let path = Source::details_path(channel);
+        let Some(body) = self.read_small(&path, MAX_DETAILS, cancel)? else {
+            return Ok(None);
+        };
+        let sig_path = format!("{path}.sig");
+        let Some(sig) = self.read_small(&sig_path, super::keys::MAX_SIGNATURE, cancel)? else {
+            return Err(LookupError::Unsigned);
+        };
+        super::sigcheck::verify(&body, &sig, keys)
+            .map_err(|e| LookupError::NotVerified(e.to_string()))?;
+        let details = parse_details(&body).ok_or_else(|| {
+            LookupError::NotVerified("signed, but not a valid details file".into())
+        })?;
+        matches_place(channel, &details).map_err(LookupError::NotVerified)?;
+        Ok(Some(details))
+    }
+
+    /// A small file: `None` when it is not there.
+    fn read_small(
+        &self,
+        path: &str,
+        max: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<u8>>, LookupError> {
         let mut body = Vec::new();
-        let got = self.get(
-            &Source::details_path(channel),
-            MAX_DETAILS,
-            &mut |b| {
-                body.extend_from_slice(b);
-                Ok(())
-            },
-            cancel,
-        )?;
-        match got {
-            Fetched::NotFound => Ok(None),
-            Fetched::Body => parse_details(&body)
-                .map(Some)
-                .ok_or_else(|| FetchError::Other("not a valid details file".into())),
-        }
+        let got = self
+            .get(
+                path,
+                max,
+                &mut |b| {
+                    body.extend_from_slice(b);
+                    Ok(())
+                },
+                cancel,
+            )
+            .map_err(LookupError::Fetch)?;
+        Ok(match got {
+            Fetched::NotFound => None,
+            Fetched::Body => Some(body),
+        })
     }
 }
 
@@ -289,6 +363,7 @@ fn read_folder(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::updates::signature::tests::{sign, throwaway};
 
     pub fn details_json(version: &str, tag: &str, name: &str, size: u64, sha: &str) -> String {
         let channel = if tag == MAIN_TAG { "main" } else { "release" };
@@ -390,15 +465,91 @@ pub(crate) mod tests {
     fn folder() {
         let dir = std::env::temp_dir().join(format!("botcito-src-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("latest")).unwrap();
+        let (pk, sk) = throwaway();
+        let keys = vec![pk];
         let text = details_json("1.2.3", "v1.2.3", "botcito-setup-1.2.3.exe", 3, SHA);
         std::fs::write(dir.join("latest").join(DETAILS), &text).unwrap();
         let source = Source::Folder(dir.clone());
         let cancel = AtomicBool::new(false);
-        let release = source.details(Channel::Release, &cancel).unwrap().unwrap();
+        let look = |c| source.details_with(c, &cancel, &keys);
+        // No signature file next to it (as v0.1.1).
+        assert_eq!(look(Channel::Release), Err(LookupError::Unsigned));
+        std::fs::write(
+            dir.join("latest").join(format!("{DETAILS}.sig")),
+            sign(text.as_bytes(), &sk),
+        )
+        .unwrap();
+        let release = look(Channel::Release).unwrap().unwrap();
         assert_eq!(release.tag, "v1.2.3");
-        assert_eq!(source.details(Channel::Main, &cancel), Ok(None));
+        assert_eq!(look(Channel::Main), Ok(None));
         let mut sink = |_: &[u8]| Ok(());
         assert!(source.get("../../x", 10, &mut sink, &cancel).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder release with `text` signed by `sk` under `<dir>/<sub>`.
+    fn publish(dir: &std::path::Path, sub: &str, text: &str, sk: &minisign::SecretKey) {
+        let at = dir.join(sub);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(DETAILS), text).unwrap();
+        std::fs::write(at.join(format!("{DETAILS}.sig")), sign(text.as_bytes(), sk)).unwrap();
+    }
+
+    #[test]
+    fn signatures() {
+        let dir = std::env::temp_dir().join(format!("botcito-sig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (pk, sk) = throwaway();
+        let (_, stranger) = throwaway();
+        let keys = vec![pk];
+        let source = Source::Folder(dir.clone());
+        let cancel = AtomicBool::new(false);
+        let look = |c| source.details_with(c, &cancel, &keys);
+        let release = details_json("1.2.3", "v1.2.3", "botcito-setup-1.2.3.exe", 3, SHA);
+        let main = details_json(
+            "1.2.4-alpha.0.5",
+            "alpha",
+            "botcito-setup-latest.exe",
+            3,
+            SHA,
+        );
+        let not_verified =
+            |r: Result<Option<Details>, LookupError>| matches!(r, Err(LookupError::NotVerified(_)));
+
+        // Good.
+        publish(&dir, "latest", &release, &sk);
+        publish(&dir, "alpha", &main, &sk);
+        assert!(look(Channel::Release).unwrap().is_some());
+        assert!(look(Channel::Main).unwrap().is_some());
+
+        // One byte changed after signing: the installer's hash.
+        let changed = release.replace(SHA, &SHA.replace('b', "c"));
+        std::fs::write(dir.join("latest").join(DETAILS), &changed).unwrap();
+        assert!(not_verified(look(Channel::Release)));
+
+        // Signed by a key that is not trusted.
+        publish(&dir, "latest", &release, &stranger);
+        assert!(not_verified(look(Channel::Release)));
+
+        // A signed main build served at the release address, and the reverse.
+        publish(&dir, "latest", &main, &sk);
+        assert!(not_verified(look(Channel::Release)));
+        publish(&dir, "alpha", &release.replace("v1.2.3", "alpha"), &sk);
+        assert!(not_verified(look(Channel::Main)));
+        // A release that says "release" with a pre-release version.
+        let rc = details_json(
+            "1.3.0-rc.1",
+            "v1.3.0-rc.1",
+            "botcito-setup-1.3.0-rc.1.exe",
+            3,
+            SHA,
+        );
+        publish(&dir, "latest", &rc, &sk);
+        assert!(not_verified(look(Channel::Release)));
+
+        // Signed rubbish.
+        publish(&dir, "latest", "{not json", &sk);
+        assert!(not_verified(look(Channel::Release)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -406,18 +557,31 @@ pub(crate) mod tests {
     #[test]
     fn local_server() {
         use crate::updates::http::test_server::{ok, serve, status};
+        let (pk, sk) = throwaway();
+        let keys = vec![pk];
         let text = details_json("1.2.3", "v1.2.3", "botcito-setup-1.2.3.exe", 3, SHA);
+        let sig = sign(text.as_bytes(), &sk);
         let base = serve(vec![
             status(302, "Location: /moved\r\n"),
             ok(text.as_bytes()),
+            // The signature goes through the same redirect rules.
+            status(302, "Location: /moved.sig\r\n"),
+            ok(sig.as_bytes()),
             status(404, ""),
-            ok(b"{not valid"),
+            ok(text.as_bytes()),
+            status(302, "Location: https://example.com/x.sig\r\n"),
         ]);
         let source = Source::debug(&base).unwrap();
         let cancel = AtomicBool::new(false);
-        let found = source.details(Channel::Release, &cancel).unwrap().unwrap();
+        let found = source
+            .details_with(Channel::Release, &cancel, &keys)
+            .unwrap()
+            .unwrap();
         assert_eq!(found.version.to_string(), "1.2.3");
-        assert_eq!(source.details(Channel::Main, &cancel), Ok(None));
-        assert!(source.details(Channel::Main, &cancel).is_err());
+        assert_eq!(source.details_with(Channel::Main, &cancel, &keys), Ok(None));
+        assert!(matches!(
+            source.details_with(Channel::Main, &cancel, &keys),
+            Err(LookupError::Fetch(_))
+        ));
     }
 }

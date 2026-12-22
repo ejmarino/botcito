@@ -80,6 +80,39 @@ pub fn download(
     Ok(to)
 }
 
+/// Opens a downloaded installer so that nobody can write, rename or delete
+/// it while the handle lives, and checks its size and SHA-256 from that
+/// handle. `Err` says what was found.
+pub fn open_verified(path: &Path, details: &Details) -> Result<fs::File, String> {
+    use std::io::Read;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        size += n as u64;
+        hasher.update(&buf[..n]);
+    }
+    let sha = hex(&hasher.finalize());
+    if size == details.size && sha == details.sha256 {
+        Ok(file)
+    } else {
+        Err(format!("{size} bytes {sha}"))
+    }
+}
+
 /// Whether a file already downloaded is still the published one.
 pub fn verified(path: &Path, details: &Details) -> bool {
     let Ok(bytes) = fs::read(path) else {
@@ -274,6 +307,39 @@ mod tests {
         remove_installers(&dir);
         assert!(!dir.join("botcito-setup-1.2.3.exe").exists());
         assert!(dir.join("install.log").exists() && dir.join("state.json").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The file is hashed from a handle that keeps others from changing it,
+    /// and the program still starts while that handle is open.
+    #[cfg(windows)]
+    #[test]
+    fn locked_while_starting() {
+        let dir = temp("locked");
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("botcito-setup-1.2.3.exe");
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        fs::copy(Path::new(&system).join("System32").join("cmd.exe"), &exe).unwrap();
+        let body = fs::read(&exe).unwrap();
+        let d = details(&body);
+
+        let locked = open_verified(&exe, &d).unwrap();
+        // Nobody can write, rename or delete it now.
+        assert!(fs::OpenOptions::new().write(true).open(&exe).is_err());
+        assert!(fs::rename(&exe, dir.join("other.exe")).is_err());
+        assert!(fs::remove_file(&exe).is_err());
+        // But it can be started.
+        let status = std::process::Command::new(&exe)
+            .args(["/c", "exit", "7"])
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(7));
+        drop(locked);
+
+        // Swapped after the download: refused.
+        fs::write(&exe, b"something else").unwrap();
+        let found = open_verified(&exe, &d).unwrap_err();
+        assert!(found.starts_with("14 bytes "), "{found}");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
