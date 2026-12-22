@@ -263,7 +263,15 @@ mod tests {
 
     #[test]
     fn bundled_pets_write_pause_and_end_on_their_frames() {
-        for (id, writing, attentive) in [("otto", vec![1, 2], 0), ("gesia", vec![0, 1], 0)] {
+        // Otto and Gesia end on the guide's columns 3, 4, 5; Vera first puts
+        // her tablet away (column 2), as the owner asked.
+        let guide = vec![(3, 150), (4, 150), (5, 280)];
+        let vera = vec![(2, 150), (3, 150), (4, 150), (5, 280)];
+        for (id, writing, attentive, outro) in [
+            ("otto", vec![1, 2], 0, guide.clone()),
+            ("gesia", vec![0, 1], 0, guide),
+            ("vera", vec![0, 1], 0, vera),
+        ] {
             let pet = Pet::bundled(id);
             let rs = &pet.recipes;
             assert!(rs.warnings.is_empty(), "{id}: {:?}", rs.warnings);
@@ -276,16 +284,15 @@ mod tests {
             for a in [Action::ChatTyping, Action::ChatAttentive] {
                 assert!(rs.get(a).looped.iter().all(|f| f.1 == 150), "{id}");
             }
-            assert_eq!(
-                rs.get(Action::ChatTyping).outro,
-                [(3, 150), (4, 150), (5, 280)],
-                "{id}"
-            );
+            assert_eq!(rs.get(Action::ChatTyping).outro, outro, "{id}");
 
             let (shown, done) = run(rs, &[0], 9000);
             let cols: Vec<usize> = shown.iter().map(|s| s.1).collect();
-            let from_pause = cols.len() - 4;
-            assert_eq!(cols[from_pause..], [attentive, 3, 4, 5], "{id}");
+            let from_pause = cols.len() - 1 - outro.len();
+            let end: Vec<usize> = std::iter::once(attentive)
+                .chain(outro.iter().map(|f| f.0))
+                .collect();
+            assert_eq!(cols[from_pause..], end, "{id}");
             let written = cols[..from_pause].iter().all(|c| writing.contains(c));
             assert!(written, "{id}: {cols:?}");
             assert!(done.is_some(), "{id}");

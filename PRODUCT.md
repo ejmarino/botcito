@@ -20,7 +20,7 @@ an internal tool.
 Botcito is a desktop assistant that lives above the user's windows and loads
 characters in the codex-pet format (the pets made for OpenAI Codex). The UI calls
 them "assistants" ("asistentes"), never "pets"; "codex-pet" only names the format.
-It ships with two, Otto and Gesia, which are treated like any other. It is playful company first: it idles, blinks, sleeps,
+It ships with three, Otto, Gesia and Vera, which are treated like any other. It is playful company first: it idles, blinks, sleeps,
 can be dragged, launched with a slingshot, and plays catch with the cursor.
 
 Next step (branch `feature/chat-window`): it becomes conversational.
@@ -69,8 +69,8 @@ character on the desktop rather than launching a chat client.
 
 ## Brand Commitments
 
-- Name: Botcito. Bundled assistants: Otto (orange robot) and Gesia (blue-haired
-  AI assistant). The art comes from codex-pet spritesheets. Any package can be
+- Name: Botcito. Bundled assistants: Otto (orange robot), Gesia (blue-haired
+  AI assistant) and Vera (blue blob with antennae). The art comes from codex-pet spritesheets. Any package can be
   installed, so the UI must not assume a specific character.
 - Bilingual UI (en/es) through `locales/*.json`; every new string needs both.
 - Chat window follows the AI-assistant category standard on purpose (chosen
@@ -80,7 +80,7 @@ character on the desktop rather than launching a chat client.
 
 ## Evidence on Hand
 
-- Bundled assistants: `assets/pets/otto/`, `assets/pets/gesia/`.
+- Bundled assistants: `assets/pets/otto/`, `assets/pets/gesia/`, `assets/pets/vera/`.
 - Screenshots of the assistant: `docs/screenshots/`.
 - No users, testimonials or metrics exist; do not invent any.
 

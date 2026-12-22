@@ -17,7 +17,7 @@ Only what you change counts. The actions and settings that you leave as they wer
 
 Botcito reads `animations.json` from two places, both optional:
 
-1. **The assistant's folder**, next to `pet.json`. It ships with the assistant, as in the bundled Otto and Gesia. Botcito never writes there.
+1. **The assistant's folder**, next to `pet.json`. It ships with the assistant, as in the bundled Otto, Gesia and Vera. Botcito never writes there.
 2. **The user's data folder**: `%APPDATA%\botcito\pets\<id>\animations.json`, where `<id>` is the assistant's `id` reduced to `[a-z0-9-]` (for example `otto`). This is the one that **Edit animations** makes. You can also write it by hand, with only what you want to change: without an `animations.base.json` beside it, everything in it counts.
 
 For each action, the first **valid** recipe wins, in this order:
@@ -163,7 +163,7 @@ A running sequence is never cut. The current pass of the loop plays to its end (
 
 An assistant that does not define `chat_attentive` uses the same sequence as its `chat_typing`, whichever file that one comes from, so the loop goes on through the pause without starting over. A `chat_attentive` that is rejected in every file counts as not defined. If the assistant's file defines `chat_attentive` and yours changes only `chat_typing`, the assistant's attentive recipe still applies.
 
-Otto and Gesia define both, on the review row: Otto writes on columns 1, 2 and Gesia on columns 0, 1; both are attentive on column 0.
+Otto, Gesia and Vera define both, on the review row: Otto writes on columns 1, 2, Gesia and Vera on columns 0, 1; all three are attentive on column 0. Vera's ending also starts on column 2 (columns 2, 3, 4, 5), because her sheet draws the tablet only on columns 0 and 1: column 2 is her putting it away.
 
 ## What is checked
 
@@ -186,7 +186,7 @@ One mistake never hides the rest of the file. The problems are listed in **Optio
 
 ## Full example
 
-The bundled Otto's `animations.json`. It spells out every action. All of them have the default values except `chat_typing` and `chat_attentive`, which are Otto's own (Gesia's file differs only in `chat_typing`, with columns 0 and 1):
+The bundled Otto's `animations.json`. It spells out every action. All of them have the default values except `chat_typing` and `chat_attentive`, which are Otto's own (Gesia's file differs only in `chat_typing`, with columns 0 and 1; Vera's too, with columns 0 and 1 and the ending `[[2, 150], [3, 150], [4, 150], [5, 280]]`):
 
 ```json
 {

@@ -2,7 +2,7 @@
 
 A small desktop assistant for Windows, written in Rust with [gpui](https://gpui.rs)
 (Zed's UI framework). Botcito floats above your windows and loads assistants in the
-**codex-pet** format (the pets made for OpenAI Codex). It comes with **Otto** and **Gesia**.
+**codex-pet** format (the pets made for OpenAI Codex). It comes with **Otto**, **Gesia** and **Vera**.
 
 ![Otto waving](docs/screenshots/waving.png) ![Otto being dragged left](docs/screenshots/dragging-left.png) ![Otto sleeping](docs/screenshots/sleeping.png)
 
@@ -368,7 +368,7 @@ applies from the next conversation, not to one that is already open.
   is changed only in **Options → Assistants**, with a 4,000-character
   limit and *Restore default*. The chat cannot change it: if you ask it to,
   it tells you to use Options. Until you save one, it uses its default: the
-  `personality.md` in its package (Otto and Gesia ship one), or else the
+  `personality.md` in its package (Otto, Gesia and Vera ship one), or else the
   `description` in its `pet.json`.
 - **What to remember** (*Qué recordar*) is optional: what it should take
   note of, on top of Botcito's own rules. Those rules ask it to keep lasting facts
@@ -518,7 +518,7 @@ crates/pet-space/   where the pet can be and how it bounces: monitors, edges, th
 crates/action-plugin/  helper crate to write interaction plugins
 xtask/              the tasks of `cargo xtask`
 action-plugins/     the bundled interactions (slingshot, catch-me) and their recordings
-assets/pets/        bundled assistants (otto, gesia)
+assets/pets/        bundled assistants (otto, gesia, vera)
 docs/               codex-pet format, recipes, how to write a plugin, screenshots
 ```
 
