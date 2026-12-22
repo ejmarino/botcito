@@ -1,0 +1,14 @@
+# The public keys Botcito trusts for its updates (openspec/changes/signed-updates,
+# design D5). Every release build carries them; any of them can sign.
+#
+# One key per line: <minisign public key> <role> [since <date>, notes]
+#   role: signing   the key of the GitHub environment update-signing
+#         recovery  kept offline, signs by hand when the signing key is lost or leaked
+#         test      a throwaway key; a release build refuses to compile with one
+#
+# There are no keys yet: the owner makes them with `cargo xtask keygen` and
+# pastes the lines it prints here (docs/release/signing.md). Until then a
+# release build fails, unless BOTCITO_ALLOW_NO_KEYS=1 (a local build that
+# trusts nothing and never installs an update).
+#
+# Never put a private key in this repository.

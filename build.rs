@@ -8,10 +8,15 @@ use std::{env, fs, io, path::Path};
 #[allow(dead_code)]
 mod version;
 
+#[path = "xtask/src/keys.rs"]
+#[allow(dead_code)]
+mod keys;
+
 fn main() {
     let root = env::var("CARGO_MANIFEST_DIR").unwrap();
     let out_dir = env::var("OUT_DIR").unwrap();
     embed_locales(&Path::new(&root).join("locales"), Path::new(&out_dir));
+    embed_update_keys(Path::new(&root), Path::new(&out_dir));
 
     // The version, from the git tags (see xtask/src/version.rs).
     let version = version::current(Path::new(&root), &env::var("CARGO_PKG_VERSION").unwrap());
@@ -74,4 +79,35 @@ fn embed_locales(dir: &Path, out_dir: &Path) {
     }
     out.push_str("];\n");
     fs::write(out_dir.join("locales.rs"), out).unwrap();
+}
+
+/// The public keys that sign the updates, from `keys/update-keys.pub`, as
+/// `UPDATE_KEYS` in `update_keys.rs`. A release build refuses test keys, and
+/// a file without keys unless `BOTCITO_ALLOW_NO_KEYS=1` (design D5).
+fn embed_update_keys(root: &Path, out_dir: &Path) {
+    let file = root.join(keys::KEYS_FILE);
+    println!("cargo:rerun-if-changed={}", keys::KEYS_FILE);
+    println!("cargo:rerun-if-env-changed=BOTCITO_ALLOW_NO_KEYS");
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let list = keys::parse_keys(&text).unwrap_or_else(|e| panic!("{e}"));
+    let release = env::var("PROFILE").is_ok_and(|p| p != "debug");
+    let allow_none = env::var("BOTCITO_ALLOW_NO_KEYS").is_ok_and(|v| v == "1");
+    if release {
+        if let Some(problem) = keys::release_problem(&list, allow_none) {
+            panic!("{problem}");
+        }
+    } else if list.is_empty() {
+        println!(
+            "cargo:warning={} has no keys yet: this build trusts only BOTCITO_UPDATE_TEST_KEY",
+            keys::KEYS_FILE
+        );
+    }
+    let items: String = list
+        .iter()
+        .map(|k| format!("    {:?},\n", k.base64))
+        .collect();
+    let code = format!(
+        "/// From `keys/update-keys.pub`.\npub const UPDATE_KEYS: &[&str] = &[\n{items}];\n"
+    );
+    fs::write(out_dir.join("update_keys.rs"), code).expect("write update_keys.rs");
 }
