@@ -6,9 +6,20 @@ pub mod check;
 pub mod download;
 pub mod http;
 pub mod install;
+pub mod logfile;
 pub mod net;
+pub mod signature;
 pub mod source;
 pub mod state;
+
+/// The keys file and the signature file layout, shared with xtask.
+#[path = "../../xtask/src/keys.rs"]
+#[allow(dead_code)]
+pub mod keys;
+
+/// Checking a signature, shared with xtask.
+#[path = "../../xtask/src/sigcheck.rs"]
+pub mod sigcheck;
 
 /// The same versions as the build, with their order.
 #[path = "../../xtask/src/version.rs"]
@@ -19,7 +30,7 @@ use crate::app::{self, AppState};
 use check::Outcome;
 use download::DownloadError;
 use gpui::App;
-use source::{Channel, Details, Source};
+use source::{Channel, Details, LookupError, Source};
 use state::State;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,6 +74,9 @@ pub struct Updates {
     pub checking: bool,
     /// The last result and when (seconds since 1970).
     pub last: Option<(Outcome, u64)>,
+    /// Places of the last check whose signature failed while the other place
+    /// answered (`signed-updates`, "Mixed results").
+    pub notes: Vec<(Channel, LookupError)>,
     /// When the last check started, also from earlier runs.
     pub last_check: Option<u64>,
     pub download: Download,
@@ -79,6 +93,7 @@ impl Updates {
             source: Source::from_env(),
             checking: false,
             last: None,
+            notes: Vec::new(),
             last_check: None,
             download: Download::None,
             ask: None,
@@ -182,16 +197,35 @@ pub fn check_now(cx: &mut App) {
         let cancel = AtomicBool::new(false);
         let release = source.details(Channel::Release, &cancel);
         let main = (channel == Channel::Main).then(|| source.details(Channel::Main, &cancel));
-        check::decide(&running(), channel, release, main)
+        let mut failed = Vec::new();
+        for (place, lookup) in [
+            (Channel::Release, Some(&release)),
+            (Channel::Main, main.as_ref()),
+        ] {
+            if let Some(Err(e)) = lookup {
+                logfile::line(&format!(
+                    "check {place:?} {}: {e:?}",
+                    Source::details_path(place)
+                ));
+                failed.push((place, e.clone()));
+            }
+        }
+        (check::decide(&running(), channel, release, main), failed)
     });
     cx.spawn(async move |cx| {
-        let outcome = task.await;
-        if let Outcome::Failed(e) = &outcome {
-            eprintln!("botcito: could not check for updates: {e:?}");
-        }
+        let (outcome, failed) = task.await;
+        // Signature problems not already shown as the outcome.
+        let notes: Vec<(Channel, LookupError)> = match &outcome {
+            Outcome::Failed(_) => Vec::new(),
+            _ => failed
+                .into_iter()
+                .filter(|(_, e)| e.is_signature())
+                .collect(),
+        };
         cx.update(|cx| {
             let updates = &mut cx.global_mut::<AppState>().updates;
             updates.checking = false;
+            updates.notes = notes;
             updates.last = Some((outcome, now));
             refresh(cx);
         });
@@ -270,7 +304,7 @@ pub fn download_and_install(details: Details, cx: &mut App) {
                     updates.download = Download::None;
                 }
                 Err(e) => {
-                    eprintln!("botcito: the update download failed: {e:?}");
+                    logfile::line(&format!("download {} {}: {e:?}", details.tag, details.name));
                     updates.download = Download::None;
                     updates.problem = Some(Problem::Download(e));
                 }
@@ -345,23 +379,43 @@ fn run_installer(cx: &mut App) {
     let Download::Ready { details, path } = cx.global::<AppState>().updates.download.clone() else {
         return;
     };
-    if !download::verified(&path, &details) {
-        let updates = &mut cx.global_mut::<AppState>().updates;
-        updates.download = Download::None;
-        updates.problem = Some(Problem::Download(DownloadError::Mismatch));
-        let _ = std::fs::remove_file(&path);
-        refresh(cx);
-        return;
-    }
+    // Hashed again from a handle that keeps others from changing the file
+    // until the installer has started (`signed-updates`, design D3 step 6).
+    let locked = match download::open_verified(&path, &details) {
+        Ok(file) => file,
+        Err(found) => {
+            logfile::line(&format!(
+                "install {}: the file changed after the download: expected {} bytes {}, found {found}",
+                path.display(),
+                details.size,
+                details.sha256
+            ));
+            let updates = &mut cx.global_mut::<AppState>().updates;
+            updates.download = Download::None;
+            updates.problem = Some(Problem::Download(DownloadError::Mismatch));
+            let _ = std::fs::remove_file(&path);
+            refresh(cx);
+            return;
+        }
+    };
     let dir = state::dir();
     let mut saved = State::load(&dir);
     saved.pending = Some(details.version.to_string());
     saved.pending_from = Some(running().to_string());
     saved.save(&dir);
-    match install::start(&path, &dir.join("install.log")) {
-        Ok(()) => app::quit_app(cx),
+    let started = install::start(&path, &dir.join("install.log"));
+    drop(locked);
+    match started {
+        Ok(()) => {
+            logfile::line(&format!(
+                "install {} {}: started",
+                details.version,
+                path.display()
+            ));
+            app::quit_app(cx)
+        }
         Err(e) => {
-            eprintln!("botcito: could not start the installer: {e}");
+            logfile::line(&format!("install: could not start the installer: {e}"));
             saved.pending = None;
             saved.pending_from = None;
             saved.save(&dir);

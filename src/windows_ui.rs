@@ -329,7 +329,8 @@ impl OptionsView {
     /// Debug builds: for screenshots and tests without a mouse.
     /// `BOTCITO_OPTIONS` has steps separated by commas: `assistants`, `updates` and
     /// `interactions` (those tabs), `list` (open it), `edit` (make the animations copy, without an
-    /// editor), `check` and `download` (an update, once found) and `scroll=500`. `BOTCITO_IMPORT` is a zip to import.
+    /// editor), `check` and `download` (an update, once found), `confirm=<ms>` (answer the question
+    /// before installing) and `scroll=500`. `BOTCITO_IMPORT` is a zip to import.
     #[cfg(debug_assertions)]
     fn run_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for step in std::env::var("BOTCITO_OPTIONS")
@@ -342,6 +343,16 @@ impl OptionsView {
                 ("updates", _) => self.show_tab(Tab::Updates, window, cx),
                 ("check", _) => crate::updates::check_now(cx),
                 ("download", _) => crate::updates::download_when_found(cx),
+                // Answers the question before installing after `ms`, as the
+                // "Update" button would (trials of `signed-updates`).
+                ("confirm", ms) => {
+                    let pause = std::time::Duration::from_millis(ms.parse().unwrap_or(5000));
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor().timer(pause).await;
+                        cx.update(crate::updates::confirm);
+                    })
+                    .detach();
+                }
                 ("list", _) => self.open_list(cx),
                 ("edit", _) => self.edit_animations(false, cx),
                 ("scroll", y) => {

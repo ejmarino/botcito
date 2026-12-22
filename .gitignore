@@ -1,3 +1,5 @@
 /target
 /dist
 /target-worker
+# Private keys of the updates (docs/release/signing.md): never committed
+/.keys
